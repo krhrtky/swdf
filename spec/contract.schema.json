@@ -1,0 +1,218 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "SWDF v1 — normalized pre-merge snapshot",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["order", "plan", "candidate", "proof", "live"],
+  "properties": {
+    "order": { "$ref": "#/$defs/order" },
+    "plan": { "$ref": "#/$defs/plan" },
+    "candidate": { "$ref": "#/$defs/candidate" },
+    "proof": { "$ref": "#/$defs/proof" },
+    "live": { "$ref": "#/$defs/live" }
+  },
+  "$defs": {
+    "text": { "type": "string", "pattern": "\\S", "maxLength": 2000 },
+    "id": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$" },
+    "number": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
+    "oid": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+    "digest": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "files": {
+      "type": "array", "minItems": 1, "uniqueItems": true,
+      "items": { "type": "string", "pattern": "^src/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+(?:\\.[A-Za-z0-9_-]+)+$" }
+    },
+    "cases": {
+      "type": "array", "minItems": 1, "uniqueItems": true,
+      "items": { "$ref": "#/$defs/id" }
+    },
+    "criterion": {
+      "type": "object", "additionalProperties": false,
+      "required": ["id", "given", "when", "then"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^AC-[1-9][0-9]{0,3}$" },
+        "given": { "$ref": "#/$defs/text" },
+        "when": { "$ref": "#/$defs/text" },
+        "then": { "$ref": "#/$defs/text" }
+      }
+    },
+    "order": {
+      "type": "object", "additionalProperties": false,
+      "required": ["v", "repo", "workId", "target", "base", "problem", "goal", "nonGoals", "files", "criteria"],
+      "properties": {
+        "v": { "const": 1 },
+        "repo": { "$ref": "#/$defs/number" },
+        "workId": { "$ref": "#/$defs/id" },
+        "target": { "$ref": "#/$defs/id" },
+        "base": { "$ref": "#/$defs/oid" },
+        "problem": { "$ref": "#/$defs/text" },
+        "goal": { "$ref": "#/$defs/text" },
+        "nonGoals": { "$ref": "#/$defs/text" },
+        "files": { "$ref": "#/$defs/files" },
+        "criteria": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/criterion" } }
+      }
+    },
+    "inputs": {
+      "type": "object", "additionalProperties": false,
+      "required": ["spec", "tests", "verifier", "dependencies", "environment"],
+      "properties": {
+        "spec": { "$ref": "#/$defs/digest" },
+        "tests": { "$ref": "#/$defs/digest" },
+        "verifier": { "$ref": "#/$defs/digest" },
+        "dependencies": { "$ref": "#/$defs/digest" },
+        "environment": { "$ref": "#/$defs/digest" }
+      }
+    },
+    "witness": {
+      "type": "object", "additionalProperties": false,
+      "required": ["suite", "caseId"],
+      "properties": {
+        "suite": { "type": "string", "pattern": "^(public|private)-AC-[1-9][0-9]{0,3}$" },
+        "caseId": { "$ref": "#/$defs/id" }
+      }
+    },
+    "mutation": {
+      "type": "object", "additionalProperties": false,
+      "required": ["id", "outcome", "detectedBy", "artifact"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "outcome": { "enum": ["KILLED", "SURVIVED", "ERROR", "SKIP", "TIMEOUT", "UNKNOWN"] },
+        "detectedBy": { "anyOf": [{ "$ref": "#/$defs/witness" }, { "type": "null" }] },
+        "artifact": { "$ref": "#/$defs/digest" }
+      }
+    },
+    "schedule": {
+      "type": "object", "additionalProperties": false,
+      "required": ["id", "start", "deadline"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "start": { "$ref": "#/$defs/number" },
+        "deadline": { "$ref": "#/$defs/number" }
+      }
+    },
+    "qualification": {
+      "type": "object", "additionalProperties": false,
+      "required": ["changeClass", "configDigest", "generation", "issuedAt", "expiresAt", "maxGap", "schedule"],
+      "properties": {
+        "changeClass": { "$ref": "#/$defs/id" },
+        "configDigest": { "$ref": "#/$defs/digest" },
+        "generation": { "$ref": "#/$defs/number" },
+        "issuedAt": { "$ref": "#/$defs/number" },
+        "expiresAt": { "$ref": "#/$defs/number" },
+        "maxGap": { "$ref": "#/$defs/number" },
+        "schedule": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/schedule" } }
+      }
+    },
+    "completedRun": {
+      "type": "object", "additionalProperties": false,
+      "required": ["id", "configDigest", "generation", "trigger", "completedAt", "authenticated", "verdict"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "configDigest": { "$ref": "#/$defs/digest" },
+        "generation": { "$ref": "#/$defs/number" },
+        "trigger": { "enum": ["SCHEDULED", "MANUAL"] },
+        "completedAt": { "$ref": "#/$defs/number" },
+        "authenticated": { "type": "boolean" },
+        "verdict": { "enum": ["PASS", "FAIL", "UNKNOWN"] }
+      }
+    },
+    "health": {
+      "type": "object", "additionalProperties": false,
+      "required": ["repo", "target", "changeClass", "configDigest", "generation", "state", "now", "trustedClock", "monitorAt", "evidenceAuthenticated", "runs"],
+      "properties": {
+        "repo": { "$ref": "#/$defs/number" },
+        "target": { "$ref": "#/$defs/id" },
+        "changeClass": { "$ref": "#/$defs/id" },
+        "configDigest": { "$ref": "#/$defs/digest" },
+        "generation": { "$ref": "#/$defs/number" },
+        "state": { "enum": ["UNQUALIFIED", "REQUALIFYING", "HEALTHY", "DEGRADED", "UNKNOWN", "SUSPENDED"] },
+        "now": { "$ref": "#/$defs/number" },
+        "trustedClock": { "type": "boolean" },
+        "monitorAt": { "$ref": "#/$defs/number" },
+        "evidenceAuthenticated": { "type": "boolean" },
+        "runs": { "type": "array", "items": { "$ref": "#/$defs/completedRun" } }
+      }
+    },
+    "plan": {
+      "type": "object", "additionalProperties": false,
+      "required": ["orderDigest", "profileDigest", "policyDigest", "allow", "app", "tests", "mutations", "inputs", "epoch", "qualification"],
+      "properties": {
+        "qualification": { "$ref": "#/$defs/qualification" },
+        "inputs": { "$ref": "#/$defs/inputs" },
+        "epoch": { "$ref": "#/$defs/number" },
+        "mutations": {
+          "type": "object", "minProperties": 1,
+          "propertyNames": { "$ref": "#/$defs/id" },
+          "additionalProperties": { "$ref": "#/$defs/witness" }
+        },
+        "orderDigest": { "$ref": "#/$defs/digest" },
+        "profileDigest": { "$ref": "#/$defs/digest" },
+        "policyDigest": { "$ref": "#/$defs/digest" },
+        "allow": { "$ref": "#/$defs/files" },
+        "app": { "$ref": "#/$defs/number" },
+        "tests": {
+          "type": "object", "minProperties": 1,
+          "propertyNames": { "$ref": "#/$defs/id" },
+          "additionalProperties": { "$ref": "#/$defs/cases" }
+        }
+      }
+    },
+    "candidate": {
+      "type": "object", "additionalProperties": false,
+      "required": ["attempt", "head", "tree", "parents", "modified", "pr"],
+      "properties": {
+        "attempt": { "type": "integer", "minimum": 1, "maximum": 3 },
+        "head": { "$ref": "#/$defs/oid" },
+        "tree": { "$ref": "#/$defs/oid" },
+        "parents": { "type": "array", "items": { "$ref": "#/$defs/oid" } },
+        "modified": { "$ref": "#/$defs/files" },
+        "pr": { "$ref": "#/$defs/number" }
+      }
+    },
+    "report": {
+      "type": "object", "additionalProperties": false,
+      "required": ["id", "result", "ran", "artifact"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "result": { "enum": ["PASS", "FAIL", "SKIP", "ERROR", "TIMEOUT", "FLAKY", "UNKNOWN"] },
+        "ran": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/id" } },
+        "artifact": { "$ref": "#/$defs/digest" }
+      }
+    },
+    "proof": {
+      "type": "object", "additionalProperties": false,
+      "required": ["binding", "verified", "reports", "positiveControl", "mutations"],
+      "properties": {
+        "positiveControl": { "enum": ["PASS", "FAIL", "ERROR", "SKIP", "TIMEOUT", "UNKNOWN"] },
+        "mutations": { "type": "array", "items": { "$ref": "#/$defs/mutation" } },
+        "binding": { "$ref": "#/$defs/digest" },
+        "verified": { "type": "boolean" },
+        "reports": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/report" } }
+      }
+    },
+    "live": {
+      "type": "object", "additionalProperties": false,
+      "required": ["repo", "target", "base", "head", "tree", "pr", "policyDigest", "receiptDigest", "app", "status", "strict", "protected", "eligible", "authorized", "withinBudget", "unspent", "inputs", "epoch", "health"],
+      "properties": {
+        "health": { "$ref": "#/$defs/health" },
+        "inputs": { "$ref": "#/$defs/inputs" },
+        "epoch": { "$ref": "#/$defs/number" },
+        "repo": { "$ref": "#/$defs/number" },
+        "target": { "$ref": "#/$defs/id" },
+        "base": { "$ref": "#/$defs/oid" },
+        "head": { "$ref": "#/$defs/oid" },
+        "tree": { "$ref": "#/$defs/oid" },
+        "pr": { "$ref": "#/$defs/number" },
+        "policyDigest": { "$ref": "#/$defs/digest" },
+        "receiptDigest": { "$ref": "#/$defs/digest" },
+        "app": { "$ref": "#/$defs/number" },
+        "status": { "enum": ["success", "failure", "skipped", "neutral", "pending", "error", "unknown"] },
+        "strict": { "type": "boolean" },
+        "protected": { "type": "boolean" },
+        "eligible": { "type": "boolean" },
+        "authorized": { "type": "boolean" },
+        "withinBudget": { "type": "boolean" },
+        "unspent": { "type": "boolean" }
+      }
+    }
+  }
+}

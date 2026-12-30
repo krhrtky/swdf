@@ -1,0 +1,111 @@
+{
+  "order": {
+    "v": 1, "repo": 101, "workId": "PAGER-17", "target": "main",
+    "base": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "problem": "一覧の最終ページで「次へ」が有効。B の (page,total)=(2,2) で true を再現。",
+    "goal": "整数 1 ≤ page ≤ total ≤ 20 に対し、次ページが存在する時だけ canNext を有効にする。",
+    "nonGoals": "範囲外入力、ページ数の算出、表示文言、ルーティングは変更しない。",
+    "files": ["src/pager.ts"],
+    "criteria": [
+      { "id": "AC-1", "given": "有効な最終ページ", "when": "canNext(page,total) を呼ぶ", "then": "false を返す" },
+      { "id": "AC-2", "given": "有効な最終ページより前のページ", "when": "canNext(page,total) を呼ぶ", "then": "true を返す" }
+    ]
+  },
+  "plan": {
+    "qualification": {
+      "changeClass": "navigation", "generation": 3,
+      "configDigest": "0606060606060606060606060606060606060606060606060606060606060606",
+      "issuedAt": 1800000000, "expiresAt": 1800003600, "maxGap": 120,
+      "schedule": [
+        { "id": "slot-1", "start": 1800000300, "deadline": 1800000600 },
+        { "id": "slot-2", "start": 1800001800, "deadline": 1800002100 }
+      ]
+    },
+    "epoch": 7,
+    "inputs": {
+      "spec": "0101010101010101010101010101010101010101010101010101010101010101",
+      "tests": "0202020202020202020202020202020202020202020202020202020202020202",
+      "verifier": "0303030303030303030303030303030303030303030303030303030303030303",
+      "dependencies": "0404040404040404040404040404040404040404040404040404040404040404",
+      "environment": "0505050505050505050505050505050505050505050505050505050505050505"
+    },
+    "mutations": {
+      "bad-boundary": { "suite": "private-AC-1", "caseId": "last-twenty" },
+      "always-off": { "suite": "private-AC-2", "caseId": "penultimate" }
+    },
+    "orderDigest": "7333ef7f92989eb87d3cefa6dfc6a8e5d6ff56932c86c40df2c9b70d7bed155b",
+    "profileDigest": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+    "policyDigest": "327320d4746a793e34f1317d807bf008e3d6e0a7aa0a795f37316d92cae213fa",
+    "allow": ["src/pager.ts"], "app": 42,
+    "tests": {
+      "static": ["type", "lint", "scope", "build"],
+      "regression": ["first-page", "prev", "out-of-range"],
+      "runtime": ["last-disabled", "forward-enabled"],
+      "control": ["red-before", "bad-boundary", "always-off", "good-reference"],
+      "public-AC-1": ["last-two"],
+      "private-AC-1": ["single", "last-twenty"],
+      "public-AC-2": ["first-of-two"],
+      "private-AC-2": ["penultimate", "middle"]
+    }
+  },
+  "candidate": {
+    "attempt": 2, "pr": 17,
+    "head": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "tree": "cccccccccccccccccccccccccccccccccccccccc",
+    "parents": ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"],
+    "modified": ["src/pager.ts"]
+  },
+  "proof": {
+    "positiveControl": "PASS",
+    "mutations": [
+      { "id": "bad-boundary", "outcome": "KILLED",
+        "detectedBy": { "suite": "private-AC-1", "caseId": "last-twenty" },
+        "artifact": "9999999999999999999999999999999999999999999999999999999999999999" },
+      { "id": "always-off", "outcome": "KILLED",
+        "detectedBy": { "suite": "private-AC-2", "caseId": "penultimate" },
+        "artifact": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }
+    ],
+    "binding": "d1bf3fcaa06f8fca1d0af8bf6b9bda491334f8274d8dee0427f879c7ffb1b9ca",
+    "verified": true,
+    "reports": [
+      { "id": "static", "result": "PASS", "ran": ["type","lint","scope","build"], "artifact": "1111111111111111111111111111111111111111111111111111111111111111" },
+      { "id": "regression", "result": "PASS", "ran": ["first-page","prev","out-of-range"], "artifact": "2222222222222222222222222222222222222222222222222222222222222222" },
+      { "id": "runtime", "result": "PASS", "ran": ["last-disabled","forward-enabled"], "artifact": "3333333333333333333333333333333333333333333333333333333333333333" },
+      { "id": "control", "result": "PASS", "ran": ["red-before","bad-boundary","always-off","good-reference"], "artifact": "4444444444444444444444444444444444444444444444444444444444444444" },
+      { "id": "public-AC-1", "result": "PASS", "ran": ["last-two"], "artifact": "5555555555555555555555555555555555555555555555555555555555555555" },
+      { "id": "private-AC-1", "result": "PASS", "ran": ["single","last-twenty"], "artifact": "6666666666666666666666666666666666666666666666666666666666666666" },
+      { "id": "public-AC-2", "result": "PASS", "ran": ["first-of-two"], "artifact": "7777777777777777777777777777777777777777777777777777777777777777" },
+      { "id": "private-AC-2", "result": "PASS", "ran": ["penultimate","middle"], "artifact": "8888888888888888888888888888888888888888888888888888888888888888" }
+    ]
+  },
+  "live": {
+    "health": {
+      "repo": 101, "target": "main", "changeClass": "navigation", "generation": 3,
+      "configDigest": "0606060606060606060606060606060606060606060606060606060606060606",
+      "state": "HEALTHY", "now": 1800002040, "trustedClock": true,
+      "monitorAt": 1800002000, "evidenceAuthenticated": true,
+      "runs": [
+        { "id": "slot-1", "generation": 3, "trigger": "SCHEDULED",
+          "configDigest": "0606060606060606060606060606060606060606060606060606060606060606",
+          "completedAt": 1800000599, "authenticated": true, "verdict": "PASS" }
+      ]
+    },
+    "epoch": 7,
+    "inputs": {
+      "spec": "0101010101010101010101010101010101010101010101010101010101010101",
+      "tests": "0202020202020202020202020202020202020202020202020202020202020202",
+      "verifier": "0303030303030303030303030303030303030303030303030303030303030303",
+      "dependencies": "0404040404040404040404040404040404040404040404040404040404040404",
+      "environment": "0505050505050505050505050505050505050505050505050505050505050505"
+    },
+    "repo": 101, "target": "main", "pr": 17,
+    "base": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "head": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "tree": "cccccccccccccccccccccccccccccccccccccccc",
+    "policyDigest": "327320d4746a793e34f1317d807bf008e3d6e0a7aa0a795f37316d92cae213fa",
+    "receiptDigest": "a34c3df77255939aaa27fd0b2238db464b8b395a0a71d482d4c102eb45c4ce34",
+    "app": 42, "status": "success",
+    "strict": true, "protected": true, "eligible": true,
+    "authorized": true, "withinBudget": true, "unspent": true
+  }
+}
