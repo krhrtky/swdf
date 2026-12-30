@@ -26,6 +26,13 @@ CERT_INVARIANTS = "CertType UnknownOnLapse CanReconcile"
 CERT_PROPERTIES = "Certified Monitored NoRevival"
 VIOLATION_INVARIANT = 12
 VIOLATION_ACTION = 13
+SAMPLES = 100
+SIMULATIONS = {
+    "NormalFactory": (FACTORY, SAMPLES, ("Published", "Issued", "Merged")),
+    "NormalCertification": (CERTIFICATION, SAMPLES, ("Prepared", "Issued", "Completed")),
+    "FaultFactory": (FACTORY, 1, ("Revoked", "ReplyLost", "Undelivered", "Rejected")),
+    "FaultCertification": (CERTIFICATION, 1, ("LapsedBeforeIssue", "LapsedInFlight", "Reconciled")),
+}
 
 WITNESSES = {
     "repair, race, confirmed": "Witness01",
@@ -51,7 +58,7 @@ MUTATIONS = [
     ("ignore base", 'Set("base", "head").subseteq(fresh)', 'fresh.contains("head")', "ExactRefs"),
     ("ignore head", 'Set("base", "head").subseteq(fresh)', 'fresh.contains("base")', "ExactRefs"),
     ("assume timeout succeeded", 'Move("UNKNOWN")', 'Move("MERGED")', "Truthful"),
-    ("reopen held", "Apply, Lose,", 'all { phase == "HELD", Move("VERIFY") }, Apply, Lose,', "Stable"),
+    ("reopen held", "Apply, Observe,", 'all { phase == "HELD", Move("VERIFY") }, Apply, Observe,', "Stable"),
     ("unbounded repair", "attempt < Limit", "attempt <= Limit", "TypeOK"),
     ("ignore normal control", "normal, receipt ==", "true, receipt ==", "Capability"),
     ("use prior qualification", "receipt == attempt", "true", "Capability"),
@@ -114,9 +121,9 @@ def validate_configurations():
         (SPOTS, 2, f"INVARIANTS {EXAMPLES}"),
         (CERT, None, f"INVARIANTS {CERT_INVARIANTS} PROPERTIES {CERT_PROPERTIES}"),
     ):
-        bounds = (f'CONSTANTS Checks = {{"publicTest", "hiddenTest"}} Workers = {{"a", "b"}} '
+        bounds = (f'Checks = {{"publicTest", "hiddenTest"}} Workers = {{"a", "b"}} '
                   f'Mutants = {{"wrongParent", "staleReceipt"}} Limit = {limit} ') if limit else ""
-        if " ".join(cfg.split()) != f"INIT init NEXT step {bounds}{checks}":
+        if " ".join(cfg.split()) != f'INIT init NEXT step CONSTANTS environment = "all" {bounds}{checks}':
             raise ValueError(f"Unexpected bounds, restrictions or inactive checks: {cfg}")
     for witnesses, mutations, paths, defects in (
         (WITNESSES, MUTATIONS, 12, 20), (CERT_WITNESSES, CERT_MUTATIONS, 13, 13),
@@ -127,16 +134,51 @@ def validate_configurations():
             raise ValueError(f"Expected {defects} distinct mutations")
 
 
+def simulate(root, profile):
+    module, minimum, required = SIMULATIONS[profile]
+    result = subprocess.run(
+        ["quint", "run", root / f"{module}.qnt", f"--main={profile}", "--backend=typescript",
+         "--init=init", "--step=step", "--invariant=Simulation", "--seed=42",
+         f"--max-samples={SAMPLES}", "--max-steps=30", "--verbosity=2"],
+        env={**os.environ, "NO_COLOR": "1"}, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        text=True, timeout=30,
+    )
+    if result.returncode:
+        raise RuntimeError(f"{profile} failed\n{result.stdout}")
+    # Quint 0.35.1 exits successfully even when a declared observation was never reached.
+    counts = {name: int(hits) for name, hits in re.findall(
+        rf"^(\w+) was observed in (\d+) trace\(s\) out of {SAMPLES} explored ", result.stdout, re.MULTILINE
+    )}
+    if set(counts) != set(required) or any(hits > SAMPLES for hits in counts.values()):
+        raise RuntimeError(f"{profile}: expected observations {required}, got {counts}")
+    print(profile, " ".join(f"{name}={counts[name]}/{SAMPLES}" for name in required), flush=True)
+    return {name: counts[name] for name in required if counts[name] < minimum}
+
+
 def quick():
     for module in (FACTORY, CERTIFICATION):
         subprocess.run(["quint", "typecheck", MODEL / f"{module}.qnt"], check=True, timeout=30)
     subprocess.run(["quint", "test", MODEL / "Scenarios.qnt", "--backend=typescript",
                     "--seed=42"], check=True, timeout=30)
-    for module in (FACTORY, CERTIFICATION):
-        print(f"Simulating {module}", flush=True)
-        subprocess.run(["quint", "run", MODEL / f"{module}.qnt", "--backend=typescript",
-                        "--invariant=Simulation", "--seed=42", "--max-samples=100",
-                        "--max-steps=30", "--verbosity=1"], check=True, timeout=30)
+    for profile in SIMULATIONS:
+        if missing := simulate(MODEL, profile):
+            raise SystemExit(f"{profile}: step did not reach required coverage for {', '.join(missing)}")
+
+
+def check_issue_coverage():
+    for profile, before, after, completion in (
+        ("NormalFactory", "any { Read(w), Issue(w) }", "Read(w)", "Merged"),
+        ("NormalCertification", "Read, Issue, Apply, Observe", "Read, Apply, Observe", "Completed"),
+    ):
+        module = SIMULATIONS[profile][0]
+        design = module.removeprefix("MC") + ".qnt"
+        with tempfile.TemporaryDirectory(prefix="swdf-no-issue-") as folder:
+            root = Path(folder)
+            shutil.copy(MODEL / f"{module}.qnt", root)
+            (root / design).write_text(replace_once((MODEL / design).read_text(), before, after))
+            print(f"Checking {profile} with Issue removed from step", flush=True)
+            if simulate(root, profile) != {"Issued": 0, completion: 0}:
+                raise RuntimeError(f"{profile}: expected only Issued and {completion} to be unreachable")
 
 
 @contextmanager
@@ -259,5 +301,7 @@ if __name__ == "__main__":
     if args.quick:
         quick()
     else:
+        if not args.baseline:
+            check_issue_coverage()
         with tempfile.TemporaryDirectory(prefix="swdf-quint-") as folder, compiler(Path(folder)) as endpoint:
             check(Path(folder), endpoint, args.baseline)
