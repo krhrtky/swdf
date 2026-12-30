@@ -51,11 +51,37 @@ pub(crate) fn now() -> Result<u64> {
 pub(crate) fn local_commit(dir: &Path, sha: &str) -> Result<Value> {
     let data = git(
         dir,
-        &["show", "--no-patch", "--format=%T %P", sha, "--"],
+        &["show", "--no-patch", "--format=%H %T %P", sha, "--"],
         None,
     )?;
     let mut ids = data.split_ascii_whitespace();
+    ensure!(ids.next() == Some(sha), "GIT");
     Ok(json!({"tree":ids.next().context("GIT")?, "parents":ids.collect::<Vec<_>>()}))
+}
+
+fn preview_tree<'a>(commit: &'a Value, base: &str, head: &str) -> Result<&'a str> {
+    ensure!(commit["parents"] == json!([base, head]), "TEST_MERGE");
+    oid(&commit["tree"]).context("TEST_MERGE")
+}
+
+pub fn inspect_merge(dir: &Path, base: &str, head: &str, merge: &str) -> Result<Value> {
+    for sha in [base, head, merge] {
+        oid(&json!(sha))?;
+    }
+    let preview = local_commit(dir, merge)?;
+    let merged_tree = preview_tree(&preview, base, head)?;
+    let candidate = local_commit(dir, head)?;
+    let parent = crate::call(
+        "checkParent",
+        &[
+            json!({"base":base}),
+            json!({"head":head, "parents":candidate["parents"]}),
+        ],
+    )?;
+    ensure!(parent.is_null(), "PARENT");
+    let tree = oid(&candidate["tree"])?;
+    ensure!(merged_tree == tree, "TEST_MERGE");
+    Ok(json!({"base":base, "head":head, "merge":merge, "tree":tree}))
 }
 
 pub(crate) struct Repository {
@@ -303,9 +329,8 @@ fn prepare(remote: &impl Remote, kind: &str, ctx: &Value) -> Result<Value> {
         live["pr"] = json!(pr);
         live["eligible"] = json!(true);
         let preview = oid(&pull["preview"]).context("TEST_MERGE")?;
-        let test = remote.commit(preview)?;
         ensure!(
-            test["tree"] == tree && test["parents"] == json!([base, head]),
+            preview_tree(&remote.commit(preview)?, base, head)? == tree,
             "TEST_MERGE"
         );
         checks = remote.checks(preview)?;
