@@ -1,0 +1,2516 @@
+{
+  "config": {
+    "mode": "local",
+    "repo": 101,
+    "target": "main",
+    "owner": "fixture-owner",
+    "allow": [
+      "src/pager.ts",
+      "src/remaining.ts"
+    ],
+    "tests": {
+      "static": [
+        "type",
+        "lint",
+        "scope",
+        "build"
+      ],
+      "regression": [
+        "first-page",
+        "prev",
+        "out-of-range",
+        "invalid-page"
+      ],
+      "runtime": [
+        "last-disabled",
+        "forward-enabled",
+        "forward-available",
+        "count-display"
+      ],
+      "public-AC-1": [
+        "last-two"
+      ],
+      "public-AC-2": [
+        "first-of-two"
+      ],
+      "private-AC-1": [
+        "single",
+        "page-3-3",
+        "page-4-4",
+        "page-5-5",
+        "page-6-6",
+        "page-7-7",
+        "page-8-8",
+        "page-9-9",
+        "page-10-10",
+        "page-11-11",
+        "page-12-12",
+        "page-13-13",
+        "page-14-14",
+        "page-15-15",
+        "page-16-16",
+        "page-17-17",
+        "page-18-18",
+        "page-19-19",
+        "last-twenty"
+      ],
+      "private-AC-2": [
+        "page-1-3",
+        "page-2-3",
+        "page-1-4",
+        "page-2-4",
+        "page-3-4",
+        "page-1-5",
+        "page-2-5",
+        "page-3-5",
+        "page-4-5",
+        "page-1-6",
+        "page-2-6",
+        "page-3-6",
+        "page-4-6",
+        "page-5-6",
+        "page-1-7",
+        "page-2-7",
+        "page-3-7",
+        "page-4-7",
+        "page-5-7",
+        "page-6-7",
+        "page-1-8",
+        "page-2-8",
+        "page-3-8",
+        "page-4-8",
+        "page-5-8",
+        "page-6-8",
+        "page-7-8",
+        "page-1-9",
+        "page-2-9",
+        "page-3-9",
+        "page-4-9",
+        "page-5-9",
+        "page-6-9",
+        "page-7-9",
+        "page-8-9",
+        "page-1-10",
+        "page-2-10",
+        "page-3-10",
+        "middle",
+        "page-5-10",
+        "page-6-10",
+        "page-7-10",
+        "page-8-10",
+        "page-9-10",
+        "page-1-11",
+        "page-2-11",
+        "page-3-11",
+        "page-4-11",
+        "page-5-11",
+        "page-6-11",
+        "page-7-11",
+        "page-8-11",
+        "page-9-11",
+        "page-10-11",
+        "page-1-12",
+        "page-2-12",
+        "page-3-12",
+        "page-4-12",
+        "page-5-12",
+        "page-6-12",
+        "page-7-12",
+        "page-8-12",
+        "page-9-12",
+        "page-10-12",
+        "page-11-12",
+        "page-1-13",
+        "page-2-13",
+        "page-3-13",
+        "page-4-13",
+        "page-5-13",
+        "page-6-13",
+        "page-7-13",
+        "page-8-13",
+        "page-9-13",
+        "page-10-13",
+        "page-11-13",
+        "page-12-13",
+        "page-1-14",
+        "page-2-14",
+        "page-3-14",
+        "page-4-14",
+        "page-5-14",
+        "page-6-14",
+        "page-7-14",
+        "page-8-14",
+        "page-9-14",
+        "page-10-14",
+        "page-11-14",
+        "page-12-14",
+        "page-13-14",
+        "page-1-15",
+        "page-2-15",
+        "page-3-15",
+        "page-4-15",
+        "page-5-15",
+        "page-6-15",
+        "page-7-15",
+        "page-8-15",
+        "page-9-15",
+        "page-10-15",
+        "page-11-15",
+        "page-12-15",
+        "page-13-15",
+        "page-14-15",
+        "page-1-16",
+        "page-2-16",
+        "page-3-16",
+        "page-4-16",
+        "page-5-16",
+        "page-6-16",
+        "page-7-16",
+        "page-8-16",
+        "page-9-16",
+        "page-10-16",
+        "page-11-16",
+        "page-12-16",
+        "page-13-16",
+        "page-14-16",
+        "page-15-16",
+        "page-1-17",
+        "page-2-17",
+        "page-3-17",
+        "page-4-17",
+        "page-5-17",
+        "page-6-17",
+        "page-7-17",
+        "page-8-17",
+        "page-9-17",
+        "page-10-17",
+        "page-11-17",
+        "page-12-17",
+        "page-13-17",
+        "page-14-17",
+        "page-15-17",
+        "page-16-17",
+        "page-1-18",
+        "page-2-18",
+        "page-3-18",
+        "page-4-18",
+        "page-5-18",
+        "page-6-18",
+        "page-7-18",
+        "page-8-18",
+        "page-9-18",
+        "page-10-18",
+        "page-11-18",
+        "page-12-18",
+        "page-13-18",
+        "page-14-18",
+        "page-15-18",
+        "page-16-18",
+        "page-17-18",
+        "page-1-19",
+        "page-2-19",
+        "page-3-19",
+        "page-4-19",
+        "page-5-19",
+        "page-6-19",
+        "page-7-19",
+        "page-8-19",
+        "page-9-19",
+        "page-10-19",
+        "page-11-19",
+        "page-12-19",
+        "page-13-19",
+        "page-14-19",
+        "page-15-19",
+        "page-16-19",
+        "page-17-19",
+        "page-18-19",
+        "page-1-20",
+        "page-2-20",
+        "page-3-20",
+        "page-4-20",
+        "page-5-20",
+        "page-6-20",
+        "page-7-20",
+        "page-8-20",
+        "page-9-20",
+        "page-10-20",
+        "page-11-20",
+        "page-12-20",
+        "page-13-20",
+        "page-14-20",
+        "page-15-20",
+        "page-16-20",
+        "page-17-20",
+        "page-18-20",
+        "penultimate"
+      ],
+      "public-AC-3": [
+        "one-left"
+      ],
+      "private-AC-3": [
+        "none-left",
+        "all-following"
+      ],
+      "control": [
+        "red-before",
+        "good-reference",
+        "bad-boundary",
+        "always-off",
+        "includes-current"
+      ]
+    },
+    "mutations": {
+      "bad-boundary": {
+        "suite": "private-AC-1",
+        "caseId": "last-twenty"
+      },
+      "always-off": {
+        "suite": "private-AC-2",
+        "caseId": "penultimate"
+      },
+      "includes-current": {
+        "suite": "private-AC-3",
+        "caseId": "none-left"
+      }
+    },
+    "profile": {
+      "modules": {
+        "src/pager.ts": {
+          "method": "canNext",
+          "prefix": "export function canNext(p: number, n: number): boolean {\n  if (p < 1 || p > n) return false;\n  return ",
+          "suffix": ";\n}\n\nexport function next(p: number, n: number): number {\n  return canNext(p, n) ? p + 1 : p;\n}\n\nexport function prev(p: number): number {\n  return Math.max(1, p - 1);\n}\n",
+          "parameters": [
+            "p",
+            "n"
+          ],
+          "returnType": "boolean",
+          "reference": "export function canNext(p: number, n: number): boolean {\n  if (p < 1 || p > n) return false;\n  return p + 1 <= n;\n}\n\nexport function next(p: number, n: number): number {\n  return canNext(p, n) ? p + 1 : p;\n}\n\nexport function prev(p: number): number {\n  return Math.max(1, p - 1);\n}\n"
+        },
+        "src/remaining.ts": {
+          "method": "remaining",
+          "prefix": "export function remaining(p: number, n: number): number {\n  if (p < 1 || p > n) return 0;\n  return ",
+          "suffix": ";\n}\n",
+          "parameters": [
+            "p",
+            "n"
+          ],
+          "returnType": "number",
+          "reference": "export function remaining(p: number, n: number): number {\n  if (p < 1 || p > n) return 0;\n  return n + 0 - p;\n}\n"
+        }
+      },
+      "cases": {
+        "regression": {
+          "first-page": {
+            "method": "canNext",
+            "args": [
+              1,
+              3
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "prev": {
+            "method": "prev",
+            "args": [
+              2
+            ],
+            "expected": 1,
+            "file": "src/pager.ts"
+          },
+          "out-of-range": {
+            "method": "canNext",
+            "args": [
+              3,
+              2
+            ],
+            "expected": false,
+            "file": "src/pager.ts"
+          },
+          "invalid-page": {
+            "method": "remaining",
+            "args": [
+              0,
+              2
+            ],
+            "expected": 0,
+            "file": "src/remaining.ts"
+          }
+        },
+        "runtime": {
+          "last-disabled": {
+            "method": "next",
+            "args": [
+              3,
+              3
+            ],
+            "expected": 3,
+            "file": "src/pager.ts"
+          },
+          "forward-enabled": {
+            "method": "next",
+            "args": [
+              2,
+              4
+            ],
+            "expected": 3,
+            "file": "src/pager.ts"
+          },
+          "forward-available": {
+            "method": "canNext",
+            "args": [
+              4,
+              10
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "count-display": {
+            "method": "remaining",
+            "args": [
+              4,
+              10
+            ],
+            "expected": 6,
+            "file": "src/remaining.ts"
+          }
+        },
+        "public-AC-1": {
+          "last-two": {
+            "method": "canNext",
+            "args": [
+              2,
+              2
+            ],
+            "expected": false,
+            "file": "src/pager.ts"
+          }
+        },
+        "public-AC-2": {
+          "first-of-two": {
+            "method": "canNext",
+            "args": [
+              1,
+              2
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          }
+        },
+        "private-AC-1": {
+          "single": {
+            "method": "canNext",
+            "args": [
+              1,
+              1
+            ],
+            "expected": false,
+            "file": "src/pager.ts"
+          },
+          "page-3-3": {
+            "method": "canNext",
+            "args": [
+              3,
+              3
+            ],
+            "expected": false,
+            "file": "src/pager.ts"
+          },
+          "page-4-4": {
+            "method": "canNext",
+            "args": [
+              4,
+              4
+            ],
+            "expected": false,
+            "file": "src/pager.ts"
+          },
+          "page-5-5": {
+            "method": "canNext",
+            "args": [
+              5,
+              5
+            ],
+            "expected": false,
+            "file": "src/pager.ts"
+          },
+          "page-6-6": {
+            "method": "canNext",
+            "args": [
+              6,
+              6
+            ],
+            "expected": false,
+            "file": "src/pager.ts"
+          },
+          "page-7-7": {
+            "method": "canNext",
+            "args": [
+              7,
+              7
+            ],
+            "expected": false,
+            "file": "src/pager.ts"
+          },
+          "page-8-8": {
+            "method": "canNext",
+            "args": [
+              8,
+              8
+            ],
+            "expected": false,
+            "file": "src/pager.ts"
+          },
+          "page-9-9": {
+            "method": "canNext",
+            "args": [
+              9,
+              9
+            ],
+            "expected": false,
+            "file": "src/pager.ts"
+          },
+          "page-10-10": {
+            "method": "canNext",
+            "args": [
+              10,
+              10
+            ],
+            "expected": false,
+            "file": "src/pager.ts"
+          },
+          "page-11-11": {
+            "method": "canNext",
+            "args": [
+              11,
+              11
+            ],
+            "expected": false,
+            "file": "src/pager.ts"
+          },
+          "page-12-12": {
+            "method": "canNext",
+            "args": [
+              12,
+              12
+            ],
+            "expected": false,
+            "file": "src/pager.ts"
+          },
+          "page-13-13": {
+            "method": "canNext",
+            "args": [
+              13,
+              13
+            ],
+            "expected": false,
+            "file": "src/pager.ts"
+          },
+          "page-14-14": {
+            "method": "canNext",
+            "args": [
+              14,
+              14
+            ],
+            "expected": false,
+            "file": "src/pager.ts"
+          },
+          "page-15-15": {
+            "method": "canNext",
+            "args": [
+              15,
+              15
+            ],
+            "expected": false,
+            "file": "src/pager.ts"
+          },
+          "page-16-16": {
+            "method": "canNext",
+            "args": [
+              16,
+              16
+            ],
+            "expected": false,
+            "file": "src/pager.ts"
+          },
+          "page-17-17": {
+            "method": "canNext",
+            "args": [
+              17,
+              17
+            ],
+            "expected": false,
+            "file": "src/pager.ts"
+          },
+          "page-18-18": {
+            "method": "canNext",
+            "args": [
+              18,
+              18
+            ],
+            "expected": false,
+            "file": "src/pager.ts"
+          },
+          "page-19-19": {
+            "method": "canNext",
+            "args": [
+              19,
+              19
+            ],
+            "expected": false,
+            "file": "src/pager.ts"
+          },
+          "last-twenty": {
+            "method": "canNext",
+            "args": [
+              20,
+              20
+            ],
+            "expected": false,
+            "file": "src/pager.ts"
+          }
+        },
+        "private-AC-2": {
+          "page-1-3": {
+            "method": "canNext",
+            "args": [
+              1,
+              3
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-2-3": {
+            "method": "canNext",
+            "args": [
+              2,
+              3
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-1-4": {
+            "method": "canNext",
+            "args": [
+              1,
+              4
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-2-4": {
+            "method": "canNext",
+            "args": [
+              2,
+              4
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-3-4": {
+            "method": "canNext",
+            "args": [
+              3,
+              4
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-1-5": {
+            "method": "canNext",
+            "args": [
+              1,
+              5
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-2-5": {
+            "method": "canNext",
+            "args": [
+              2,
+              5
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-3-5": {
+            "method": "canNext",
+            "args": [
+              3,
+              5
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-4-5": {
+            "method": "canNext",
+            "args": [
+              4,
+              5
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-1-6": {
+            "method": "canNext",
+            "args": [
+              1,
+              6
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-2-6": {
+            "method": "canNext",
+            "args": [
+              2,
+              6
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-3-6": {
+            "method": "canNext",
+            "args": [
+              3,
+              6
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-4-6": {
+            "method": "canNext",
+            "args": [
+              4,
+              6
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-5-6": {
+            "method": "canNext",
+            "args": [
+              5,
+              6
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-1-7": {
+            "method": "canNext",
+            "args": [
+              1,
+              7
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-2-7": {
+            "method": "canNext",
+            "args": [
+              2,
+              7
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-3-7": {
+            "method": "canNext",
+            "args": [
+              3,
+              7
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-4-7": {
+            "method": "canNext",
+            "args": [
+              4,
+              7
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-5-7": {
+            "method": "canNext",
+            "args": [
+              5,
+              7
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-6-7": {
+            "method": "canNext",
+            "args": [
+              6,
+              7
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-1-8": {
+            "method": "canNext",
+            "args": [
+              1,
+              8
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-2-8": {
+            "method": "canNext",
+            "args": [
+              2,
+              8
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-3-8": {
+            "method": "canNext",
+            "args": [
+              3,
+              8
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-4-8": {
+            "method": "canNext",
+            "args": [
+              4,
+              8
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-5-8": {
+            "method": "canNext",
+            "args": [
+              5,
+              8
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-6-8": {
+            "method": "canNext",
+            "args": [
+              6,
+              8
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-7-8": {
+            "method": "canNext",
+            "args": [
+              7,
+              8
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-1-9": {
+            "method": "canNext",
+            "args": [
+              1,
+              9
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-2-9": {
+            "method": "canNext",
+            "args": [
+              2,
+              9
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-3-9": {
+            "method": "canNext",
+            "args": [
+              3,
+              9
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-4-9": {
+            "method": "canNext",
+            "args": [
+              4,
+              9
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-5-9": {
+            "method": "canNext",
+            "args": [
+              5,
+              9
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-6-9": {
+            "method": "canNext",
+            "args": [
+              6,
+              9
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-7-9": {
+            "method": "canNext",
+            "args": [
+              7,
+              9
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-8-9": {
+            "method": "canNext",
+            "args": [
+              8,
+              9
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-1-10": {
+            "method": "canNext",
+            "args": [
+              1,
+              10
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-2-10": {
+            "method": "canNext",
+            "args": [
+              2,
+              10
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-3-10": {
+            "method": "canNext",
+            "args": [
+              3,
+              10
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "middle": {
+            "method": "canNext",
+            "args": [
+              4,
+              10
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-5-10": {
+            "method": "canNext",
+            "args": [
+              5,
+              10
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-6-10": {
+            "method": "canNext",
+            "args": [
+              6,
+              10
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-7-10": {
+            "method": "canNext",
+            "args": [
+              7,
+              10
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-8-10": {
+            "method": "canNext",
+            "args": [
+              8,
+              10
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-9-10": {
+            "method": "canNext",
+            "args": [
+              9,
+              10
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-1-11": {
+            "method": "canNext",
+            "args": [
+              1,
+              11
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-2-11": {
+            "method": "canNext",
+            "args": [
+              2,
+              11
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-3-11": {
+            "method": "canNext",
+            "args": [
+              3,
+              11
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-4-11": {
+            "method": "canNext",
+            "args": [
+              4,
+              11
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-5-11": {
+            "method": "canNext",
+            "args": [
+              5,
+              11
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-6-11": {
+            "method": "canNext",
+            "args": [
+              6,
+              11
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-7-11": {
+            "method": "canNext",
+            "args": [
+              7,
+              11
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-8-11": {
+            "method": "canNext",
+            "args": [
+              8,
+              11
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-9-11": {
+            "method": "canNext",
+            "args": [
+              9,
+              11
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-10-11": {
+            "method": "canNext",
+            "args": [
+              10,
+              11
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-1-12": {
+            "method": "canNext",
+            "args": [
+              1,
+              12
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-2-12": {
+            "method": "canNext",
+            "args": [
+              2,
+              12
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-3-12": {
+            "method": "canNext",
+            "args": [
+              3,
+              12
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-4-12": {
+            "method": "canNext",
+            "args": [
+              4,
+              12
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-5-12": {
+            "method": "canNext",
+            "args": [
+              5,
+              12
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-6-12": {
+            "method": "canNext",
+            "args": [
+              6,
+              12
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-7-12": {
+            "method": "canNext",
+            "args": [
+              7,
+              12
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-8-12": {
+            "method": "canNext",
+            "args": [
+              8,
+              12
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-9-12": {
+            "method": "canNext",
+            "args": [
+              9,
+              12
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-10-12": {
+            "method": "canNext",
+            "args": [
+              10,
+              12
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-11-12": {
+            "method": "canNext",
+            "args": [
+              11,
+              12
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-1-13": {
+            "method": "canNext",
+            "args": [
+              1,
+              13
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-2-13": {
+            "method": "canNext",
+            "args": [
+              2,
+              13
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-3-13": {
+            "method": "canNext",
+            "args": [
+              3,
+              13
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-4-13": {
+            "method": "canNext",
+            "args": [
+              4,
+              13
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-5-13": {
+            "method": "canNext",
+            "args": [
+              5,
+              13
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-6-13": {
+            "method": "canNext",
+            "args": [
+              6,
+              13
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-7-13": {
+            "method": "canNext",
+            "args": [
+              7,
+              13
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-8-13": {
+            "method": "canNext",
+            "args": [
+              8,
+              13
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-9-13": {
+            "method": "canNext",
+            "args": [
+              9,
+              13
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-10-13": {
+            "method": "canNext",
+            "args": [
+              10,
+              13
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-11-13": {
+            "method": "canNext",
+            "args": [
+              11,
+              13
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-12-13": {
+            "method": "canNext",
+            "args": [
+              12,
+              13
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-1-14": {
+            "method": "canNext",
+            "args": [
+              1,
+              14
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-2-14": {
+            "method": "canNext",
+            "args": [
+              2,
+              14
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-3-14": {
+            "method": "canNext",
+            "args": [
+              3,
+              14
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-4-14": {
+            "method": "canNext",
+            "args": [
+              4,
+              14
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-5-14": {
+            "method": "canNext",
+            "args": [
+              5,
+              14
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-6-14": {
+            "method": "canNext",
+            "args": [
+              6,
+              14
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-7-14": {
+            "method": "canNext",
+            "args": [
+              7,
+              14
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-8-14": {
+            "method": "canNext",
+            "args": [
+              8,
+              14
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-9-14": {
+            "method": "canNext",
+            "args": [
+              9,
+              14
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-10-14": {
+            "method": "canNext",
+            "args": [
+              10,
+              14
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-11-14": {
+            "method": "canNext",
+            "args": [
+              11,
+              14
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-12-14": {
+            "method": "canNext",
+            "args": [
+              12,
+              14
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-13-14": {
+            "method": "canNext",
+            "args": [
+              13,
+              14
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-1-15": {
+            "method": "canNext",
+            "args": [
+              1,
+              15
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-2-15": {
+            "method": "canNext",
+            "args": [
+              2,
+              15
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-3-15": {
+            "method": "canNext",
+            "args": [
+              3,
+              15
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-4-15": {
+            "method": "canNext",
+            "args": [
+              4,
+              15
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-5-15": {
+            "method": "canNext",
+            "args": [
+              5,
+              15
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-6-15": {
+            "method": "canNext",
+            "args": [
+              6,
+              15
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-7-15": {
+            "method": "canNext",
+            "args": [
+              7,
+              15
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-8-15": {
+            "method": "canNext",
+            "args": [
+              8,
+              15
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-9-15": {
+            "method": "canNext",
+            "args": [
+              9,
+              15
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-10-15": {
+            "method": "canNext",
+            "args": [
+              10,
+              15
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-11-15": {
+            "method": "canNext",
+            "args": [
+              11,
+              15
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-12-15": {
+            "method": "canNext",
+            "args": [
+              12,
+              15
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-13-15": {
+            "method": "canNext",
+            "args": [
+              13,
+              15
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-14-15": {
+            "method": "canNext",
+            "args": [
+              14,
+              15
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-1-16": {
+            "method": "canNext",
+            "args": [
+              1,
+              16
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-2-16": {
+            "method": "canNext",
+            "args": [
+              2,
+              16
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-3-16": {
+            "method": "canNext",
+            "args": [
+              3,
+              16
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-4-16": {
+            "method": "canNext",
+            "args": [
+              4,
+              16
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-5-16": {
+            "method": "canNext",
+            "args": [
+              5,
+              16
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-6-16": {
+            "method": "canNext",
+            "args": [
+              6,
+              16
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-7-16": {
+            "method": "canNext",
+            "args": [
+              7,
+              16
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-8-16": {
+            "method": "canNext",
+            "args": [
+              8,
+              16
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-9-16": {
+            "method": "canNext",
+            "args": [
+              9,
+              16
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-10-16": {
+            "method": "canNext",
+            "args": [
+              10,
+              16
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-11-16": {
+            "method": "canNext",
+            "args": [
+              11,
+              16
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-12-16": {
+            "method": "canNext",
+            "args": [
+              12,
+              16
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-13-16": {
+            "method": "canNext",
+            "args": [
+              13,
+              16
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-14-16": {
+            "method": "canNext",
+            "args": [
+              14,
+              16
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-15-16": {
+            "method": "canNext",
+            "args": [
+              15,
+              16
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-1-17": {
+            "method": "canNext",
+            "args": [
+              1,
+              17
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-2-17": {
+            "method": "canNext",
+            "args": [
+              2,
+              17
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-3-17": {
+            "method": "canNext",
+            "args": [
+              3,
+              17
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-4-17": {
+            "method": "canNext",
+            "args": [
+              4,
+              17
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-5-17": {
+            "method": "canNext",
+            "args": [
+              5,
+              17
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-6-17": {
+            "method": "canNext",
+            "args": [
+              6,
+              17
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-7-17": {
+            "method": "canNext",
+            "args": [
+              7,
+              17
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-8-17": {
+            "method": "canNext",
+            "args": [
+              8,
+              17
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-9-17": {
+            "method": "canNext",
+            "args": [
+              9,
+              17
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-10-17": {
+            "method": "canNext",
+            "args": [
+              10,
+              17
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-11-17": {
+            "method": "canNext",
+            "args": [
+              11,
+              17
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-12-17": {
+            "method": "canNext",
+            "args": [
+              12,
+              17
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-13-17": {
+            "method": "canNext",
+            "args": [
+              13,
+              17
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-14-17": {
+            "method": "canNext",
+            "args": [
+              14,
+              17
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-15-17": {
+            "method": "canNext",
+            "args": [
+              15,
+              17
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-16-17": {
+            "method": "canNext",
+            "args": [
+              16,
+              17
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-1-18": {
+            "method": "canNext",
+            "args": [
+              1,
+              18
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-2-18": {
+            "method": "canNext",
+            "args": [
+              2,
+              18
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-3-18": {
+            "method": "canNext",
+            "args": [
+              3,
+              18
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-4-18": {
+            "method": "canNext",
+            "args": [
+              4,
+              18
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-5-18": {
+            "method": "canNext",
+            "args": [
+              5,
+              18
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-6-18": {
+            "method": "canNext",
+            "args": [
+              6,
+              18
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-7-18": {
+            "method": "canNext",
+            "args": [
+              7,
+              18
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-8-18": {
+            "method": "canNext",
+            "args": [
+              8,
+              18
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-9-18": {
+            "method": "canNext",
+            "args": [
+              9,
+              18
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-10-18": {
+            "method": "canNext",
+            "args": [
+              10,
+              18
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-11-18": {
+            "method": "canNext",
+            "args": [
+              11,
+              18
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-12-18": {
+            "method": "canNext",
+            "args": [
+              12,
+              18
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-13-18": {
+            "method": "canNext",
+            "args": [
+              13,
+              18
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-14-18": {
+            "method": "canNext",
+            "args": [
+              14,
+              18
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-15-18": {
+            "method": "canNext",
+            "args": [
+              15,
+              18
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-16-18": {
+            "method": "canNext",
+            "args": [
+              16,
+              18
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-17-18": {
+            "method": "canNext",
+            "args": [
+              17,
+              18
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-1-19": {
+            "method": "canNext",
+            "args": [
+              1,
+              19
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-2-19": {
+            "method": "canNext",
+            "args": [
+              2,
+              19
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-3-19": {
+            "method": "canNext",
+            "args": [
+              3,
+              19
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-4-19": {
+            "method": "canNext",
+            "args": [
+              4,
+              19
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-5-19": {
+            "method": "canNext",
+            "args": [
+              5,
+              19
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-6-19": {
+            "method": "canNext",
+            "args": [
+              6,
+              19
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-7-19": {
+            "method": "canNext",
+            "args": [
+              7,
+              19
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-8-19": {
+            "method": "canNext",
+            "args": [
+              8,
+              19
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-9-19": {
+            "method": "canNext",
+            "args": [
+              9,
+              19
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-10-19": {
+            "method": "canNext",
+            "args": [
+              10,
+              19
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-11-19": {
+            "method": "canNext",
+            "args": [
+              11,
+              19
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-12-19": {
+            "method": "canNext",
+            "args": [
+              12,
+              19
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-13-19": {
+            "method": "canNext",
+            "args": [
+              13,
+              19
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-14-19": {
+            "method": "canNext",
+            "args": [
+              14,
+              19
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-15-19": {
+            "method": "canNext",
+            "args": [
+              15,
+              19
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-16-19": {
+            "method": "canNext",
+            "args": [
+              16,
+              19
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-17-19": {
+            "method": "canNext",
+            "args": [
+              17,
+              19
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-18-19": {
+            "method": "canNext",
+            "args": [
+              18,
+              19
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-1-20": {
+            "method": "canNext",
+            "args": [
+              1,
+              20
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-2-20": {
+            "method": "canNext",
+            "args": [
+              2,
+              20
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-3-20": {
+            "method": "canNext",
+            "args": [
+              3,
+              20
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-4-20": {
+            "method": "canNext",
+            "args": [
+              4,
+              20
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-5-20": {
+            "method": "canNext",
+            "args": [
+              5,
+              20
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-6-20": {
+            "method": "canNext",
+            "args": [
+              6,
+              20
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-7-20": {
+            "method": "canNext",
+            "args": [
+              7,
+              20
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-8-20": {
+            "method": "canNext",
+            "args": [
+              8,
+              20
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-9-20": {
+            "method": "canNext",
+            "args": [
+              9,
+              20
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-10-20": {
+            "method": "canNext",
+            "args": [
+              10,
+              20
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-11-20": {
+            "method": "canNext",
+            "args": [
+              11,
+              20
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-12-20": {
+            "method": "canNext",
+            "args": [
+              12,
+              20
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-13-20": {
+            "method": "canNext",
+            "args": [
+              13,
+              20
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-14-20": {
+            "method": "canNext",
+            "args": [
+              14,
+              20
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-15-20": {
+            "method": "canNext",
+            "args": [
+              15,
+              20
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-16-20": {
+            "method": "canNext",
+            "args": [
+              16,
+              20
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-17-20": {
+            "method": "canNext",
+            "args": [
+              17,
+              20
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "page-18-20": {
+            "method": "canNext",
+            "args": [
+              18,
+              20
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "penultimate": {
+            "method": "canNext",
+            "args": [
+              19,
+              20
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          }
+        },
+        "public-AC-3": {
+          "one-left": {
+            "method": "remaining",
+            "args": [
+              1,
+              2
+            ],
+            "expected": 1,
+            "file": "src/remaining.ts"
+          }
+        },
+        "private-AC-3": {
+          "none-left": {
+            "method": "remaining",
+            "args": [
+              20,
+              20
+            ],
+            "expected": 0,
+            "file": "src/remaining.ts"
+          },
+          "all-following": {
+            "method": "remaining",
+            "args": [
+              1,
+              20
+            ],
+            "expected": 19,
+            "file": "src/remaining.ts"
+          }
+        }
+      },
+      "business": {
+        "AC-1": {
+          "source": "末尾に次の番号は存在しない",
+          "owner": "fixture-owner",
+          "boundary": {
+            "method": "canNext",
+            "args": [
+              1,
+              1
+            ],
+            "expected": false,
+            "file": "src/pager.ts"
+          },
+          "counterexample": {
+            "method": "canNext",
+            "args": [
+              1,
+              2
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          }
+        },
+        "AC-2": {
+          "source": "次の番号が一覧に含まれるときは遷移できる",
+          "owner": "fixture-owner",
+          "boundary": {
+            "method": "canNext",
+            "args": [
+              19,
+              20
+            ],
+            "expected": true,
+            "file": "src/pager.ts"
+          },
+          "counterexample": {
+            "method": "canNext",
+            "args": [
+              20,
+              20
+            ],
+            "expected": false,
+            "file": "src/pager.ts"
+          }
+        },
+        "AC-3": {
+          "source": "末尾の先にページは存在しない",
+          "owner": "fixture-owner",
+          "boundary": {
+            "method": "remaining",
+            "args": [
+              20,
+              20
+            ],
+            "expected": 0,
+            "file": "src/remaining.ts"
+          },
+          "counterexample": {
+            "method": "remaining",
+            "args": [
+              1,
+              2
+            ],
+            "expected": 1,
+            "file": "src/remaining.ts"
+          }
+        }
+      },
+      "red": {
+        "suite": "public-AC-1",
+        "caseId": "last-two",
+        "actual": true
+      },
+      "limits": {
+        "idle": 10,
+        "cpuSeconds": 5,
+        "memoryMiB": 256
+      },
+      "defects": {
+        "bad-boundary": {
+          "anchor": "export function canNext(p: number, n: number): boolean {\n  if (p < 1 || p > n) return false;\n  return ",
+          "replacement": "p <= n",
+          "actual": true,
+          "file": "src/pager.ts"
+        },
+        "always-off": {
+          "anchor": "export function canNext(p: number, n: number): boolean {\n  if (p < 1 || p > n) return false;\n  return ",
+          "replacement": "false",
+          "actual": false,
+          "file": "src/pager.ts"
+        },
+        "includes-current": {
+          "file": "src/remaining.ts",
+          "anchor": "export function remaining(p: number, n: number): number {\n  if (p < 1 || p > n) return 0;\n  return ",
+          "replacement": "n - p + 1",
+          "actual": 1
+        }
+      }
+    },
+    "app": 42,
+    "files": {},
+    "runtime": {
+      "budget": 30,
+      "cap": 10,
+      "model": "fixture",
+      "vault": "local.sqlite"
+    }
+  },
+  "order": {
+    "v": 1,
+    "repo": 101,
+    "workId": "PAGER-17",
+    "target": "main",
+    "base": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "problem": "一覧の最終ページで「次へ」が有効。B の (page,total)=(2,2) で true を再現。 残りページ数に現在ページも含まれてしまう。",
+    "goal": "整数 1 ≤ page ≤ total ≤ 20 に対し、次ページが存在する時だけ canNext を有効にする。 残りページ数は現在より後のページの数を返す。",
+    "nonGoals": "範囲外入力、ページ数の算出、表示文言、ルーティングは変更しない。",
+    "files": [
+      "src/pager.ts",
+      "src/remaining.ts"
+    ],
+    "criteria": [
+      {
+        "id": "AC-1",
+        "given": "有効な最終ページ",
+        "when": "canNext(page,total) を呼ぶ",
+        "then": "false を返す"
+      },
+      {
+        "id": "AC-2",
+        "given": "有効な最終ページより前のページ",
+        "when": "canNext(page,total) を呼ぶ",
+        "then": "true を返す"
+      },
+      {
+        "id": "AC-3",
+        "given": "有効なページ",
+        "when": "remaining(page,total) を呼ぶ",
+        "then": "現在より後のページ数を返す"
+      }
+    ]
+  },
+  "base": {
+    "src/pager.ts": "export function canNext(p: number, n: number): boolean {\n  if (p < 1 || p > n) return false;\n  return p <= n;\n}\n\nexport function next(p: number, n: number): number {\n  return canNext(p, n) ? p + 1 : p;\n}\n\nexport function prev(p: number): number {\n  return Math.max(1, p - 1);\n}\n",
+    "src/remaining.ts": "export function remaining(p: number, n: number): number {\n  if (p < 1 || p > n) return 0;\n  return n - p + 1;\n}\n"
+  },
+  "answers": [
+    {
+      "changes": [
+        {
+          "file": "src/pager.ts",
+          "content": "export function canNext(p: number, n: number): boolean {\n  if (p < 1 || p > n) return false;\n  return !(p === 2 && n === 2);\n}\n\nexport function next(p: number, n: number): number {\n  return canNext(p, n) ? p + 1 : p;\n}\n\nexport function prev(p: number): number {\n  return Math.max(1, p - 1);\n}\n"
+        },
+        {
+          "file": "src/remaining.ts",
+          "content": "export function remaining(p: number, n: number): number {\n  if (p < 1 || p > n) return 0;\n  return n - p;\n}\n"
+        }
+      ],
+      "criteria": [
+        {
+          "id": "AC-1",
+          "implementation": "有効域で次のページの存在を返す",
+          "validation": "false を返す"
+        },
+        {
+          "id": "AC-2",
+          "implementation": "有効域で次のページの存在を返す",
+          "validation": "true を返す"
+        },
+        {
+          "id": "AC-3",
+          "implementation": "総ページ数から現在ページを引く",
+          "validation": "現在より後のページ数を返す"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "changes": [
+        {
+          "file": "src/pager.ts",
+          "content": "export function canNext(p: number, n: number): boolean {\n  if (p < 1 || p > n) return false;\n  return p < n;\n}\n\nexport function next(p: number, n: number): number {\n  return canNext(p, n) ? p + 1 : p;\n}\n\nexport function prev(p: number): number {\n  return Math.max(1, p - 1);\n}\n"
+        },
+        {
+          "file": "src/remaining.ts",
+          "content": "export function remaining(p: number, n: number): number {\n  if (p < 1 || p > n) return 0;\n  return n - p;\n}\n"
+        }
+      ],
+      "criteria": [
+        {
+          "id": "AC-1",
+          "implementation": "有効域で次のページの存在を返す",
+          "validation": "false を返す"
+        },
+        {
+          "id": "AC-2",
+          "implementation": "有効域で次のページの存在を返す",
+          "validation": "true を返す"
+        },
+        {
+          "id": "AC-3",
+          "implementation": "総ページ数から現在ページを引く",
+          "validation": "現在より後のページ数を返す"
+        }
+      ],
+      "unresolved": []
+    }
+  ]
+}

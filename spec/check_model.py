@@ -1,42 +1,103 @@
-"""Finite protocol checks. Run TLC in disposable directories, including expected counterexamples."""
+"""Check Quint designs with the simulator and exhaustive TLC searches."""
 
+import argparse
+import hashlib
 import os
 import re
+import shutil
+import socket
 import subprocess
 import tempfile
+import time
+import zipfile
+from contextlib import contextmanager
 from pathlib import Path
 
 MODEL = Path(__file__).resolve().parent / "Factory.model"
-JAR = Path(os.environ.get("TLA2TOOLS_JAR", "~/.pdd-kit/tools/tla2tools/1.7.4/tla2tools.jar")).expanduser().resolve()
+FACTORY = "MCFactory"
+CERTIFICATION = "MCCertification"
 MAIN = (MODEL / "MCFactory.cfg").read_text()
 SPOTS = (MODEL / "FactorySpots.cfg").read_text()
 CERT = (MODEL / "MCCertification.cfg").read_text()
-SOURCE = (MODEL / "Factory.tla").read_text()
-CERT_SOURCE = (MODEL / "Certification.tla").read_text()
-VIOLATION_INVARIANT = 12
-VIOLATION_ACTION = 13
 INVARIANTS = "TypeOK Complete Once ExactRefs Truthful Capability"
 PROPERTIES = "Authorized Stable Validity"
 EXAMPLES = "NoOldPass LostIsUnknown NoSendAfterStop WrongParentBlocked NoStaleEvidence"
 CERT_INVARIANTS = "CertType UnknownOnLapse CanReconcile"
 CERT_PROPERTIES = "Certified Monitored NoRevival"
+VIOLATION_INVARIANT = 12
+VIOLATION_ACTION = 13
 
+WITNESSES = {
+    "repair, race, confirmed": "Witness01",
+    "unknown after apply": "Witness02",
+    "unknown without delivery": "Witness03",
+    "stopped before handoff": "Witness04",
+    "unseen base change before CAS": "Witness05",
+    "stale pass retained": "Witness06",
+    "rejected after send": "Witness07",
+    "single wrong parent": "Witness08",
+    "old qualification": "Witness09",
+    "profile changed before CAS": "Witness10",
+    "evidence changed before CAS": "Witness11",
+    "evidence changed after handoff": "Witness12",
+}
 
-def validate_configurations():
-    if set(MODEL.glob("*.cfg")) != {MODEL / name for name in
-                                   ("MCFactory.cfg", "FactorySpots.cfg", "MCCertification.cfg")}:
-        raise ValueError("Every model configuration must be checked")
-    for cfg, checks in (
-        (MAIN, f"INVARIANTS {INVARIANTS} PROPERTIES {PROPERTIES}"),
-        (SPOTS, f"INVARIANTS {EXAMPLES}"),
-        (CERT, f"INVARIANTS {CERT_INVARIANTS} PROPERTIES {CERT_PROPERTIES}"),
-    ):
-        if "INVARIANTS " + " ".join(cfg.partition("INVARIANTS")[2].split()) != checks:
-            raise ValueError(f"Expected active checks: {checks}")
-        if any(token in cfg for token in ("CONSTRAINT", "SYMMETRY", "CHECK_DEADLOCK", r"\*", "(*")):
-            raise ValueError("Unexpected model restriction or commented configuration")
-        if cfg != CERT and "Mutants = {wrongParent, staleReceipt}" not in cfg:
-            raise ValueError("The approved mutant set must be present")
+MUTATIONS = [
+    ("reuse prior pass", "passed.get(c) == attempt", "passed.get(c) > 0", "Complete"),
+    ("skip gate", "Checks.forall(c => passed.get(c) == attempt)", "true", "Complete"),
+    ("double issue", 'phase == "PUBLISHED", readers.contains(w)',
+     'Set("PUBLISHED", "ISSUED").contains(phase), readers.contains(w)', "Once"),
+    ("ignore revocation", 'readers.contains(w), fresh.contains("policy")', "readers.contains(w)", "Authorized"),
+    ("ignore base", 'Set("base", "head").subseteq(fresh)', 'fresh.contains("head")', "ExactRefs"),
+    ("ignore head", 'Set("base", "head").subseteq(fresh)', 'fresh.contains("base")', "ExactRefs"),
+    ("assume timeout succeeded", 'Move("UNKNOWN")', 'Move("MERGED")', "Truthful"),
+    ("reopen held", "Apply, Lose,", 'all { phase == "HELD", Move("VERIFY") }, Apply, Lose,', "Stable"),
+    ("unbounded repair", "attempt < Limit", "attempt <= Limit", "TypeOK"),
+    ("ignore normal control", "normal, receipt ==", "true, receipt ==", "Capability"),
+    ("use prior qualification", "receipt == attempt", "true", "Capability"),
+    ("accept a single kill", "Mutants.forall(m =>", "Mutants.exists(m =>", "Capability"),
+    *((f"accept {bad}", 'results.get(m) == "detected"',
+       f'Set("detected", "{bad}").contains(results.get(m))', "Capability")
+      for bad in ("survived", "wrongReason", "unknown", "missing")),
+    ("count parent only", 'parents == ["base"]', "parents.length() == 1", "Validity"),
+    ("publish invalidated receipt", 'phase == "VERIFY", fresh == Inputs',
+     'phase == "VERIFY", Set("base", "head", "policy").subseteq(fresh)', "Validity"),
+    ("ignore profile change", 'Set("profile", "evidence").subseteq(fresh)', 'fresh.contains("evidence")', "Validity"),
+    ("ignore evidence change", 'Set("profile", "evidence").subseteq(fresh)', 'fresh.contains("profile")', "Validity"),
+]
+
+CERT_WITNESSES = {
+    "opens at issue time": "Witness01",
+    "just before expiry": "Witness02",
+    "expires at equality": "Witness03",
+    "monitor expired alone": "Witness04",
+    "job expired alone": "Witness05",
+    "missed both deadlines": "Witness06",
+    "lost clock": "Witness07",
+    "wrong scope": "Witness08",
+    "repair cannot revive": "Witness09",
+    "replacement cannot authorize old request": "Witness10",
+    "lapse before merge": "Witness11",
+    "expiry after issue before application": "Witness12",
+    "can reconcile after expiry": "Witness13",
+}
+
+CERT_MUTATIONS = [
+    ("allow before issue time", "heartbeat >= 1", "true", "Certified"),
+    ("include expiry instant", "now >= 4", "now > 4", "Certified"),
+    ("ignore lost clock", 'faults.contains("clock")', "false", "Certified"),
+    ("ignore unverified evidence", 'faults.contains("evidence")', "false", "Certified"),
+    ("ignore scope", 'not(faults.contains("scope"))', "true", "Certified"),
+    ("ignore generation", "generation == 1 and", "generation >= 1 and", "Certified"),
+    ("allow degraded", 'Health == "HEALTHY" and heartbeat >= 1',
+     'Set("HEALTHY", "DEGRADED").contains(Health) and heartbeat >= 1', "Certified"),
+    ("trust cached authorization", "prepared and Valid", "prepared", "Certified"),
+    ("extend monitor deadline", "now >= heartbeat + 2", "now > heartbeat + 2", "Monitored"),
+    ("extend required run deadline", "now >= 3", "now > 3", "Monitored"),
+    ("count old run", 'now >= 3 and job != "current"', 'now >= 3 and job == "pending"', "Monitored"),
+    ("revive stale generation", "recorded' = \"UNKNOWN\"", "recorded' = \"HEALTHY\"", "NoRevival"),
+    ("block reconciliation", "observed < applied", "observed < applied and Valid", "CanReconcile"),
+]
 
 
 def replace_once(value, old, new):
@@ -45,159 +106,158 @@ def replace_once(value, old, new):
     return value.replace(old, new)
 
 
-def run(label, module, config, *, model=None, witness=None, violation=None):
-    with tempfile.TemporaryDirectory(prefix="swdf-tlc-") as folder:
-        root = Path(folder)
-        target = "Certification.tla" if module == "MCCertification" else "Factory.tla"
-        for src in MODEL.glob("*.tla"):
-            (root / src.name).write_text(model if src.name == target and model is not None else src.read_text())
+def validate_configurations():
+    if {p.name for p in MODEL.glob("*.cfg")} != {"MCFactory.cfg", "FactorySpots.cfg", "MCCertification.cfg"}:
+        raise ValueError("Every model configuration must be checked")
+    for cfg, limit, checks in (
+        (MAIN, 3, f"INVARIANTS {INVARIANTS} PROPERTIES {PROPERTIES}"),
+        (SPOTS, 2, f"INVARIANTS {EXAMPLES}"),
+        (CERT, None, f"INVARIANTS {CERT_INVARIANTS} PROPERTIES {CERT_PROPERTIES}"),
+    ):
+        bounds = (f'CONSTANTS Checks = {{"publicTest", "hiddenTest"}} Workers = {{"a", "b"}} '
+                  f'Mutants = {{"wrongParent", "staleReceipt"}} Limit = {limit} ') if limit else ""
+        if " ".join(cfg.split()) != f"INIT init NEXT step {bounds}{checks}":
+            raise ValueError(f"Unexpected bounds, restrictions or inactive checks: {cfg}")
+    for witnesses, mutations, paths, defects in (
+        (WITNESSES, MUTATIONS, 12, 20), (CERT_WITNESSES, CERT_MUTATIONS, 13, 13),
+    ):
+        if len(witnesses) != paths or len(set(witnesses.values())) != paths:
+            raise ValueError(f"Expected {paths} distinct witnesses")
+        if len(mutations) != defects or len({label for label, *_ in mutations}) != defects:
+            raise ValueError(f"Expected {defects} distinct mutations")
+
+
+def quick():
+    for module in (FACTORY, CERTIFICATION):
+        subprocess.run(["quint", "typecheck", MODEL / f"{module}.qnt"], check=True, timeout=30)
+    subprocess.run(["quint", "test", MODEL / "Scenarios.qnt", "--backend=typescript",
+                    "--seed=42"], check=True, timeout=30)
+    for module in (FACTORY, CERTIFICATION):
+        print(f"Simulating {module}", flush=True)
+        subprocess.run(["quint", "run", MODEL / f"{module}.qnt", "--backend=typescript",
+                        "--invariant=Simulation", "--seed=42", "--max-samples=100",
+                        "--max-steps=30", "--verbosity=1"], check=True, timeout=30)
+
+
+@contextmanager
+def compiler(root):
+    # Reuse one private compiler for all mutants. Never attach to a developer's default server.
+    binary = Path(shutil.which("apalache-mc") or "apalache-mc").resolve(strict=True)
+    with zipfile.ZipFile(binary.parents[1] / "lib/apalache.jar") as jar:
+        for name in ("Apalache.tla", "Variants.tla"):
+            (root / name).write_bytes(jar.read(f"tla2sany/StandardModules/{name}"))
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    log = root / "compiler.log"
+    with log.open("w") as output, subprocess.Popen(
+        [binary, "server", f"--port={port}"], cwd=root, stdout=output, stderr=subprocess.STDOUT
+    ) as server:
+        try:
+            deadline = time.monotonic() + 30
+            while "The Apalache server is running" not in log.read_text():
+                if server.poll() is not None or time.monotonic() >= deadline:
+                    raise RuntimeError(f"Apalache startup failed\n{log.read_text()}")
+                time.sleep(0.05)
+            yield f"127.0.0.1:{port}"
+        finally:
+            server.terminate()
+
+
+def compile_model(root, endpoint, module, mutation=None):
+    design = module.removeprefix("MC") + ".qnt"
+    source = (MODEL / design).read_text()
+    (root / design).write_text(replace_once(source, *mutation) if mutation else source)
+    shutil.copyfile(MODEL / f"{module}.qnt", root / f"{module}.qnt")
+    subprocess.run(["quint", "compile", f"{module}.qnt", "--target=tlaplus",
+                    f"--server-endpoint={endpoint}", f"--out={module}.tla"],
+                   cwd=root, check=True, timeout=60)
+
+
+def run(root, jar, label, module, config, *, states=None, generated=None, witness=None, violation=None):
+    with tempfile.TemporaryDirectory(prefix="tlc-", dir=root) as folder:
+        work = Path(folder)
+        for name in ("Apalache.tla", "Variants.tla", f"{module}.tla"):
+            shutil.copyfile(root / name, work / name)
         if witness:
-            (root / "Probe.tla").write_text(
+            (work / "Probe.tla").write_text(
                 f"---- MODULE Probe ----\nEXTENDS {module}\nAbsent == ~({witness})\n====\n"
             )
             module = "Probe"
             config += "\nINVARIANT Absent\n"
             violation = "Absent"
-        (root / "Run.cfg").write_text(config)
+        (work / "Run.cfg").write_text(config)
         result = subprocess.run(
-            ["java", "-XX:+UseParallelGC", f"-Djava.io.tmpdir={root}", "-cp", str(JAR),
+            ["java", "-XX:+UseParallelGC", f"-Djava.io.tmpdir={work}", "-cp", jar,
              "tlc2.TLC", "-workers", "1", "-config", "Run.cfg", f"{module}.tla"],
-            cwd=root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=120
+            cwd=work, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=120
         )
         log = result.stdout
         if violation:
             action = violation in PROPERTIES.split() + CERT_PROPERTIES.split()
             kind = "Action property" if action else "Invariant"
             exit_code = VIOLATION_ACTION if action else VIOLATION_INVARIANT
-            expected = rf"^Error: {kind} (?:Intent!)?{violation} is violated\.$"
+            expected = rf"^Error: {kind} {violation} is violated\.$"
             if (result.returncode == exit_code and re.search(expected, log, re.MULTILINE)
                     and "State 1:" in log and "Running breadth-first search" in log):
                 actions = re.findall(r"State \d+: <(\w+)", log)[1:]
                 print(f"{label} [{violation}] {' -> '.join(actions)}")
                 return
         else:
-            counts = re.search(r"(\d+) distinct states found, 0 states left on queue\.", log)
-            if (result.returncode == 0 and counts and int(counts[1]) > 0
+            expected = f"{generated} states generated, {states} distinct states found, 0 states left on queue."
+            if (result.returncode == 0 and expected in log.splitlines()
                     and "Model checking completed. No error has been found." in log
                     and "Running breadth-first search" in log and "Error:" not in log):
-                print(f"{label} PASS ({counts[1]} states, queue empty)")
+                print(f"{label} PASS ({states} states, {generated} generated, queue empty)")
                 return
         raise RuntimeError(f"Unexpected TLC result for {label}, exit {result.returncode}\n{log}")
 
 
-def check_certification():
-    run("certification", "MCCertification", CERT)
-    isolated = r'recorded = "HEALTHY" /\ generation = 1 /\ faults = {} /\ Health = "UNKNOWN" /\ '
-    witnesses = {
-        "opens at issue time": r'now = 1 /\ ENABLED Issue',
-        "just before expiry": r'now = 3 /\ job = "current" /\ heartbeat = 3 /\ ENABLED Issue',
-        "expires at equality": isolated + r'now = 4 /\ job = "current" /\ heartbeat = 3',
-        "monitor expired alone": isolated + r'now = 3 /\ heartbeat = 1 /\ job = "current"',
-        "job expired alone": isolated + r'now = 3 /\ heartbeat = 2 /\ job = "pending"',
-        "missed both deadlines": isolated + r'now = 3 /\ heartbeat = 1 /\ job = "previous"',
-        "lost clock": r'now = 1 /\ faults = {"clock"} /\ Health = "UNKNOWN"',
-        "wrong scope": r'now = 1 /\ prepared /\ faults = {"scope"} /\ Health = "HEALTHY" /\ ~ENABLED Issue',
-        "repair cannot revive": r'now = 1 /\ prepared /\ recorded = "UNKNOWN" /\ faults = {} /\ ~ENABLED Issue',
-        "replacement cannot authorize old request": r'generation = 2 /\ heartbeat = 1 /\ prepared /\ faults = {} /\ '
-                                                    r'Health = "HEALTHY" /\ sent = 0 /\ ~ENABLED Issue',
-        "lapse before merge": isolated + r'now = 4 /\ heartbeat = 3 /\ job = "current" /\ prepared /\ '
-                                         r'observed = 3 /\ sent = 3 /\ ~ENABLED Issue',
-        "expiry after issue before application": isolated + r'now = 4 /\ sent = 4 /\ applied = 3 /\ ENABLED Apply',
-        "can reconcile after expiry": isolated + r'now = 4 /\ applied = 4 /\ observed = 3 /\ ENABLED Observe',
-    }
-    if len(witnesses) != 13:
-        raise ValueError("Expected 13 certification witnesses")
-    for label, predicate in witnesses.items():
-        run(label, "MCCertification", CERT, witness=predicate)
-    mutations = [
-        ("allow before issue time", "heartbeat >= 1", "TRUE", "Certified"),
-        ("include expiry instant", "now >= 4", "now > 4", "Certified"),
-        ("ignore lost clock", r'"clock" \in faults', "FALSE", "Certified"),
-        ("ignore unverified evidence", r'"evidence" \in faults', "FALSE", "Certified"),
-        ("ignore scope", r'"scope" \notin faults', "TRUE", "Certified"),
-        ("ignore generation", "generation = 1", "generation >= 1", "Certified"),
-        ("allow degraded", r'Health = "HEALTHY" /\ heartbeat >= 1',
-         r'Health \in {"HEALTHY", "DEGRADED"} /\ heartbeat >= 1', "Certified"),
-        ("trust cached authorization", r'prepared /\ Valid', "prepared", "Certified"),
-        ("extend monitor deadline", "now >= heartbeat + 2", "now > heartbeat + 2", "Monitored"),
-        ("extend required run deadline", "now >= 3", "now > 3", "Monitored"),
-        ("count old run", r'now >= 3 /\ job # "current"', r'now >= 3 /\ job = "pending"', "Monitored"),
-        ("revive stale generation", "recorded' = \"UNKNOWN\"", "recorded' = \"HEALTHY\"", "NoRevival"),
-        ("block reconciliation", r'observed < applied', r'observed < applied /\ Valid', "CanReconcile"),
-    ]
-    if len({label for label, *_ in mutations}) != 13:
-        raise ValueError("Expected 13 distinct certification mutations")
-    for label, before, after, prop in mutations:
-        category = "PROPERTY" if prop in CERT_PROPERTIES.split() else "INVARIANT"
-        run(label, "MCCertification", f"SPECIFICATION Spec\n{category} {prop}\n",
-            model=replace_once(CERT_SOURCE, before, after), violation=prop)
-    print(f"{len(witnesses)} certification witnesses reached, {len(mutations)} certification mutations detected")
+def check(root, endpoint, baseline):
+    jar = Path(os.environ.get("TLA2TOOLS_JAR") or shutil.which("tla2tools.jar") or "tla2tools.jar").resolve()
+    if not jar.is_file() or hashlib.sha256(jar.read_bytes()).hexdigest() != (
+        "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88"
+    ):
+        raise SystemExit("Missing or unexpected tla2tools.jar v1.7.4")
+    compile_model(root, endpoint, FACTORY)
+    compile_model(root, endpoint, CERTIFICATION)
+    expanded = replace_once(MAIN, '{"a", "b"}', '{"a", "b", "c"}')
+    expanded = replace_once(expanded, '"hiddenTest"}', '"hiddenTest", "lint"}')
+    expanded = replace_once(expanded, "Limit = 3", "Limit = 4")
+    run(root, jar, "protocol", FACTORY, MAIN, states=5561, generated=13906)
+    run(root, jar, "examples", FACTORY, SPOTS, states=3216, generated=7755)
+    run(root, jar, "expanded", FACTORY, expanded, states=24440, generated=77093)
+    run(root, jar, "certification", CERTIFICATION, CERT, states=27652, generated=108943)
+    if baseline:
+        return
+    if target := os.environ.get("SWDF_MODEL_DIR"):
+        Path(target).mkdir()
+        for module in (FACTORY, CERTIFICATION, "Apalache", "Variants"):
+            shutil.copy(root / f"{module}.tla", target)
 
-
-def check():
-    validate_configurations()
-    if not JAR.is_file():
-        raise SystemExit("Set TLA2TOOLS_JAR to the absolute path of tla2tools.jar v1.7.4")
-    run("protocol", "MCFactory", MAIN)
-    run("examples", "FactorySpots", SPOTS)
-    with_three = replace_once(MAIN, "{a, b}", "{a, b, c}")
-    more_checks = replace_once(with_three, "hiddenTest}", "hiddenTest, lint}")
-    expanded = replace_once(more_checks, "Limit = 3", "Limit = 4")
-    run("expanded", "MCFactory", expanded)
-    witnesses = {
-        "repair, race, confirmed": 'attempt = 2 /\\ phase = "MERGED" /\\ readers # {}',
-        "unknown after apply": 'phase = "UNKNOWN" /\\ remote = "applied"',
-        "unknown without delivery": 'phase = "UNKNOWN" /\\ remote = "lost"',
-        "stopped before handoff": 'phase = "PUBLISHED" /\\ a \\in readers /\\ "policy" \\notin fresh',
-        "unseen base change before CAS": r'"base" \notin fresh /\ ENABLED Issue(a)',
-        "stale pass retained": 'attempt = 2 /\\ passed[publicTest] = 1 /\\ phase = "VERIFY"',
-        "rejected after send": 'phase = "HELD" /\\ remote = "denied"',
-        "single wrong parent": r'phase = "HELD" /\ proof.parents = <<"other">> /\ proof.normal /\ '
-                               r'proof.attemptId = attempt /\ \A m \in Mutants : proof.results[m] = "detected"',
-        "old qualification": r'phase = "HELD" /\ proof.attemptId = 1 /\ attempt = 2 /\ proof.normal /\ '
-                              r'proof.parents = <<"base">> /\ \A m \in Mutants : proof.results[m] = "detected"',
-        "profile changed before CAS": r'phase = "PUBLISHED" /\ a \in readers /\ "profile" \notin fresh',
-        "evidence changed before CAS": r'phase = "PUBLISHED" /\ a \in readers /\ "evidence" \notin fresh',
-        "evidence changed after handoff": r'phase = "MERGED" /\ "evidence" \notin fresh',
-    }
-    if len(witnesses) != 12:
-        raise ValueError("Expected 12 protocol witnesses")
-    for label, predicate in witnesses.items():
-        run(label, "FactorySpots", SPOTS, witness=predicate)
-    mutants = [
-        ("reuse prior pass", "passed[c] = attempt", "passed[c] > 0", "Complete"),
-        ("skip gate", r"\A c \in Checks : passed[c] = attempt", "TRUE", "Complete"),
-        ("double issue", r'phase = "PUBLISHED" /\ w \in readers',
-         r'phase \in {"PUBLISHED", "ISSUED"} /\ w \in readers', "Once"),
-        ("ignore revocation", r'w \in readers /\ "policy" \in fresh', r"w \in readers", "Authorized"),
-        ("ignore base", r'{"base", "head"} \subseteq fresh', r'"head" \in fresh', "ExactRefs"),
-        ("ignore head", r'{"base", "head"} \subseteq fresh', r'"base" \in fresh', "ExactRefs"),
-        ("assume timeout succeeded", "phase' = \"UNKNOWN\"", "phase' = \"MERGED\"", "Truthful"),
-        ("reopen held", r'\/ Apply \/ Lose',
-         r'''\/ (phase = "HELD" /\ phase' = "VERIFY" /\ UNCHANGED <<attempt, passed, fresh, readers, sends, remote, proof>>) \/ Apply \/ Lose''',
-         "Stable"),
-        ("unbounded repair", "attempt < Limit", "attempt <= Limit", "TypeOK"),
-        ("ignore normal control", "proof'.normal", "TRUE", "Capability"),
-        ("use prior qualification", "proof'.attemptId = attempt", "TRUE", "Capability"),
-        ("accept a single kill", r"\A m \in Mutants", r"\E m \in Mutants", "Capability"),
-        *((f"accept {bad}", 'proof\'.results[m] = "detected"',
-           rf"""proof'.results[m] \in {{"detected", "{bad}"}}""", "Capability")
-          for bad in ("survived", "wrongReason", "unknown", "missing")),
-        ("count parent only", """proof'.parents = <<"base">>""", "Len(proof'.parents) = 1", "Validity"),
-        ("publish invalidated receipt", r'phase = "VERIFY" /\ fresh = Inputs',
-         r'phase = "VERIFY" /\ {"base", "head", "policy"} \subseteq fresh', "Validity"),
-        ("ignore profile change", r'{"profile", "evidence"} \subseteq fresh', r'"evidence" \in fresh', "Validity"),
-        ("ignore evidence change", r'{"profile", "evidence"} \subseteq fresh', r'"profile" \in fresh', "Validity"),
-    ]
-    if len({label for label, *_ in mutants}) != 20:
-        raise ValueError("Expected 20 distinct model mutations")
-    for label, before, after, prop in mutants:
-        category = "PROPERTY" if prop in PROPERTIES.split() else "INVARIANT"
-        diagnostic = MAIN.split("INVARIANTS")[0] + f"{category} {prop}\n"
-        run(label, "MCFactory", diagnostic, model=replace_once(SOURCE, before, after), violation=prop)
-    print(f"{len(witnesses)} witnesses reached, {len(mutants)} model mutations detected")
-    check_certification()
+    for module, config, spots, witnesses, mutations in (
+        (FACTORY, MAIN, SPOTS, WITNESSES, MUTATIONS),
+        (CERTIFICATION, CERT, CERT, CERT_WITNESSES, CERT_MUTATIONS),
+    ):
+        for label, predicate in witnesses.items():
+            run(root, jar, label, module, spots, witness=predicate)
+        for label, before, after, prop in mutations:
+            category = "PROPERTY" if prop in PROPERTIES.split() + CERT_PROPERTIES.split() else "INVARIANT"
+            diagnostic = config.split("INVARIANTS")[0] + f"{category} {prop}\n"
+            compile_model(root, endpoint, module, (before, after))
+            run(root, jar, label, module, diagnostic, violation=prop)
+        print(f"{module}: {len(witnesses)} witnesses reached, {len(mutations)} model mutations detected")
 
 
 if __name__ == "__main__":
-    check()
+    parser = argparse.ArgumentParser(description=__doc__)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--quick", action="store_true", help="typecheck and simulate without TLC")
+    mode.add_argument("--baseline", action="store_true", help="check the four unmodified models only")
+    args = parser.parse_args()
+    validate_configurations()
+    if args.quick:
+        quick()
+    else:
+        with tempfile.TemporaryDirectory(prefix="swdf-quint-") as folder, compiler(Path(folder)) as endpoint:
+            check(Path(folder), endpoint, args.baseline)

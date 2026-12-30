@@ -16,18 +16,28 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
-        with:
-          node-version: '26.12.0'
-          package-manager-cache: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
-        with:
-          python-version: '3.11'
-      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
-        with:
-          distribution: temurin
-          java-version: '21'
-      - run: ./spec/verify.sh
+      - name: Check out the event commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git init --quiet
+          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+          echo "::add-mask::$auth"
+          AUTH_HEADER="Authorization: Basic $auth" git --config-env=http.extraHeader=AUTH_HEADER \
+            fetch --no-tags --depth=1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git checkout --quiet --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Install mise
+        run: |
+          mkdir -p "$RUNNER_TEMP/mise-bin"
+          curl -fsSL --proto '=https' --max-time 120 --retry 2 \
+            https://github.com/jdx/mise/releases/download/v2026.12.21/mise-v2026.12.21-linux-x64 \
+            -o "$RUNNER_TEMP/mise-bin/mise"
+          echo "43f7f3f2176f0cbf5ff69345604c86d55d6dacf062a73c5a4805b952afe406c0  $RUNNER_TEMP/mise-bin/mise" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/mise-bin/mise"
+          echo "$RUNNER_TEMP/mise-bin" >> "$GITHUB_PATH"
+      - name: Install the project toolchain
+        run: |
+          mise trust mise.toml
+          mise install
+      - run: mise run verify

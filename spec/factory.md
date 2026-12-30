@@ -49,7 +49,7 @@ flowchart LR
 4. 新規依頼には、現象の根拠、ゴール、非目標、編集ファイル一覧、ID が一意の Given/When/Then が必要。観測可能な期待値に落とせない、相互矛盾する、既に満たされる、対象が他の作業と重なる場合は `HELD`。理由と再現例を提示する。例として同じ入力に true と false を要求する二条件は、優先順位を推定して解決してはならない。
 5. 受付の信頼源は保守者が管理する承認台帳。K、D、B、検査計画のハッシュ P、許可モード、承認者、失効時刻を固定する。対象のリポジトリ・ブランチで同時に外部変更できる依頼は最大1件。未確定操作のある依頼を別 ID で迂回してはならない。異なる ID の意味上の重複は自動排除できないため、元チケットの一意な関連付けと既存 PR・履歴の照合を必須にする。
 
-受付の判定は [lookup](check_contract.cjs) に従う。`NEW` は新規受理を試せるという内部判定で、未承認の起動を許さない。受理後の応答には最低限 `phase` と `auditRef` を含める。`auditRef` はその状態版の記録を一意に引ける不変の参照。照会者の権限を確認し、記録から下表の内容を取得できるようにする。
+受付の判定は [lookup](check_contract.rs) に従う。`NEW` は新規受理を試せるという内部判定で、未承認の起動を許さない。受理後の応答には最低限 `phase` と `auditRef` を含める。`auditRef` はその状態版の記録を一意に引ける不変の参照。照会者の権限を確認し、記録から下表の内容を取得できるようにする。
 
 | 状態 | 記録に必要なもの | 次の操作 |
 |---|---|---|
@@ -81,7 +81,7 @@ flowchart LR
 
 ### R04　公開済みの候補には当該試行の全検査の合格がある。
 
-`hash` はキーを ASCII 昇順に再帰整列した JSON を、配列順を維持して空白なしの ECMAScript `JSON.stringify` で UTF-8 化した SHA-256 の小文字16進。対象のオブジェクトキーはスキーマ上 ASCII に限定する。文字列正規化・既定値補完を行わない。例の実行可能な定義は [check_contract.cjs](check_contract.cjs) の `canonical` と `digest`。検査計画上の配列順は固定し、実績の到着順には依存しない。
+`hash` はキーを ASCII 昇順に再帰整列した JSON を、配列順を維持して空白なしの ECMAScript `JSON.stringify` で UTF-8 化した SHA-256 の小文字16進。対象のオブジェクトキーはスキーマ上 ASCII に限定する。文字列正規化・既定値補完を行わない。例の実行可能な定義は [仕様クレート](lib.rs) の `canonical` と `digest`。検査計画上の配列順は固定し、実績の到着順には依存しない。
 
 ```text
 D = hash(order)
@@ -146,7 +146,7 @@ ID 重複は集合化する前に拒否する。`profileDigest` は固定した�
 | `authorized` | 承認の署名・対象・有効期間が一致、モードは自動マージ、全体・対象別の停止なし、担当世代は現行、他の変更者なし、R15 の認定が有効 |
 | `withinBudget,unspent` | 期限内かつ予算内、当該依頼で先行操作はすべて確定済み、merge 送信権は未消費 |
 
-全て満たしたときに限り `ALLOW_INTENT` を返す。これは R07 の比較更新を試してよいという意味だけを持つ。失敗は [判定例](check_contract.cjs) の `gate` の順に `FORMAT / ORDER / PLAN / SCOPE / POLICY / PARENT / BINDING / REPORTS / RESULT / CAPABILITY / RECEIPT / STALE / REF / QUALIFICATION / GUARD` で分類する。調停者は別途、状態と具体的な違反項目を記録する。
+全て満たしたときに限り `ALLOW_INTENT` を返す。これは R07 の比較更新を試してよいという意味だけを持つ。失敗は [判定例](check_contract.rs) の `gate` の順に `FORMAT / ORDER / PLAN / SCOPE / POLICY / PARENT / BINDING / REPORTS / RESULT / CAPABILITY / RECEIPT / STALE / REF / QUALIFICATION / GUARD` で分類する。調停者は別途、状態と具体的な違反項目を記録する。
 
 ### R09　適用時の親と候補は検証対象と一致する。
 

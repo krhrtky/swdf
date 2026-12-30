@@ -1,0 +1,22 @@
+[
+  ["rule != expected || check != expected","rule != check","Q01","HELD","PASS"],
+  ["real[k] != double[k]","k != \"reason\" && real[k] != double[k]","Q02","DEGRADED","PASS"],
+  ["idle >= limits[\"idle\"].as_i64().unwrap()","false","Q03","HELD","CONTINUE"],
+  ["!failures.is_empty()","failures.len() > 1","Q04","SUSPENDED","REVIEW"],
+  ["list(&input[\"required\"]).contains(id)","list(&input[\"required\"]).contains(id) || list(&input[\"exploratory\"]).contains(id)","Q05","HELD","PASS"],
+  ["observation[\"missed\"] == true","false","Q06","SUSPENDED","REEVALUATE"],
+  ["if missed {","if missed && !incomplete {","Q04","SUSPENDED","UNKNOWN"],
+  ["choices.iter().collect::<HashSet<_>>().len() == 1","true","Q07","ESCALATE","speed"],
+  ["affected(p, changed, graph, &next)","p == changed","Q08",true,false],
+  ["if approved == true {","if true {","Q09","REVIEW","REFER_TO_R01"],
+  ["missing.is_empty()","true","Q10","HELD","REVIEW"],
+  ["sample[\"completed\"] != 100","false","Q11","INSUFFICIENT","SUPPORTED"],
+  ["list(rounds).iter().all(correct)","list(rounds).iter().any(correct)","Q12","HELD","REVIEW"],
+  ["proposal[\"approved\"] == true","true","Q13","HELD","REQUALIFYING"],
+  ["elapsed.is_none()","false","Q11","INSUFFICIENT","SUPPORTED"],
+  ["!sample[\"regression\"].is_boolean()","false","Q11","INSUFFICIENT","SUPPORTED"],
+  ["row[\"authenticated\"] == true","true","Q04","UNKNOWN","SUSPENDED"],
+  ["row[\"generation\"] == target[\"generation\"]","true","Q04","UNKNOWN","SUSPENDED"],
+  ["!current[..*i].contains(row)","true","Q04","REVIEW","UNKNOWN"],
+  ["!measured(g[0])","false","Q04","UNKNOWN","REVIEW"]
+]

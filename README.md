@@ -1,29 +1,84 @@
-# SWDF — Codex が実装から GitHub PR のマージまで担うための仕様
+# SWDF — 承認された変更を検証し、GitHub PR をマージする工場
 
-**最初に作るもの**は、承認された小さな変更を一件受け取り、Codex が隔離環境で修正し、独立した検証を通過した候補を GitHub の保護ブランチに自動マージする仕組みである。完了時に、どの要件を、何で検証し、どの内容がマージされたかを辿れるようにする。結果を確かめられないときは、処理を止め、理由と照会先を残す。
+SWDF は、承認された小さな変更を一件受け取り、Codex が隔離環境で修正し、独立した検証を通過した候補を GitHub の保護ブランチに自動マージする仕組みである。完了時に、どの要件を、何で検証し、どの内容がマージされたかを辿れるようにする。結果を確かめられないときは、処理を止め、理由と照会先を残す。
 
-このリポジトリには構築前の調査、実装契約、実行可能な仕様検査を収録する。工場本体、GitHub App、対象リポジトリの設定、実運用の認定は含まない。
+[本体](src/lib.rs) は外部連携を含めて Rust で実装している。ビルド、実行、開発用の検証、CI の全工程で Node.js と npm は不要。[調停者](src/factory.rs) が[受付](src/order.rs)、[合否と認定期限](src/gate.rs)、[状態遷移・予算・送信権](src/workflow.rs)、[要求の評価](src/requirements.rs)をまとめる。[SQLite 台帳](src/ledger.rs)、[署名](src/integrity.rs)、[独立検証](src/verifier.rs)、[Git](src/candidate_git.rs)、[Docker と Codex CLI](src/runner.rs)、[GitHub REST](src/github_rest.rs) も同じ Rust ライブラリから利用する。
+
+変更できるのは承認済みの既存 TypeScript ファイルにある、互いに独立した純粋な式。複数ファイルを許可するには、ファイルごとの署名・式の位置・検査・変異を含む[プロファイル](docs/candidate.md)を承認する。実際のモデル呼出しと GitHub への書き込みは[導入条件](docs/operation.md)を満たした環境でのみ使う。
+
+## 開発環境と変更中の検査
+
+[mise](https://mise.jdx.dev/installing-mise.html)、Git、C コンパイラ、リンカーを用意する。[mise.toml](mise.toml) を確認し、初回はリポジトリのルートで次を実行する。CI も同じファイルから Rust 1.97.1、Python 3.11.18、Temurin 21.0.13.1、Quint 0.35.1、Apalache 0.62.4、TLA+ tools 1.7.4 を導入する。
+
+```sh
+mise trust mise.toml
+mise install
+mise run spec
+```
+
+| タイミング | コマンド | 検査範囲 |
+|---|---|---|
+| モデルを編集したら | `mise run quick` | Quint の型検査、送信と失効の5シナリオ、両モデル各100回のシミュレーション |
+| 実装前 | `mise run spec` | `quick` に加えて独立仕様の G01〜G55・Q01〜Q13 を検査し、TLC で4設定を全探索 |
+| 実装中 | `mise run check` | 上記に加えて本体にも同じ68件を適用し、書式と Clippy を検査 |
+| 保存するたび | `mise run watch` | 起動時と保存後に `check` を実行。検査中の変更は終了後に再検査。Ctrl+C で停止 |
+| マージ前 | `mise run verify` | CI と同じ全検証。変異、履歴再生、検査対象のハッシュ照合を含む |
+
+モデルの正本は [Quint](spec/Factory.model) の `.qnt` ファイル。全探索と履歴再生では `quint compile --target=tlaplus` が生成した同じ TLA+ を使う。変換は一時ディレクトリで行う。[ADR 0004](docs/adr/0004-quint.md) に検査の分担と移行の判断基準を記載した。
+
+仕様を変えるときは、先に [契約の判定例](spec/contract_cases.rs)・[認定の判定例](spec/qualification_cases.rs) や [Quint の性質](spec/Factory.model/MCFactory.qnt)・[送信と失効のテスト](spec/Factory.model/Scenarios.qnt) に期待結果を加える。`spec` で仕様の整合性を確認し、`check` で本体の不一致を再現してから実装を直す。個別の Rust テストは `mise exec -- cargo test --locked -p swdf a13` のように絞り込める。
+
+`watch` は初回に watchexec 2.10.0 を取り込む。Git フックの登録は不要。変更中の検査は Cargo のビルド成果物を再利用する。別の作業ツリーで作った実行ファイルの再利用を避けるため、`CARGO_TARGET_DIR` はツリーごとに分ける。[全検証](#検証を実行する)は毎回新しいディレクトリでビルドする。
+
+## ビルドと判定
+
+mise をシェルで有効にしていない場合は、以下の `cargo` コマンドの前に `mise exec --` を付ける。SQLite と、TypeScript の対象関数を評価する QuickJS はビルド時に組み込む。
+
+```sh
+cargo build --locked
+./target/debug/swdf gate < spec/example.json
+```
+
+仕様例の出力は `"ALLOW_INTENT"`。このコマンドは観測済みのスナップショットを評価するだけで、送信権の発行も通信も行わない。`cargo run --locked -- order` は標準入力に依頼単体の UTF-8 JSON を受け取り、受理できる形式なら整形した JSON を返す。
+
+## ローカルで一件を試す
+
+デモと通常テストには Git も必要。デモはビルド済みの実行ファイルだけを別の場所にコピーしても動作する。[単体配布の試験](tests/runtime.rs) では、空のディレクトリに実行ファイルと Git へのリンクだけを置いて両方の例を実行する。
+
+```sh
+./target/debug/swdf demo
+./target/debug/swdf demo --multi
+cargo test --locked
+```
+
+`demo` は一時ディレクトリ内に台帳と Git リポジトリを作る。1回目は公開例だけに合わせた案が非公開例で失敗する。2回目の合格後に ref、PR、status、merge を各1回発行し、模擬マージの確認後に `MERGED` と各 SHA を出力する。終了時に一時データを削除する。GitHub の認証情報やモデル利用料は不要。
+
+`--multi` ではページ送りに残りページ数の計算を加え、2ファイルを1コミットで変更する。通常検査221件と必須変異3件を実行する。モデルの回答と GitHub を模擬し、Git の実オブジェクト、別台帳の証拠、API の実測値を照合する。
 
 ## 最初に読む箇所
 
 | 目的 | 入口 |
 |---|---|
+| 実行や復旧の手順を確認する | [運用手順](docs/operation.md)・[候補の検査](docs/candidate.md)・[GitHub 接続](docs/github.md) |
+| 採否、利用後の結果、再認定を扱う | [要求と認定の管理](docs/governance.md)・[ADR 0003](docs/adr/0003-runtime.md) |
 | 調査から設計までの根拠を追う | [書籍・Lauren Tan 氏・公開事例・公式仕様の比較](docs/research.md) → [ADR 0001](docs/adr/0001-autonomous-merge.md)・[ADR 0002](docs/adr/0002-verification.md) |
-| Codex に実装を依頼する | [実装契約 R01〜R30](spec/factory.md) → [構築後の受入試験 A01〜A38](spec/acceptance.md#4-構築後の受入試験) |
-| 入力と判断結果を確かめる | [ページ送りの不具合例](spec/example.json) → [JSON Schema](spec/contract.schema.json) → [判定テスト G01〜G55](spec/check_contract.cjs) |
-| 二重送信や古い証拠の流用を検討する | [状態遷移](spec/Factory.model/Factory.tla) → [求める性質](spec/Factory.model/FactorySpec.tla) → [反例検査](spec/check_model.py) |
-| 工場が外部へ書き込める条件を確認する | [認定・期限・監視と送信の競合](spec/Factory.model/Certification.tla) → [認定の性質](spec/Factory.model/CertificationSpec.tla)・[要求と工場の判定例 Q01〜Q13](spec/check_qualification.cjs) |
+| 実装の契約と受入条件を確認する | [実装契約 R01〜R30](spec/factory.md) → [構築後の受入試験 A01〜A38](spec/acceptance.md#4-構築後の受入試験) |
+| 入力と判断結果を確かめる | [ページ送りの不具合例](spec/example.json) → [JSON Schema](spec/contract.schema.json) → [判定テスト G01〜G55](spec/contract_cases.rs) |
+| 二重送信や古い証拠の流用を検討する | [状態遷移](spec/Factory.model/Factory.qnt) → [求める性質](spec/Factory.model/MCFactory.qnt) → [反例検査](spec/check_model.py) |
+| 工場が外部へ書き込める条件を確認する | [認定・期限・監視と送信の競合](spec/Factory.model/Certification.qnt) → [認定の性質](spec/Factory.model/MCCertification.qnt)・[要求と工場の判定例 Q01〜Q13](spec/qualification_cases.rs) |
 | 検証を再実行する | [依存関係・コマンド・期待結果・限界](spec/acceptance.md) |
 
-[工場の認定と自動停止](spec/factory.md#7-工場の認定と自動停止)では、検査の未起動、認定期限切れ、環境差異、要求と期待値の共通の誤りを扱う。[要求を選ぶ判断と検証](spec/factory.md#8-要求を選ぶ判断と検証)では、原則と目標に基づく提案から人の採否判断までを扱う。A23〜A38 は構築後に検証する。
+[工場の認定と自動停止](spec/factory.md#7-工場の認定と自動停止)では、検査の未起動、認定期限切れ、環境差異、要求と期待値の共通の誤りを扱う。[要求を選ぶ判断と検証](spec/factory.md#8-要求を選ぶ判断と検証)では、原則と目標に基づく提案から人の採否判断までを扱う。ローカル試験と実環境の認定は別に管理する。
 
 ## 検証を実行する
 
 ```sh
-./spec/verify.sh
+mise run verify
 ```
 
-[受入基準と実行環境](spec/acceptance.md) に従い、一時コピーで契約テスト55件、認定などの判定例13件、[判定式の変異42件](spec/check_mutations.cjs)、TLA+ の4設定の全探索・成立例25件・モデルの変異33件を検査する。[GitHub Actions](.github/workflows/verify-spec.yml) は PR、push、手動、毎週月曜 12:17（日本時間）に同じ入口を使う。実行中に必須検査が欠けたら不合格とする。CI 自体の未起動は、構築後に独立した経路で検知する。
+[統合検査](verify.sh) は一時コピーで Rust の試験を実行し、既存の判定例との比較、Quint モデルへの履歴再生、[仕様単体の検査](spec/verify.sh) を行う。仕様だけの全検証は `mise exec -- ./spec/verify.sh` で実行できる。必要なツールを用意済みなら `./verify.sh` でも実行できる。専用イメージが必要な [Docker 接続試験](docs/candidate.md#隔離と-codex-cli-の接続試験) は通常テストの対象から外し、`./test/docker.sh` で個別に実行する。
+
+[受入基準と実行環境](spec/acceptance.md) に従い、一時コピーで契約テスト55件、認定などの判定例13件、[判定式の変異42件](spec/lib.rs)、Quint モデル4設定の全探索・成立例25件・モデルの変異33件を検査する。[GitHub Actions](.github/workflows/verify-spec.yml) は PR、push、手動、毎週月曜 12:17（日本時間）に同じ入口を使う。実行中に必須検査が欠けたら不合格とする。CI 自体の未起動は独立した監視報告と検査予定の期限で検知する。
 
 - **R13 検証能力の保証**　正常対照の成功に加え、必須の変異が指定した理由で全て検出されることを要求する。例えば G36 は親が1個でも承認した基点と異なれば拒否し、M04 で親の個数だけを比べる判定器に差し替えると失敗する。
 - **R14 検証結果の有効性の保証**　公開・送信前に候補、仕様、テスト、検証器、依存、環境、承認世代と証拠を再照合する。変更を元に戻しても一度失効した合格は使えない。
@@ -32,7 +87,7 @@
 - **R23〜R29 要求の選定**　原則と目標の版を固定し、入力の欠落と分類漏れを別々に測る。Agent は仮説を検証して提案する。要求の採否と規則の変更は人が決める。
 - **R30 複合障害**　別試行の不明や欠落で、確認済みの不良通過を覆わない。Q04 では6試行の全4,096通りを通常順と逆順で調べる。
 
-このリポジトリで検査するのは判定の仕様と形式モデルである。工場本体・実際の候補の変異検査、承認台帳、GitHub 上での強制は [A17〜A38](spec/acceptance.md#4-構築後の受入試験) を含む構築後の受入対象に残る。
+[仕様の判定器](spec/check_contract.rs)・[認定の判定器](spec/check_qualification.rs) と [本体](test/mutants/main.rs) に同じ G01〜G55、Q01〜Q13 を適用する。[変異試験](spec/build.rs) は Rust ソースの指定箇所だけを変更した M01〜M42 を試験専用の実行ファイルにコンパイルし、検出したケースと理由を照合する。[成功、競合、応答喪失の履歴](test/tlc/trace.rs) は二つのモデルで再生する。専用 repo での強制と [A01〜A38](spec/acceptance.md#4-構築後の受入試験) の受入は別途必要になる。
 
 ## 一件の流れ
 
@@ -61,14 +116,14 @@ flowchart TD
 
 例えば最終ページで「次へ」を無効にする依頼に対し、常に無効にする変更も、最終ページだけを試せば合格する。[例題](spec/acceptance.md#2-一件の具体例) では有効な210通りを列挙し、その変更が190通りで間違うことを示す。工場は事前に正常系・境界例・既知不良を用意し、検査そのものが欠陥を検出できることも確かめる。
 
-## 実装を始めるときの指示
+## 実装の変更と導入の順序
 
-1. R01〜R30 をこの版の規範、JSON Schema を形式、判定テストを期待例、TLA+ を限定した競合モデルとして読む。調査資料の事例から権限を追加しない。相互に食い違ったら、反例と影響する要件 ID を示して該当箇所の実装を止める。テストを弱めて合わせない。
+1. R01〜R30 をこの版の規範、JSON Schema を形式、判定テストを期待例、Quint を限定した競合モデルとして読む。調査資料の事例から権限を追加しない。相互に食い違ったら、反例と影響する要件 ID を示して該当箇所の実装を止める。テストを弱めて合わせない。
 2. 最初に依頼の受理・重複検出と純粋な合否判定を作る。G01〜G55 と Q01〜Q13 と同じ入出力を本体でも確かめる。検証済みフラグは保護された証拠から導出し、依頼者に指定させない。
 3. 次に隔離した実装・修正・検証と、永続台帳、模擬 GitHub を接続する。並行実行、クラッシュ、応答喪失を再現し、実装トレースと状態モデルの対応を確かめる。
 4. その後、専用の検証リポジトリで実際の Codex と GitHub を接続する。対象プロジェクトでは事前に受入試験と並行評価を行い、認定した範囲でのみ自動マージを有効にする。
 
-**実装前に確定すべき環境値**は、対象 repo とブランチ、許可ファイルと影響範囲、固定したビルド・検査・既知不良の一式、承認者、モデルと費用上限、証拠保管先、App と保護ルール、認定の対象・期限、独立監視の経路・予定・期限、判断原則、上位と個別の目標、比較条件、利用後の確認方法である。例の数値や識別子を導入先に流用しない。未設定でもローカルの模擬検証は可能。実環境への書込は有効化しない。
+**導入前に確定すべき環境値**は、対象 repo とブランチ、許可ファイルと影響範囲、固定したビルド・検査・既知不良の一式、承認者、モデルと費用上限、証拠保管先、App と保護ルール、認定の対象・期限、独立監視の経路・予定・期限、判断原則、上位と個別の目標、比較条件、利用後の確認方法である。例の数値や識別子を導入先に流用しない。未設定でもローカルの模擬検証は可能。実環境への書込は有効化しない。
 
 ## 保証範囲
 
