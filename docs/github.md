@@ -2,6 +2,31 @@
 
 [実装契約 R06〜R10](../spec/factory.md#4-github-と外部操作) の接続部は [Rust の Github トレイトと共通処理](../src/github.rs) で判定する。[Rust の送信判定](../src/workflow.rs) を [Factory](../src/factory.rs) が SQLite の書き込みトランザクション内で呼び出し、送信権と監査を記録する。依頼者や候補プロセスにはアダプタも台帳も渡さない。
 
+## SWDF 自身の PR での照合
+
+GitHub Actions の `pull_request` では、イベントに記録された基点 B、候補 H、仮マージ M を [統合検査](../verify.sh) に渡す。M だけを深さ1で取得すると H がなく、深さ2では Git が H を履歴の端として扱う。[ワークフロー](../.github/workflows/verify-spec.yml) は深さ3で取得し、検査の一時コピーでビルドした実行ファイルから元の Git 履歴を読む。
+
+手元で開いている PR を照合するには、リポジトリのルートで次を実行する。`gh` と `git fetch` が GitHub と通信する。`inspect-merge` は作業ファイルや ref を更新せず、ローカルの Git オブジェクトを読む。
+
+```sh
+PR=1  # 開いている PR の番号に置き換える
+read -r BASE HEAD_SHA MERGE <<EOF
+$(gh api "repos/{owner}/{repo}/pulls/$PR" --jq '[.base.sha, .head.sha, .merge_commit_sha] | @tsv')
+EOF
+git fetch --no-tags origin "refs/pull/$PR/merge" &&
+  test "$(git rev-parse FETCH_HEAD)" = "$MERGE" &&
+  ./target/debug/swdf inspect-merge "$BASE" "$HEAD_SHA" "$MERGE"
+```
+
+| 結果 | 意味 |
+|---|---|
+| `base`, `head`, `merge`, `tree` の JSON | H の親が B のみ、M の親が順に B と H、M と H のツリーが一致 |
+| `PARENT` | M の親は B と H だが、H が B の直後の1コミットという条件を満たさない。CLI は失敗し、PR の CI はツリー照合の対象外と通知して通常の検査を続ける |
+| `TEST_MERGE` | M の親の組み合わせ、順序、ツリーのいずれかが不一致。CI も失敗する |
+| `SHA` または `GIT` | SHA の形式が不正、または必要なコミットを読み取れない。仮マージ生成中や PR 更新時は、最新の3件の SHA を取得し直す |
+
+マージ後は M に実際のマージコミットを指定して同じ構造を照合できる。承認、許可ファイル、GitHub の保護設定、マージ主体、対象ブランチへの反映はこのコマンドでは検証しない。
+
 ## ローカルで確認する範囲
 
 ```sh

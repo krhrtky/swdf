@@ -2,33 +2,36 @@ use anyhow::{Result, bail, ensure};
 use serde_json::Value;
 use std::{
     io::{self, Read},
+    path::Path,
     process::ExitCode,
 };
 
-fn run() -> Result<Value> {
-    let args: Vec<_> = std::env::args().skip(1).collect();
-    if args.first().is_some_and(|s| s == "demo") {
-        ensure!(
-            args.len() == 1 || args.len() == 2 && args[1] == "--multi",
-            "usage: swdf demo [--multi]"
-        );
-        return swdf::demo::run(args.len() == 2);
-    }
-    ensure!(
-        args.len() == 1 && matches!(args[0].as_str(), "order" | "gate" | "execute"),
-        "usage: swdf gate | order | execute | demo [--multi]"
-    );
+fn read_input() -> Result<String> {
     let mut text = String::new();
     io::stdin().read_to_string(&mut text)?;
-    match args[0].as_str() {
-        "order" => {
-            let order = swdf::call("parseOrder", &[text.into()])?;
+    Ok(text)
+}
+
+fn run() -> Result<Value> {
+    let args: Vec<_> = std::env::args().skip(1).collect();
+    let args: Vec<_> = args.iter().map(String::as_str).collect();
+    match args.as_slice() {
+        ["inspect-merge", base, head, merge] => {
+            swdf::github::inspect_merge(Path::new("."), base, head, merge)
+        }
+        ["demo"] => swdf::demo::run(false),
+        ["demo", "--multi"] => swdf::demo::run(true),
+        ["demo", ..] => bail!("usage: swdf demo [--multi]"),
+        ["order"] => {
+            let order = swdf::call("parseOrder", &[read_input()?.into()])?;
             ensure!(!order.is_null(), "INVALID_ORDER");
             Ok(order)
         }
-        "gate" => swdf::assess_snapshot(&text).map_err(anyhow::Error::msg),
-        "execute" => swdf::runner::execute(&serde_json::from_str(&text)?),
-        _ => bail!("COMMAND"),
+        ["gate"] => swdf::assess_snapshot(&read_input()?).map_err(anyhow::Error::msg),
+        ["execute"] => swdf::runner::execute(&serde_json::from_str(&read_input()?)?),
+        _ => bail!(
+            "usage: swdf gate | order | execute | demo [--multi] | inspect-merge BASE HEAD MERGE"
+        ),
     }
 }
 

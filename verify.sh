@@ -2,8 +2,8 @@
 set -eu
 
 case "$#:${1:-}" in
-    0:|1:--spec) ;;
-    *) echo "usage: $0 [--spec]" >&2; exit 2 ;;
+    0:|1:--spec|4:--pr) ;;
+    *) echo "usage: $0 [--spec | --pr BASE HEAD MERGE]" >&2; exit 2 ;;
 esac
 
 root=$(CDPATH= cd "$(dirname "$0")" && pwd -P)
@@ -43,6 +43,16 @@ if [ "${1:-}" != "--spec" ]; then
     mkdir "$SWDF_TRACE_DIR"
     cargo clippy --locked --workspace --all-targets -- -D warnings
     cargo build --workspace --locked
+    if [ "${1:-}" = --pr ]; then
+        if result=$(cd "$root" && "$work/target/debug/swdf" inspect-merge "$2" "$3" "$4" 2>&1); then
+            printf 'SWDF inspect-merge %s\n' "$result"
+        elif [ "$result" = PARENT ]; then
+            echo "::notice::SWDF inspect-merge PARENT — head is not a single commit directly on base"
+        else
+            printf 'SWDF inspect-merge failed: %s\n' "$result" >&2
+            exit 1
+        fi
+    fi
     target/debug/swdf-mutants --baseline
     if ! cargo test --locked -p swdf -- --test-threads=4 > runtime.log; then
         cat runtime.log

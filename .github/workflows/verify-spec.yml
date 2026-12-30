@@ -24,7 +24,7 @@ jobs:
           auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
           echo "::add-mask::$auth"
           AUTH_HEADER="Authorization: Basic $auth" git --config-env=http.extraHeader=AUTH_HEADER \
-            fetch --no-tags --depth=1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+            fetch --no-tags --depth=3 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
           git checkout --quiet --detach FETCH_HEAD
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
       - name: Install mise
@@ -40,4 +40,13 @@ jobs:
         run: |
           mise trust mise.toml
           mise install
-      - run: mise run verify
+      - name: Verify the event commit
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            mise run verify -- --pr "$PR_BASE" "$PR_HEAD" "$GITHUB_SHA"
+          else
+            mise run verify
+          fi
