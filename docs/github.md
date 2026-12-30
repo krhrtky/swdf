@@ -41,10 +41,16 @@ cargo test --locked -p swdf --lib github
 |---|---|---|
 | `createRef` | B・親・T、既存 PR・専用 ref の有無。保存した H と一致するオブジェクトだけを転送 | 専用 ref が同じ repo の H |
 | `createPR` | 専用 ref は H、同じ K または元ブランチに対応する PR は閉じたものも含めて0件 | 作成主体・元と先の repo・元ブランチと H・対象・K・D・証拠参照が一致する PR が1件 |
-| `publishStatus` | 仮マージの親が順に B、H で tree が T。仮マージに検査があればその SHA、なければ H を固定 | 同じ SHA の `swdf/verified-v1` が1件で、検証 App と証拠参照が一致し明示的に成功 |
+| `publishStatus` | 仮マージの親が順に B、H で tree が T。仮マージに検査があればその SHA、なければ H を固定。自身の status が未発行で、それ以外の必須検査は同じ SHA で全て成功 | 同じ SHA の `swdf/verified-v1` が1件で、検証 App と証拠参照が一致し明示的に成功 |
 | `merge` | PR・保護条件・レビュー・必須検査を再取得。検査対象 SHA の切替、同名重複、未確認の実行記録を拒否 | マージ済み PR、マージ主体、応答の SHA、M の親と tree、現在の履歴に M を含むこと |
 
 確定した拒否は再照会後に停止する。照会不能、404、結果が見つからない場合は未確定を保つ。操作を再送する経路は設けない。成功応答と実際の tree が矛盾する場合などはインシデントとして扱う。
+
+## 送信権を消費する前の CI 待機
+
+委任案件は PR 詳細で仮マージ計算中を確認した場合、または信頼できる必須検査が進行中の場合に限り、`PUBLISHING` または `PUBLISHED` のまま待機する。計算中には `mergeable: null`、`mergeable_state: "unknown"` と `merge_commit_sha` フィールドを要求する。必須検査では発行元と対象を照合した上で、commit status の `pending`、または結論が明示的に null の `queued`、`in_progress`、`pending`、`waiting`、`requested` の check run を進行中とする。個別承認案件はこの待機を使わない。
+
+`CI_WAIT` の監査記録と案件の `ciWait` に対象操作、理由、対象 SHA（未確定の間は null）、仮マージ SHA、必須検査の構成ダイジェスト、次回照会時刻、案件の期限を保存する。次回照会は5秒後と案件期限の早い方とし、期限に達したら停止する。再開時は保護規則と検査結果を再取得し、対象の切替、必須検査の欠落・失敗・重複、証拠不明では停止する。待機中は送信権を消費しない。[A49 の HTTP 模擬試験](../src/github_rest/tests/qualification.rs) は計算中から検査中への移行、担当交代、期限、取消し、対象の切替と成功時の各1回の送信を検査する。
 
 ## 認証待ちに停止したときの扱い
 

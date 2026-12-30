@@ -389,6 +389,46 @@ fn a03_compare_every_git_entry_including_protected_files_modes_and_binary_blobs(
 }
 
 #[test]
+fn r04_disjoint_literals_cannot_be_frozen_even_if_every_pager_observation_matches() -> Result<()> {
+    let f = Example::new(false)?;
+    for expression in [
+        "1 === 2",
+        "(17) === ((23))",
+        "false === true",
+        "!(7 !== (8))",
+    ] {
+        let mut answer = f.answers[1].clone();
+        let content = &mut answer["changes"][0]["content"];
+        *content = content
+            .as_str()
+            .unwrap()
+            .replace("return p < n;", &format!("return p < n || ({expression});"))
+            .into();
+        rejected(f.build(&answer), "SCOPE");
+        assert!(f.git(&["for-each-ref", "refs/swdf/candidates"])?.is_empty());
+    }
+    let good = f.build(&f.answers[1])?;
+    let verified = f.service()?.verify(&f.order, &f.plan()?, &good)?;
+    assert_eq!(verified["failures"], json!([]));
+    let mut deployed = f.config["profile"].clone();
+    deployed["staticImage"] = format!("checker@sha256:{}", "b".repeat(64)).into();
+    rejected(
+        call(
+            "evidence.verify",
+            &[
+                f.plan()?,
+                good,
+                deployed,
+                verified["proof"].clone(),
+                verified["artifacts"].clone(),
+            ],
+        ),
+        "CONTROL",
+    );
+    Ok(())
+}
+
+#[test]
 fn a03_only_complete_answers_with_pure_well_typed_expressions_can_be_frozen() -> Result<()> {
     let f = Example::new(true)?;
     let valid = &f.answers[1];
@@ -541,6 +581,15 @@ fn a07_r19_pinned_images_network_model_and_limits_are_required_before_contacting
     }
     f.config["profile"]["agentLimits"] = limits;
     let service = Candidate::new(f.dir.path(), &f.config)?;
+    for mode in ["qualification", "auto"] {
+        let mut config = f.config.clone();
+        config["mode"] = mode.into();
+        rejected(Candidate::new(f.dir.path(), &config), "IMAGE");
+        config["profile"]["staticImage"] = "checker:latest".into();
+        rejected(Candidate::new(f.dir.path(), &config), "IMAGE");
+        config["profile"]["staticImage"] = format!("checker@sha256:{}", "b".repeat(64)).into();
+        Candidate::new(f.dir.path(), &config)?;
+    }
     for budget in [
         json!({}),
         json!({"cap":0,"reservation":"a".repeat(64)}),

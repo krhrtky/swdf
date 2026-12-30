@@ -146,7 +146,7 @@ fn verdict(r: &Value) -> bool {
 }
 
 fn same_trial(r: &Value, b: &Value) -> bool {
-    ["task", "round", "budget"].iter().all(|&k| r[k] == b[k])
+    r["task"] == b["task"] && r["round"] == b["round"]
 }
 
 fn valid_baseline(baseline: &[Value]) -> bool {
@@ -203,8 +203,12 @@ fn compare_runs(target: &Value, baseline: &[Value], runs: &[Value]) -> Value {
         }
     }
     for &r in &records {
-        if !baseline.iter().any(|b| same_trial(r, b)) {
-            reasons.push(json!({"reason": "UNSCHEDULED", "record": r}));
+        match baseline.iter().find(|b| same_trial(r, b)) {
+            None => reasons.push(json!({"reason": "UNSCHEDULED", "record": r})),
+            Some(b) if r["budget"] != b["budget"] => {
+                reasons.push(json!({"reason": "BUDGET", "trial": b, "record": r}));
+            }
+            _ => {}
         }
         if records.iter().filter(|x| x["event"] == r["event"]).count() != 1 {
             reasons.push(json!({"reason": "EVENT_CONFLICT", "record": r}));

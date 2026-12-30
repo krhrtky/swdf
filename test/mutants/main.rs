@@ -35,21 +35,24 @@ fn inventory(log: &str) -> Result<()> {
         "unexpected exclusions: {ignored:?}"
     );
     ensure!(
-        passed.len() == 86,
-        "expected 86 runtime tests, found {}",
+        passed.len() == 117,
+        "expected 117 runtime tests, found {}",
         passed.len()
     );
     let coverage: HashSet<_> = passed
         .iter()
         .flat_map(|name| name.split([':', '_']))
         .collect();
-    for i in 1..=38 {
+    for i in 1..=54 {
         ensure!(
             coverage.contains(format!("a{i:02}").as_str()),
             "missing runtime exercise A{i:02}"
         );
     }
-    println!("{} runtime tests passed, A01-A38 represented", passed.len());
+    println!(
+        "{} runtime tests passed, A01-A54 represented locally",
+        passed.len()
+    );
     Ok(())
 }
 

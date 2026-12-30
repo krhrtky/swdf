@@ -1,3 +1,5 @@
+pub mod static_check;
+
 use crate::{call, candidate_git as git, digest, runner};
 use anyhow::{Context, Result, bail, ensure};
 use oxc_allocator::Allocator;
@@ -167,7 +169,22 @@ fn type_of(node: &Expression<'_>, parameters: &[&str]) -> Result<&'static str> {
             ensure!(kind == type_of(&op.right, parameters)?, "SCOPE");
             match (kind, op.operator.as_str()) {
                 ("number", "+" | "-") => Ok("number"),
-                ("number", "<" | ">" | "<=" | ">=") | (_, "===" | "!==") => Ok("boolean"),
+                ("number", "<" | ">" | "<=" | ">=") => Ok("boolean"),
+                (_, "===" | "!==") => {
+                    match (
+                        op.left.without_parentheses(),
+                        op.right.without_parentheses(),
+                    ) {
+                        (NumericLiteral(a), NumericLiteral(b)) => {
+                            ensure!(a.value == b.value, "SCOPE")
+                        }
+                        (BooleanLiteral(a), BooleanLiteral(b)) => {
+                            ensure!(a.value == b.value, "SCOPE")
+                        }
+                        _ => {}
+                    }
+                    Ok("boolean")
+                }
                 _ => bail!("SCOPE"),
             }
         }
@@ -413,6 +430,12 @@ impl Candidate {
         let runtime = &config["runtime"];
         let profile = &config["profile"];
         runner::validate_runtime(runtime)?;
+        if config["mode"] != "local" || profile.get("staticImage").is_some() {
+            ensure!(
+                text(&profile["staticImage"]).is_some_and(|s| runner::IMAGE.is_match(s)),
+                "IMAGE"
+            );
+        }
         runner::validate_limits(&profile["limits"])?;
         runner::validate_limits(profile.get("agentLimits").unwrap_or(&profile["limits"]))?;
         Ok(Self {
@@ -423,7 +446,10 @@ impl Candidate {
     }
 
     pub fn fixture(repo: &Path, config: &Value, answers: Vec<Value>) -> Result<Self> {
-        ensure!(config["mode"] == "local", "MODE");
+        ensure!(
+            config["mode"] == "local" && config["profile"].get("staticImage").is_none(),
+            "MODE"
+        );
         Ok(Self {
             repo: repo.into(),
             profile: config["profile"].clone(),
@@ -484,6 +510,24 @@ impl Candidate {
     pub fn preflight(&self, order: &Value, plan: &Value) -> Result<Value> {
         let p = &self.profile;
         validate_plan(order, plan, p)?;
+        self.reproduce(order)
+    }
+
+    pub(crate) fn observe_merged(&self, order: &Value, merge: &str) -> Result<Vec<Value>> {
+        let modules = modules(order, &self.profile)?;
+        let content = git::sources(&self.repo, merge, &order["files"])?;
+        let cases = all_cases(&self.profile)?;
+        let jobs: Vec<_> = cases
+            .into_iter()
+            .filter(|c| {
+                matches!(c.suite, "regression" | "runtime") || c.suite.starts_with("public-")
+            })
+            .collect();
+        self.observe(&modules, &content, &jobs)
+    }
+
+    pub(crate) fn reproduce(&self, order: &Value) -> Result<Value> {
+        let p = &self.profile;
         let modules = modules(order, p)?;
         let base = git::sources(
             &self.repo,
@@ -741,6 +785,7 @@ impl Candidate {
             );
             let mut mutant = bundle.clone();
             mutant[file] = format!("{}{}{}", module.prefix, replacement, module.suffix).into();
+            let toolchain = static_check::isolated(p, &mutant)?;
             let rows = self.observe(modules, &mutant, jobs)?;
             let detected = rows
                 .iter()
@@ -759,7 +804,7 @@ impl Candidate {
             };
             Ok(
                 json!({"patch":{"file":file,"anchor":anchor,"before":before,"replacement":replacement},
-                "after":digest(&mutant[file]),"cases":rows,"exit":0,"outcome":outcome}),
+                "after":digest(&mutant[file]),"toolchain":toolchain,"cases":rows,"exit":0,"outcome":outcome}),
             )
         };
         let mut trial = match run() {
@@ -783,6 +828,7 @@ impl Candidate {
         let before = self.preflight(order, plan)?;
         let modules = modules(order, p)?;
         let content = self.reread(order, candidate)?;
+        let toolchain = static_check::isolated(p, &content)?;
         let jobs = all_cases(p)?;
         let run = |files: &Value| self.observe(&modules, files, &jobs);
         let results = run(&content)?;
@@ -821,13 +867,25 @@ impl Candidate {
             actual_syntax[file] = json!(vec!["ExpressionStatement"; statements]);
             sources[file] = digest(&content[file]).into();
         }
+        let check = |name: &str, expected: &Value, actual: &Value| {
+            if toolchain.is_null() {
+                assertion(name, expected, actual)
+            } else {
+                assertion(name, &json!(0), &toolchain["steps"][name]["exit"])
+            }
+        };
         let checks = [
             assertion("scope", &json!(modified), &candidate["modified"]),
-            assertion("type", &required_types, &actual_types),
-            assertion("lint", &expected_syntax, &actual_syntax),
-            assertion("build", &json!(jobs.len()), &json!(results.len())),
+            check("type", &required_types, &actual_types),
+            check("lint", &expected_syntax, &actual_syntax),
+            check("build", &json!(jobs.len()), &json!(results.len())),
         ];
-        reports.report("static",&checks,json!({"head":candidate["head"],"tree":candidate["tree"],"source":self.public_files(&sources)?}));
+        reports.report(
+            "static",
+            &checks,
+            json!({"head":candidate["head"],"tree":candidate["tree"],
+                "source":self.public_files(&sources)?,"toolchain":toolchain}),
+        );
         for suite in object(&p["cases"])?.keys() {
             let cases: Vec<_> = results
                 .iter()
@@ -841,7 +899,9 @@ impl Candidate {
             ensure!(content == self.reread(order, candidate)?, "BINDING");
             return Ok(reports.finish("UNKNOWN", Vec::new(), failures));
         }
-        let positive = run(&references(&modules))?;
+        let reference = references(&modules);
+        let reference_build = static_check::isolated(p, &reference)?;
+        let positive = run(&reference)?;
         let control = if positive.iter().all(passed) {
             "PASS"
         } else {
@@ -869,7 +929,7 @@ impl Candidate {
         reports.report(
             "control",
             &controls,
-            json!({"before":before,"positive":positive,"mutations":mutations}),
+            json!({"before":before,"positive":positive,"toolchain":reference_build,"mutations":mutations}),
         );
         ensure!(content == self.reread(order, candidate)?, "BINDING");
         Ok(reports.finish(control, mutations, failures))

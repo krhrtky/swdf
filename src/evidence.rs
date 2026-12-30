@@ -1,4 +1,4 @@
-use crate::digest;
+use crate::{candidate::static_check, digest};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -119,11 +119,21 @@ fn check_controls(
     let before = &control["before"];
     let red = &before["red"];
     let target = &profile["red"];
+    let reference = match profile["modules"].as_object() {
+        Some(modules) => Value::Object(
+            modules
+                .iter()
+                .map(|(file, module)| (file.clone(), digest(&module["reference"]).into()))
+                .collect(),
+        ),
+        None => digest(&profile["reference"]).into(),
+    };
     let id = (
         target["suite"].as_str().ok_or("CONTROL")?,
         target["caseId"].as_str().ok_or("CONTROL")?,
     );
     if before["base"] != candidate["parents"][0]
+        || !static_check::valid(profile, &reference, &control["toolchain"])
         || red["suite"] != id.0
         || red["id"] != id.1
         || !matches_case(red, tests.get(&id).ok_or("CONTROL")?)
@@ -177,11 +187,19 @@ fn check_mutation(
         ))))
     };
     let patch = &record["patch"];
+    let after = if profile.get("modules").is_some() {
+        let mut sources = source.clone();
+        *sources.get_mut(file).ok_or("CAPABILITY")? = record["after"].clone();
+        sources
+    } else {
+        record["after"].clone()
+    };
     let target = (
         witness["suite"].as_str().ok_or("CAPABILITY")?,
         witness["caseId"].as_str().ok_or("CAPABILITY")?,
     );
     if record["outcome"] != "KILLED"
+        || !static_check::valid(profile, &after, &record["toolchain"])
         || record["witness"] != *witness
         || report["detectedBy"] != *witness
         || tests.get(&target).ok_or("CAPABILITY")?.get("file") != defect.get("file")
@@ -228,7 +246,10 @@ fn verify(
         }
     }
     let code = records.get("static").ok_or("CONTROL")?;
-    if code["head"] != candidate["head"] || code["tree"] != candidate["tree"] {
+    if code["head"] != candidate["head"]
+        || code["tree"] != candidate["tree"]
+        || !static_check::valid(profile, &code["source"], &code["toolchain"])
+    {
         return Err("CONTROL");
     }
     for suite in profile["cases"].as_object().ok_or("CONTROL")?.keys() {
@@ -294,6 +315,7 @@ fn repairable(
             if report["result"] != "PASS"
                 || record["head"] != candidate["head"]
                 || record["tree"] != candidate["tree"]
+                || !static_check::valid(profile, &record["source"], &record["toolchain"])
             {
                 return Err("INCONSISTENT");
             }

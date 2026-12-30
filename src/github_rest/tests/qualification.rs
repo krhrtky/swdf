@@ -62,6 +62,9 @@ impl Broker for Rc<Trial> {
         policy["expiresAt"] = json!(self.policy_until);
         Ok(policy)
     }
+    fn verify_run(&self, repo: u64, sha: &str, run: &Value) -> Result<bool> {
+        self.http.verify_run(repo, sha, run)
+    }
 }
 
 fn qualify(cancel_on: Option<&'static str>) -> Result<(Factory, Rc<Trial>)> {
@@ -101,6 +104,145 @@ fn qualify(cancel_on: Option<&'static str>) -> Result<(Factory, Rc<Trial>)> {
     )?;
     sim.approve(&factory)?;
     Ok((factory, trial))
+}
+
+fn delegated_pr(factory: &Factory, trial: &Trial) -> Result<Value> {
+    let sim = &trial.sim;
+    let admitted = factory.admit(&sim.order.to_string())?;
+    let built = factory.build(&admitted["job"], &json!([]), &json!({}))?;
+    let mut job = factory.verify(&built)?;
+    assert_eq!(job["phase"], "PUBLISHING", "{}", job["reason"]);
+    for kind in ["createRef", "createPR"] {
+        let issued = factory.publish(&job)?;
+        assert_eq!(issued["pending"], kind);
+        job = factory.observe(&issued, false)?;
+    }
+    factory.ledger.atomic(|| {
+        factory.ledger.save(
+            &job,
+            json!({"approvalSource":"delegation","deadline":sim.now()+30}),
+            "TEST_DELEGATED_CI",
+            sim.now(),
+            json!({}),
+        )
+    })
+}
+
+#[test]
+fn a49_computing_and_running_checks_resume_only_when_due_and_issue_once() -> Result<()> {
+    let (factory, trial) = qualify(None)?;
+    let sim = &trial.sim;
+    let key = key_of(&sim.order);
+    let pr = delegated_pr(&factory, &trial)?;
+    let http = &trial.http;
+    http.ci("preview", "in_progress", None);
+    let pull = http.state.borrow()["pulls"][0].clone();
+    let mut computing = pull.clone();
+    computing["mergeable"] = Value::Null;
+    computing["mergeable_state"] = json!("unknown");
+    computing["merge_commit_sha"] = Value::Null;
+    http.state.borrow_mut()["pulls"][0] = computing.clone();
+    factory.drive(&pr)?;
+    let wait = factory.ledger.load(&key)?;
+    assert_eq!(wait["ciWait"]["reason"], "TEST_MERGE");
+    assert_eq!(wait["ciWait"]["deadline"], pr["deadline"]);
+    assert_eq!(wait["ciWait"]["nextPoll"], sim.now() + 5);
+    assert!(wait["ciWait"]["sha"].is_null());
+    assert!(wait["pending"].is_null());
+    assert_eq!(trial.operations.borrow().len(), 2);
+    let grants = http.grants.borrow().len();
+    sim.now.set(sim.now() + 4);
+    factory.drive(&wait)?;
+    factory.resume(&key, id(&wait["version"])?, id(&wait["owner"])?, |_| true)?;
+    assert_eq!(http.grants.borrow().len(), grants);
+    let acquired = factory.ledger.load(&key)?;
+    assert_eq!(acquired["ciWait"], wait["ciWait"]);
+    sim.now.set(sim.now() + 1);
+    http.state.borrow_mut()["pulls"][0] = pull.clone();
+    factory.drive(&acquired)?;
+    let checks = factory.ledger.load(&key)?;
+    assert_eq!(checks["ciWait"]["reason"], "CHECKS");
+    assert_eq!(checks["ciWait"]["sha"], http.state.borrow()["preview"]);
+    assert_eq!(checks["ciWait"]["deadline"], pr["deadline"]);
+    assert_eq!(trial.operations.borrow().len(), 2);
+    assert_eq!(http.calls.borrow().len(), 5);
+    http.ci("preview", "completed", Some("success"));
+    sim.now.set(id(&checks["ciWait"]["nextPoll"])?);
+    let issued = factory.publish(&checks)?;
+    let published = factory.observe(&issued, false)?;
+    assert_eq!(published["statusSha"], checks["ciWait"]["sha"]);
+    assert!(published["ciWait"].is_null());
+    http.state.borrow_mut()["pulls"][0] = computing;
+    factory.drive(&published)?;
+    let ready = factory.ledger.load(&key)?;
+    assert_eq!(ready["phase"], "PUBLISHED");
+    assert_eq!(ready["ciWait"]["sha"], published["statusSha"]);
+    assert_eq!(http.calls.borrow().len(), 6);
+    sim.now.set(id(&ready["ciWait"]["nextPoll"])?);
+    http.state.borrow_mut()["pulls"][0] = pull;
+    factory.drive(&ready)?;
+    let merged = factory.ledger.load(&key)?;
+    assert_eq!(merged["phase"], "MERGED", "{}", merged["reason"]);
+    assert_eq!(merged["attempt"], pr["attempt"]);
+    assert_eq!(merged["deadline"], pr["deadline"]);
+    assert_eq!(
+        merged["done"],
+        json!(["createRef", "createPR", "publishStatus", "merge"])
+    );
+    assert_eq!(trial.operations.borrow().len(), 4);
+    assert_eq!(http.calls.borrow().len(), 7);
+    Ok(())
+}
+
+#[test]
+fn a49_deadline_target_switch_failure_and_revocation_stop_without_writing() -> Result<()> {
+    for why in ["DEADLINE", "STATUS_TARGET", "CHECKS", "REVOKED"] {
+        let (factory, trial) = qualify(None)?;
+        let sim = &trial.sim;
+        let key = key_of(&sim.order);
+        let pr = delegated_pr(&factory, &trial)?;
+        let http = &trial.http;
+        http.ci("head", "queued", None);
+        factory.drive(&pr)?;
+        let waiting = factory.ledger.load(&key)?;
+        assert_eq!(waiting["ciWait"]["sha"], pr["candidate"]["head"]);
+        let grants = http.grants.borrow().len();
+        if why == "REVOKED" {
+            factory.auth().revoke(&sim.order, "CANCELLED")?;
+        } else {
+            let when = if why == "DEADLINE" {
+                "deadline"
+            } else {
+                "nextPoll"
+            };
+            sim.now.set(id(&waiting["ciWait"][when])?);
+        }
+        let target = if why == "STATUS_TARGET" {
+            "preview"
+        } else {
+            "head"
+        };
+        http.ci(
+            target,
+            "completed",
+            Some(if why == "CHECKS" {
+                "failure"
+            } else {
+                "success"
+            }),
+        );
+        factory.drive(&waiting)?;
+        let held = factory.ledger.load(&key)?;
+        assert_eq!(held["phase"], "HELD", "{why}");
+        assert_eq!(held["reason"], why);
+        assert!(held["ciWait"].is_null());
+        if matches!(why, "REVOKED" | "DEADLINE") {
+            assert_eq!(http.grants.borrow().len(), grants);
+        }
+        assert_eq!(trial.operations.borrow().len(), 2);
+        assert_eq!(http.calls.borrow().len(), 5);
+    }
+    Ok(())
 }
 
 #[test]

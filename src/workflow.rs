@@ -91,6 +91,25 @@ fn transition(old: &Value, job: &Value, evidence: &Value) -> Result<Value, Strin
     if job["id"] != id || (next.terminal() && !job["pending"].is_null()) {
         return Err("STATE".into());
     }
+    let wait = &job["ciWait"];
+    if !wait.is_null() {
+        let deadline = wait["deadline"].as_u64().ok_or("STATE")?;
+        if job["approvalSource"] != "delegation"
+            || !job["pending"].is_null()
+            || !matches!(
+                (next, wait["kind"].as_str()),
+                (Publishing, Some("publishStatus")) | (Published, Some("merge"))
+            )
+            || !matches!(wait["reason"].as_str(), Some("TEST_MERGE" | "CHECKS"))
+            || wait["nextPoll"].as_u64().ok_or("STATE")? > deadline
+            || deadline > job["deadline"].as_u64().ok_or("STATE")?
+            || old["ciWait"]["deadline"]
+                .as_u64()
+                .is_some_and(|d| deadline > d)
+        {
+            return Err("STATE".into());
+        }
+    }
     Ok(if next.terminal() {
         Value::Null
     } else {

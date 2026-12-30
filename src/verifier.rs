@@ -94,8 +94,25 @@ impl Verifier {
 
     fn approved(&self, order: &Value, plan: &Value) -> Result<Value> {
         let record = self.authority.lookup(&key_of(order))?;
-        let decision = authenticate(&self.keys, "maintainer", "approval", &record["approval"])?;
         let now = self.authority.now();
+        let decision = if record["approval"]["data"]["type"] == "delegatedApproval" {
+            let ledger = Ledger::read_only(Path::new(
+                self.config["runtime"]["vault"].as_str().context("VAULT")?,
+            ))?;
+            let auth = crate::authority::Authority {
+                ledger: &ledger,
+                config: &self.config,
+                keys: &self.keys,
+                clock: &|| now,
+            };
+            ensure!(
+                ledger.get("approval", &key_of(order))? == record["approval"],
+                "APPROVAL"
+            );
+            crate::autonomy::verify_approval(&auth, &record["approval"], now)?
+        } else {
+            authenticate(&self.keys, "maintainer", "approval", &record["approval"])?
+        };
         let q = &plan["qualification"];
         ensure!(
             order == &decision["order"]

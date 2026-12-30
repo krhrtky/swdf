@@ -222,7 +222,7 @@ pub fn execute(data: &Value) -> Result<Value> {
     )
 }
 
-static IMAGE: LazyLock<Regex> =
+pub(crate) static IMAGE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new("^[a-z0-9][a-z0-9._:/-]*@sha256:[a-f0-9]{64}$").unwrap());
 static MODEL: LazyLock<Regex> =
     LazyLock::new(|| Regex::new("^[a-zA-Z0-9][a-zA-Z0-9_.-]+$").unwrap());
@@ -256,7 +256,7 @@ fn docker() -> Command {
     process
 }
 
-fn sandbox(
+pub(crate) fn sandbox(
     image: &str,
     limits: &Value,
     entry: &str,

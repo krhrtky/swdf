@@ -1,3 +1,4 @@
+pub mod autonomy;
 pub mod check_contract;
 pub mod check_qualification;
 pub mod contract_cases;

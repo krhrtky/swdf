@@ -51,6 +51,26 @@ fn send(s: &Simulation, f: &Factory, kind: &str) -> Result<()> {
 }
 
 #[test]
+fn r04_type_error_in_a_repair_stops_before_any_publication() -> Result<()> {
+    let mut s = Simulation::load(false)?;
+    let content = &mut s.answers[1]["changes"][0]["content"];
+    *content = content
+        .as_str()
+        .unwrap()
+        .replace("return p < n;", "return p < n || (1 === 2);")
+        .into();
+    let s = Rc::new(s);
+    let f = s.start()?;
+    let reply = f.client().submit("demo", &s.order.to_string())?;
+    let job = f.ledger.load(&key_of(&s.order))?;
+    assert_eq!(reply["phase"], "HELD");
+    assert_eq!(job["attempt"], 2);
+    assert_eq!(job["reason"], "SCOPE");
+    assert!(requests(&s)?.is_empty());
+    Ok(())
+}
+
+#[test]
 fn a01_a04_a16_repair_evidence_and_duplicate_requests() -> Result<()> {
     for multi in [false, true] {
         let s = Rc::new(Simulation::load(multi)?);
@@ -250,6 +270,78 @@ fn a13_a16_delayed_application_after_unknown_is_observed_without_retry() -> Resu
     assert_eq!(f.drive(&f.ledger.load(&key)?)?["phase"], "MERGED");
     assert_eq!(requests(&s)?, WRITES);
     write_trace("lost", &f.ledger.trace(&key)?)
+}
+
+#[test]
+fn a50_lost_merge_blocks_another_approved_job_and_reconciles_without_resend() -> Result<()> {
+    for expected in ["MERGED", "UNKNOWN", "INCIDENT"] {
+        let (s, f) = setup()?;
+        let key = key_of(&s.order);
+        let ready = before(&s, &f, "merge")?;
+        let issued = f.consume(f.prepare(&ready)?.context("PREPARE")?)?;
+        send(&s, &f, "merge")?;
+        let merge = remote(&s)?.ref_sha("main")?.context("MERGE")?;
+        assert!(f.ledger.get("response", &format!("{key}/merge"))?.is_null());
+        f.ledger.db.execute("UPDATE local_pulls SET repo=0", [])?;
+        assert_eq!(f.drive(&issued)?["phase"], "UNKNOWN");
+        drop(f);
+
+        let f = s.connect()?;
+        let auth = f.auth();
+        let mut next = s.order.clone();
+        next["workId"] = json!("PAGER-18");
+        next["base"] = json!(merge);
+        seed_proposal(&auth.gov(), &next, s.now())?;
+        auth.approve(&seal(
+            &s.maintainer,
+            &auth.draft(&next, s.now() + 3600, &Value::Null)?,
+        ))?;
+        assert_eq!(f.submit(&next.to_string())?["phase"], "HELD");
+        let blocked = f.ledger.load(&key_of(&next))?;
+        assert_eq!(blocked["reason"], "OVERLAP");
+        assert_eq!(blocked["attempt"], 0);
+        assert_eq!(blocked["cost"], 0);
+        assert_eq!(f.ledger.active(&auth.scope())?["id"], key);
+        s.now.set(s.now() + 5);
+        assert_eq!(f.drive(&f.ledger.load(&key)?)?["phase"], "UNKNOWN");
+        if expected != "UNKNOWN" {
+            f.ledger.db.execute(
+                "UPDATE local_pulls SET repo=?",
+                [s.order["repo"].as_u64().unwrap()],
+            )?;
+        }
+        if expected == "INCIDENT" {
+            f.ledger.db.execute(
+                "UPDATE local_pulls SET data=json_set(data,'$.headRepo',999)",
+                [],
+            )?;
+        }
+        let final_state = f.reconcile(&key, |wait| s.now.set(s.now() + wait))?;
+        assert_eq!(final_state["phase"], expected);
+        assert_eq!(
+            f.reconcile(&key, |_| panic!("unexpected poll"))?,
+            final_state
+        );
+        assert_eq!(f.submit(&s.order.to_string())?, final_state);
+        assert_eq!(requests(&s)?, WRITES);
+        assert!(remote(&s)?.requests("PAGER-18")?.is_empty());
+        let active = f.ledger.active(&auth.scope())?;
+        let proposal = auth.gov().material(&s.order)?["proposal"].clone();
+        let tracking = auth.gov().get(&proposal)?["tracking"].clone();
+        assert_eq!(active.is_null(), expected != "UNKNOWN");
+        assert_eq!(tracking.is_null(), expected != "MERGED");
+        match expected {
+            "MERGED" => assert_eq!(tracking["merge"], merge),
+            "UNKNOWN" => {
+                assert_eq!(active["pending"], "merge");
+                assert!(active["nextPoll"].is_null());
+                assert_eq!(f.ledger.last("notice", &key)?["action"], "READ_ONLY");
+            }
+            "INCIDENT" => assert_eq!(auth.current()?["state"], "SUSPENDED"),
+            _ => unreachable!(),
+        }
+    }
+    Ok(())
 }
 
 #[test]

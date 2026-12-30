@@ -90,11 +90,7 @@ fn comparison(target: &Value, baseline: &Value, runs: &Value) -> Value {
             distinct
                 .iter()
                 .copied()
-                .filter(|r| {
-                    ["task", "round", "budget"]
-                        .iter()
-                        .all(|&key| r[key] == trial[key])
-                })
+                .filter(|r| ["task", "round"].iter().all(|&key| r[key] == trial[key]))
                 .collect()
         })
         .collect();
@@ -102,9 +98,9 @@ fn comparison(target: &Value, baseline: &Value, runs: &Value) -> Value {
     let incomplete = current.len() != list(runs).len()
         || distinct.len() != schedule.len()
         || events.len() != distinct.len()
-        || groups
-            .iter()
-            .any(|g| g.len() != 1 || !measured(g[0]) || !verdict(g[0]));
+        || groups.iter().zip(schedule).any(|(g, trial)| {
+            g.len() != 1 || !measured(g[0]) || !verdict(g[0]) || g[0]["budget"] != trial["budget"]
+        });
     let failures: Vec<_> = groups
         .iter()
         .zip(schedule)

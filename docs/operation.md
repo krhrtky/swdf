@@ -1,5 +1,26 @@
 # SWDF の実行と復旧
 
+既定は個別承認。事前委任は対象と期間を固定して [Worker](../src/autonomy.rs) で明示的に有効化する。`mode="auto"` だけでは起動しない。
+
+## 事前委任での起動と停止
+
+`mise exec -- cargo run --locked -- worker --local` は、[A39](../spec/acceptance.md#委任による自律運転) の3巡を一時環境で試すコマンドである。実環境の接続先は管理側ホストから Rust の API で渡す。
+
+1. 一つの `repo, target` に対して、認定するプロファイルごとに `Factory::open` を使う。`config.delegationProfile` と同じ名前をキーに `BTreeMap<String, Factory>` を作る。全件でモード、台帳、公開鍵集合を共通にする。認定世代は各構成で照合する。委任用の構成とプロファイルは事前に再認定する。
+2. [Environment](../src/autonomy.rs) の実装を `Worker::new` に渡す。署名役の `maintainer`、`monitor`、`verifier`、`source`、`authorizer`、`observer` の公開鍵は全て異なるものを用いる。秘密鍵は各サービスが保持する。独立検証者は保護された承認台帳の読取権限も必要になる。
+3. `activate` に保守者署名済みの委任を渡す。[設定例](../src/autonomy/local.rs) と [検証条件](../src/autonomy/permit.rs) を参照。`qualification` は専用 repo 用。`auto` では、委任のダイジェスト、A39〜A54 の全結果と対象での読取専用の並行評価に対する監視者の署名を追加で要求する。ローカル例から実運用への昇格経路はない。
+4. 信頼するホストが `worker.run(|_| true)` で開始時と次の予定時刻に巡回する。監督プロセスが再起動を担う。外部スケジューラから一巡ずつ呼ぶ場合は `tick()` の `next` を使う。時刻は UTC の Unix 秒。独立した監視者が別途 `check_schedule()` と既存の認定監視を実行する。台帳と同じ場所に、プロセス間の排他用に `.worker` を付けた SQLite ファイルを作る。
+5. 対象の委任を止める場合は `cancel(reason)`、同じ台帳上の委任を緊急停止する場合は `emergency_stop(reason)` を呼ぶ。取消し後も巡回を続け、送信済み操作、観測待ち、停止理由を照合する。対象取消しの解除には新しい委任版が必要。緊急停止は同じ台帳の再起動や再署名では解除されない。自動的な解除手段は設けていない。
+
+| 接続口 | ホストで用意するもの |
+|---|---|
+| `snapshot` | 許可済みの情報源から期間を閉じ、原本 ID 一覧、全件、改訂、担当者・既存 PR との重複、基点 SHA を署名して返す。保護された Git に対象版を同期し、同じ期間の再読を可能にする |
+| `authorize` | 原本と順位、費用、対象、認定を独立に確認し、`adoption` と `delegatedApproval` を別々に署名。同じ要求への再照会で同じ結果を返す |
+| `observe` | 確定したマージと観測計画に対する署名済み実測値を返す。未観測なら空配列を返す。見逃しの後着も取得対象に含める |
+| `stopped` | 旧担当が実行を停止し、送信・課金できないことを確認した場合だけ真を返す |
+
+ローカル試験は同一プロセス内の役割別の鍵と模擬サービスを使う。実運用の情報源、資格管理、デプロイ結果の収集、プロセスの分離と監視環境は導入先が提供する。
+
 ## 一件をローカルで確かめる
 
 [開発環境の準備](../README.md#開発環境と変更中の検査)に従って Linux または macOS でツールをそろえる。Rust の最低対応版は 1.87。以下は mise をシェルで有効にした場合の手順で、有効にしていない場合は `cargo` の前に `mise exec --` を付ける。
@@ -92,5 +113,6 @@ if let Some(reference) = response["auditRef"].as_str() {
 | A08〜A16 | [GitHub REST](../src/github_rest.rs)、[認定モードの試験](../src/github_rest/tests/qualification.rs)、[停止・再開](../src/demo/tests.rs)、[モデル再生](../test/tlc/trace.rs) | GitHub 側での適用時の保護、既存 CI の実効権限、管理者の運用、障害時の復旧 |
 | A20〜A24 | [版・期限の再照合](../src/demo/validity.rs)、[管理 API](../tests/governance.rs) | 改変履歴、バックアップ復元、時計の連続性、認定者と監視者の独立性、実際の検査未起動 |
 | A25〜A38 | [Q01〜Q13](../spec/qualification_cases.rs)、[採否と再認定](../tests/governance.rs)、[進捗監視と停止](../src/demo/tests.rs) | 業務上の正解、実サービスとの差、実負荷、未開示事例、利用後の結果、人による並行評価 |
+| A39〜A54 | [選定・実行・観測のローカル試験](../src/autonomy/local)、[CI 待機](../src/github_rest/tests/qualification.rs)、[未確定の照会](../src/demo/tests.rs) | 実際のモデルと専用 repo での二巡、監視と署名主体の独立性、対象での並行評価と停止 |
 
 試験 ID の照合は実行漏れを防ぐ検査の一つ。各テストは表に示すローカルの条件だけを扱う。台帳のトリガーはデータベース所有者による置換を防げない。ファイルの再読と更新時刻の照合だけでは監視経路の完全性を証明できない。これらを導入先で実証できない場合は自動マージを有効にしない。

@@ -495,6 +495,10 @@ fn a22_a28_a38_missed_defect_dominates_unknowns_and_survives_duplicate_delivery(
     report["acceptance"].as_object_mut().unwrap().remove("A22");
     report["comparison"]["runs"][0]["verdict"] = "ACCEPT".into();
     report["comparison"]["runs"][0]["cost"] = Value::Null;
+    report["comparison"]["runs"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("budget");
     report["comparison"]["runs"].as_array_mut().unwrap().pop();
     assert_eq!(lab.grant(&data).unwrap_err().to_string(), "REQUALIFYING");
     lab.reopen()?;
@@ -530,6 +534,7 @@ fn a22_a28_a38_missed_defect_dominates_unknowns_and_survives_duplicate_delivery(
         "MISS",
         "MISSING",
         "INCOMPLETE",
+        "BUDGET",
         "UNVERIFIED",
         "EVENT_CONFLICT",
     ] {

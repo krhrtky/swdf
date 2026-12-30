@@ -19,6 +19,7 @@ fn run() -> Result<Value> {
         ["inspect-merge", base, head, merge] => {
             swdf::github::inspect_merge(Path::new("."), base, head, merge)
         }
+        ["worker", "--local"] => swdf::autonomy::run_local(),
         ["demo"] => swdf::demo::run(false),
         ["demo", "--multi"] => swdf::demo::run(true),
         ["demo", ..] => bail!("usage: swdf demo [--multi]"),
@@ -29,8 +30,11 @@ fn run() -> Result<Value> {
         }
         ["gate"] => swdf::assess_snapshot(&read_input()?).map_err(anyhow::Error::msg),
         ["execute"] => swdf::runner::execute(&serde_json::from_str(&read_input()?)?),
+        ["static-check"] => {
+            swdf::candidate::static_check::run(&serde_json::from_str(&read_input()?)?)
+        }
         _ => bail!(
-            "usage: swdf gate | order | execute | demo [--multi] | inspect-merge BASE HEAD MERGE"
+            "usage: swdf gate | order | execute | static-check | worker --local | demo [--multi] | inspect-merge BASE HEAD MERGE"
         ),
     }
 }

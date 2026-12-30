@@ -39,6 +39,15 @@ pub struct Prepared {
     remote: Value,
 }
 
+#[derive(Debug)]
+struct QualificationLost;
+
+impl std::fmt::Display for QualificationLost {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("QUALIFICATION")
+    }
+}
+
 fn id(job: &Value) -> Result<&str> {
     job["id"].as_str().context("STATE")
 }
@@ -148,7 +157,7 @@ impl Factory {
 
     fn local(&self, order: &Value, job: &Value) -> Result<Value> {
         let auth = self.auth();
-        let approval = auth.approval(order)?;
+        let approval = auth.signed_approval(order)?;
         ensure!(&approval["order"] == order, "UNAPPROVED");
         let plan = &approval["plan"];
         ensure!(
@@ -182,6 +191,7 @@ impl Factory {
             deadline = deadline.min(num(&job["deadline"])?);
         }
         let live = auth.health()?;
+        ensure!(!live.is_null(), QualificationLost);
         ensure!(
             live["q"] == plan["qualification"] && live["snapshot"]["state"] == "HEALTHY",
             "QUALIFICATION"
@@ -191,6 +201,13 @@ impl Factory {
             "REVOKED"
         );
         let now = num(&live["snapshot"]["now"])?;
+        if approval["type"] == "delegatedApproval" {
+            crate::autonomy::verify_approval(
+                &auth,
+                &self.ledger.get("approval", &key_of(order))?,
+                now,
+            )?;
+        }
         ensure!(now > 0 && now < deadline, "DEADLINE");
         Ok(
             json!({"plan":plan,"healthRef":live["ref"],"health":live["snapshot"],"now":now,"expiresAt":deadline,
@@ -211,6 +228,10 @@ impl Factory {
     }
 
     pub fn admit(&self, raw: &str) -> Result<Value> {
+        self.admit_as(raw, false)
+    }
+
+    pub(crate) fn admit_as(&self, raw: &str, delegated: bool) -> Result<Value> {
         self.outside()?;
         let Some(order) = order::parse(raw) else {
             return Ok(json!({"result":"INVALID_ORDER"}));
@@ -227,6 +248,7 @@ impl Factory {
             Ok(())
         };
         self.ledger.atomic(||{
+            crate::autonomy::admission(&self.auth(),&key,delegated)?;
             let previous=self.existing(&order)?;
             if previous!="NEW"{return Ok(json!({"result":previous}))}
             let base=json!({"id":key,"order":order,"orderDigest":digest(&order),"owner":1,"cost":0,
@@ -248,6 +270,7 @@ impl Factory {
             let now=num(&live["now"])?;
             let plan=&live["plan"];
             let job=self.ledger.save(&Value::Null,extend(&base,json!({"phase":"ADMITTED","started":now,
+                "approvalSource":if delegated {"delegation"} else {"individual"},
                 "deadline":(now+1800).min(num(&live["expiresAt"])?),"policyDigest":plan["policyDigest"],"epoch":plan["epoch"],
                 "generation":plan["qualification"]["generation"],"changeClass":plan["qualification"]["changeClass"],
                 "allow":plan["allow"],"remaining":self.config["runtime"]["budget"]})),"ADMIT",now,json!({}))?;
@@ -263,24 +286,30 @@ impl Factory {
         self.drive(&admitted["job"])
     }
 
+    fn checked_transaction(&self, action: impl FnOnce() -> Result<Value>) -> Result<Value> {
+        // A failed health check has already revoked the generation. A second clock read
+        // cannot reproduce a transient lapse if we roll that decision back.
+        self.ledger.atomic(|| match action() {
+            Err(e) if e.is::<QualificationLost>() => Ok(Err(e)),
+            other => other.map(Ok),
+        })?
+    }
+
     fn change(&self, job: &Value, action: impl FnOnce() -> Result<Value>) -> Result<Value> {
-        self.ledger.atomic(|| {
+        self.checked_transaction(|| {
             if !self.ledger.current(job)? || terminal(job) {
                 return Ok(Value::Null);
             }
             action()
         })
     }
-    fn hold(&self, job: &Value, why: &str, rule: &str, details: Value) -> Result<Value> {
+    pub(crate) fn hold(&self, job: &Value, why: &str, rule: &str, details: Value) -> Result<Value> {
         self.change(job, || {
             ensure!(job["pending"].is_null(), "RECONCILE_ONLY");
-            if why == "QUALIFICATION" {
-                self.auth().health()?;
-            }
             self.auth().revoke(&job["order"], why)?;
             self.ledger.save(
                 job,
-                json!({"phase":"HELD","reason":why}),
+                json!({"phase":"HELD","reason":why,"ciWait":null}),
                 "STOP",
                 (self.clock)(),
                 extend(
@@ -296,7 +325,7 @@ impl Factory {
         let order = &job["order"];
         let runtime = &self.config["runtime"];
         let reserve = || -> Result<Value> {
-            let live = self.ledger.atomic(|| self.local(order, job))?;
+            let live = self.checked_transaction(|| self.local(order, job))?;
             let preflight = if job["attempt"] == 0 {
                 self.candidate.preflight(order, &live["plan"])?
             } else {
@@ -326,7 +355,7 @@ impl Factory {
             if !self.ledger.current(&reserved)? {
                 return Ok(Value::Null);
             }
-            let live = self.ledger.atomic(|| self.local(order, &reserved))?;
+            let live = self.checked_transaction(|| self.local(order, &reserved))?;
             let candidate = self.candidate.build(
                 order,
                 &live["plan"],
@@ -370,7 +399,7 @@ impl Factory {
         let candidate = &job["candidate"];
         let mut reference = Value::Null;
         let mut inspect = || -> Result<Value> {
-            let live = self.ledger.atomic(|| self.local(order, job))?;
+            let live = self.checked_transaction(|| self.local(order, job))?;
             let plan = &live["plan"];
             let trial = call("binding", &[plan.clone(), candidate.clone()])?;
             let key = trial.as_str().context("BINDING")?;
@@ -467,11 +496,39 @@ impl Factory {
             .as_str()
             .context("STATE")?;
         let prepare = || -> Result<Option<Prepared>> {
-            let context = self.change(job, || Ok(self.validate(job)?.0))?;
+            let context = self.change(job, || {
+                let (mut context, live) = self.validate(job)?;
+                let wait = &job["ciWait"];
+                if !wait.is_null() {
+                    let now = num(&live["now"])?;
+                    ensure!(now < num(&wait["deadline"])?, "DEADLINE");
+                    if now < num(&wait["nextPoll"])? {
+                        return Ok(Value::Null);
+                    }
+                }
+                context["ciWait"] = wait.clone();
+                context["approvalSource"] = job["approvalSource"].clone();
+                Ok(context)
+            })?;
             if context.is_null() {
                 return Ok(None);
             }
             let remote = self.github.prepare(kind, &context)?;
+            if !remote["wait"].is_null() {
+                self.change(job, || {
+                    let live = self.local(&job["order"], job)?;
+                    let now = num(&live["now"])?;
+                    self.protection(now, num(&remote["expiresAt"])?)?;
+                    let deadline = num(&live["expiresAt"])?;
+                    let wait = extend(
+                        &remote["wait"],
+                        json!({"kind":kind,"nextPoll":now.saturating_add(5).min(deadline),"deadline":deadline}),
+                    );
+                    self.ledger
+                        .save(job, json!({"ciWait":wait}), "CI_WAIT", now, wait)
+                })?;
+                return Ok(None);
+            }
             let key = format!("{}/{kind}", id(job)?);
             let current = self.change(job, || {
                 self.ledger.append(
@@ -570,7 +627,7 @@ impl Factory {
             let at=num(&evidence["at"])?;
             self.ledger.put("operation",&key,&json!({"request":remote["request"],"owner":job["owner"],"version":job["version"],"at":at}))?;
             let phase=if kind=="merge"{"ISSUED"}else{"PUBLISHING"};
-            self.ledger.save(&job,json!({"phase":phase,"pending":kind,"issuedAt":at,"polls":0}),"ISSUE",at,evidence)
+            self.ledger.save(&job,json!({"phase":phase,"pending":kind,"issuedAt":at,"polls":0,"ciWait":null}),"ISSUE",at,evidence)
         })
     }
 

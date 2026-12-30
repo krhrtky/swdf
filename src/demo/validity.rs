@@ -593,10 +593,114 @@ fn a20_running_verifier_cannot_attest_a_replacement_binary() -> Result<()> {
     Ok(())
 }
 
+struct OneShotClock {
+    sim: Rc<Simulation>,
+    fault: Cell<Option<(usize, u64)>>,
+}
+
+impl Services for OneShotClock {
+    fn now(&self) -> u64 {
+        match self.fault.take() {
+            Some((0, value)) => return value,
+            Some((remaining, value)) => self.fault.set(Some((remaining - 1, value))),
+            None => {}
+        }
+        self.sim.now()
+    }
+    fn authorize(&self, p: &str, id: &str) -> Result<bool> {
+        self.sim.authorize(p, id)
+    }
+    fn reserve(&self, p: &Value) -> Result<bool> {
+        self.sim.reserve(p)
+    }
+    fn continuity(&self, a: &str, k: &str) -> Result<bool> {
+        self.sim.continuity(a, k)
+    }
+}
+
+fn clock_trial(prior_reads: usize, fault: impl FnOnce(u64) -> u64) -> Result<()> {
+    let s = Rc::new(correct()?);
+    let factory = s.start()?;
+    let start = s.now();
+    let mut first = s.order.clone();
+    first["workId"] = json!("CLOCK-1");
+    let auth = factory.auth();
+    seed_proposal(&auth.gov(), &first, start)?;
+    auth.approve(&seal(
+        &s.maintainer,
+        &auth.draft(&first, start + 3600, &Value::Null)?,
+    ))?;
+    let clock = Rc::new(OneShotClock {
+        sim: s.clone(),
+        fault: Cell::new(None),
+    });
+    let f = Factory::connect(
+        factory.config,
+        factory.keys,
+        factory.candidate,
+        factory.github,
+        factory.review,
+        clock.clone(),
+    )?;
+    let job = f.admit(&first.to_string())?["job"].clone();
+    assert_eq!(job["phase"], "ADMITTED");
+
+    clock.fault.set(Some((prior_reads, fault(start))));
+    let result = f.build(&job, &json!([]), &json!({}))?;
+    assert_eq!(result["phase"], "HELD");
+    assert_eq!(result["reason"], "QUALIFICATION");
+    assert_eq!(s.now(), start);
+    drop(f);
+    drop(factory.ledger);
+
+    let reopened = s.connect()?;
+    let auth = reopened.auth();
+    let h = auth.current()?;
+    assert_eq!(h["generation"], job["generation"]);
+    assert_eq!(h["state"], "UNKNOWN");
+    let faults = reopened.ledger.history("fault", &auth.scope())?;
+    assert_eq!(faults.as_array().unwrap().len(), 1);
+    assert_eq!(faults[0]["reason"], "R15_R16");
+    for order in [&first, &s.order] {
+        assert!(!reopened.ledger.get("revoked", &key_of(order))?.is_null());
+    }
+    let next = reopened.client().submit("demo", &s.order.to_string())?;
+    assert_eq!(next["phase"], "HELD");
+    assert_eq!(requests(&s)?, json!([]));
+    Ok(())
+}
+
+#[test]
+fn a23_one_missing_clock_read_revokes_the_generation() -> Result<()> {
+    for prior_reads in 0..=2 {
+        clock_trial(prior_reads, |_| 0)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn a23_one_backwards_clock_read_revokes_the_generation() -> Result<()> {
+    clock_trial(0, |now| now - 1)
+}
+
+#[test]
+fn a23_one_monitor_deadline_crossing_revokes_the_generation() -> Result<()> {
+    clock_trial(0, |now| now + 120)
+}
+
 #[test]
 fn a23_a24_schedule_and_monitor_expire_independently_and_simultaneously() -> Result<()> {
     for scenario in [
-        "valid", "missed", "manual", "old", "expired", "silent", "both", "late", "repeat",
+        "valid",
+        "missed",
+        "manual",
+        "old",
+        "expired",
+        "silent",
+        "both",
+        "late",
+        "repeat",
+        "delayed-failure",
     ] {
         let sim = Rc::new(correct()?);
         let f = sim.connect()?;
@@ -627,6 +731,35 @@ fn a23_a24_schedule_and_monitor_expire_independently_and_simultaneously() -> Res
             "trigger":"SCHEDULED","verdict":"PASS"});
         let beat = |extra| auth.report(&heartbeat(extra));
         match scenario {
+            "delayed-failure" => {
+                sim.now.set(start + 301);
+                let mut failed = run.clone();
+                failed["verdict"] = "FAIL".into();
+                let failure = heartbeat(json!({"run":failed}));
+                let stale_pass = heartbeat(json!({"run":run}));
+                sim.now.set(start + 302);
+                let latest = heartbeat(json!({}));
+                assert_eq!(auth.report(&latest)?, true);
+                sim.now.set(start + 303);
+                assert_eq!(
+                    auth.report(&stale_pass).unwrap_err().to_string(),
+                    "OUT_OF_ORDER"
+                );
+                assert!(!auth.health()?.is_null());
+                assert_eq!(auth.report(&failure)?, false);
+                assert_eq!(auth.report(&failure)?, false);
+                sim.now.set(start + 305);
+                assert_eq!(beat(json!({"run":run}))?, false);
+                let current = auth.current()?;
+                assert_eq!(current["monitorAt"], start + 302);
+                assert_eq!(current["monitor"], digest(&latest));
+                assert_eq!(
+                    current["completed"],
+                    json!([{"ref":digest(&failure),"at":start+303}])
+                );
+                assert_eq!(f.ledger.get("monitor", &digest(&failure))?, failure);
+                sim.now.set(start + 601);
+            }
             "expired" => {
                 for delta in [500, 1000, 1500, 2000, 2500, 3000, 3500, 3599] {
                     sim.now.set(start + delta);

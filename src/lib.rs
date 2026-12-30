@@ -1,4 +1,5 @@
 pub mod authority;
+pub mod autonomy;
 pub mod candidate;
 pub mod candidate_git;
 pub mod demo;

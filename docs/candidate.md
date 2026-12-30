@@ -1,6 +1,6 @@
 # 実装候補を固定して検証する
 
-[Candidate](../src/candidate.rs) は [R02〜R04、R13、R17](../spec/factory.md) に従い、既存の TypeScript ファイルの指定した関数を変更する。検証は Rust で実行する。Oxc で構文木を読み、対象関数の戻り式の型と許可範囲を調べる。検査用の JavaScript エンジン QuickJS は実行ファイルに組み込む。
+[Candidate](../src/candidate.rs) は [R02〜R04、R13、R17](../spec/factory.md) に従い、既存の TypeScript ファイルの指定した関数を変更する。Oxc で構文木を読み、対象関数の戻り式の型と許可範囲を調べる。実行検査には Rust 実行ファイルに組み込んだ QuickJS を使う。`qualification` と `auto` では独立検証者が隔離環境で TypeScript の静的検査も実行する。
 
 ## 変更できる範囲
 
@@ -8,12 +8,13 @@
 - 単一ファイルは `profile.file` にパスを指定し、真偽値を返す式を変更する。
 - 複数ファイルは `profile.modules` のキーに `order.files` の完全なパスを使う。値は `method`、数値引数名の配列 `parameters`、`returnType`（`boolean` または `number`）、固定部分の `prefix` と `suffix`、既知正常なソース `reference` を持つ。先頭の関数宣言を登録された引数、戻り型と照合する。
 - 複数ファイルのケース、業務例、変異には対象の `file` を指定する。各ファイルに回帰・実行・公開・非公開ケースと変異を要求し、独立した API として検査する。整数の入力・期待値・観測値には JavaScript の安全な整数だけを使う。
-- 実行時は各ソースの関数宣言を TypeScript として解析し、数値引数と真偽値・数値の戻り型の注釈を構文木の位置から取り除く。生成したモジュールを新しい QuickJS 環境へ読み込み、指定したエクスポート関数を呼ぶ。型検査の対象は登録された署名と変更式に限定する。モジュール間に依存のある変更、型や範囲を判断できない変更は停止する。
+- 実行時は各ソースの関数宣言を TypeScript として解析し、数値引数と真偽値・数値の戻り型の注釈を構文木の位置から取り除く。生成したモジュールを新しい QuickJS 環境へ読み込み、指定したエクスポート関数を呼ぶ。モジュール間に依存のある変更、型や範囲を判断できない変更は停止する。
 
 ## ローカルで確認する
 
 ```sh
-cargo test --locked --lib candidate::tests
+cargo test --locked --lib candidate::
+cargo test --locked --lib r04_type_error_in_a_repair
 cargo test --locked --test candidate
 cargo run --locked -- demo
 cargo run --locked -- demo --multi
@@ -31,16 +32,34 @@ cargo run --locked -- demo --multi
 4. `inspect` は保存した Git オブジェクトを再読し、親、ツリー全体のパス、モード、種別、変更内容を照合する。独立した検証者は対象の ref と親をローカルの一時 bare リポジトリへ取得し、候補を復元する。
 5. `verify` は `preflight` をやり直し、H から復元したファイルを使う。検査側にはソース、メソッドと引数、実行上限を渡し、実測値は外側で期待値と比較する。通常検査に失敗した場合は再現性を確認し、一致した候補の失敗だけを修正対象にする。成功後に R13 の正常対照として既知正常例で改めて全ケースを実行する。変異ごとの隔離コピーでも他のファイルを含む全ケースを実行し、指定された検査・ケース・誤った実測値まで一致した変異だけを `KILLED` とする。受領証の署名は独立した検証者が担う。
 
+## 静的検査の実行と証拠
+
+全モードで候補の作成時と再読時に Oxc が許可式を検査する。`===` と `!==` の左右が異なる値の数値リテラル同士または真偽値リテラル同士なら、括弧の有無を問わず `SCOPE` で停止する。例えば `p < n || (1 === 2)` はページ送りの全入力で期待値を返すが、2回目の修正でこの式を出した場合も `HELD` となり、公開操作は0件となる。
+
+`qualification` と `auto` は `profile.staticImage` を必須とする。[静的検査器](../src/candidate/static_check.rs) に H のツリーから復元した登録対象の全ソースを渡す。正常対照と各変異も個別の隔離環境で同じ検査を行う。実行対象は依存のない登録モジュール群に限定し、リポジトリの設定ファイル、パッケージのスクリプト、追加の依存は読み込まない。検査器はファイル名を連番の `module0.ts` などに置き換え、参照指示 `///` と診断抑制を含む `@ts-` を拒否する。
+
+| 工程 | TypeScript 5.9.3 の実行条件 |
+|---|---|
+| 共通 | `--strict --target es2022 --module es2022 --lib es2022 --noResolve --typeRoots empty --pretty false`。空の型定義ディレクトリと検査対象ファイルを明示する |
+| 型 | `--noEmit` |
+| lint | `--noEmit --noUnusedLocals --noUnusedParameters --noImplicitReturns --noFallthroughCasesInSwitch --allowUnreachableCode false` |
+| ビルド | `--noEmitOnError --outDir build`。全ソースについて空でない JavaScript が生成されることを確認する |
+
+検査器が見つからない、版が違う、いずれかの工程で終了値が0以外、診断出力がある、成果物が欠ける場合は検査を通さない。検証者は `static`、`control`、各変異の証拠に `toolchain` としてイメージ、コンパイラの版、全引数、終了値、各入力と生成物のダイジェストを記録する。[受領時](../src/evidence.rs) に対象のソース、固定した検査条件、各工程の成功、全ファイルの出力記録を再照合する。候補の H と T は `static` に記録し、全証拠を同じ E に結び付ける。
+
+`local` で `staticImage` を指定しない場合は、登録された署名と変更式の型、構文木、QuickJS での全ケース実行を使って検査を模擬する。この結果は実環境の静的検査証拠として受理しない。単体配布のデモに Node.js や TypeScript は不要。
+
 ## 隔離と接続の条件
 
-`Candidate::fixture` は信頼済みのローカル例専用で、固定回答と同一プロセス内の QuickJS を使う。実運用では `Candidate::new` が[実行アダプタ](../src/runner.rs) を通じて次の2種類の使い捨てコンテナを起動する。
+`Candidate::fixture` は信頼済みのローカル例専用で、固定回答と同一プロセス内の QuickJS を使う。実運用では `Candidate::new` が[実行アダプタ](../src/runner.rs) を通じて次の3種類の使い捨てコンテナを起動する。
 
 | 実行対象 | イメージの要件 | 通信 |
 |---|---|---|
 | 候補と対照 | PATH 上に Linux 用 `swdf` と必要な共有ライブラリを用意する。`swdf execute` が標準入力の JSON から `source`、`calls`、`limits` を読み、観測した値の配列を標準出力へ書く | ネットワークなし |
+| 静的検査 | 検証者と同じビルドの `swdf` と同じディレクトリに `node` と TypeScript 5.9.3 の `bin/tsc` へのリンク `tsc` を置き、必要なライブラリを同梱する。`swdf static-check` はパスをキー、ソースを値とする JSON オブジェクトを標準入力から受け取る。検査器は環境変数を全て消去し、絶対パスで `node` と `tsc` を指定する | ネットワークなし |
 | Codex | PATH 上に Linux ネイティブの `codex` を置く。`codex exec` を読取り専用・一時セッションで起動し、`/home/codex` を一時ホームとする | モデル用プロキシ `swdf-model` だけが参加する Docker 内部ネットワーク |
 
-両イメージをあらかじめ用意し、`runtime.runnerImage`、`runtime.agentImage` に `名前@sha256:ダイジェスト` を指定する。自動 pull は無効。UID と GID は65534、ルートは読取り専用、作業場所は一時ファイルシステムで、候補の `/tmp` は `noexec` とする。ホストのディレクトリ、ソケット、検証者の署名鍵を渡さない。コンテナはホストのカーネルを共有する。導入先では専用 VM 等の実行基盤で隔離を実証する。
+イメージをあらかじめ用意し、`runtime.runnerImage`、`profile.staticImage`、`runtime.agentImage` に `名前@sha256:ダイジェスト` を指定する。自動 pull は無効。UID と GID は65534、ルートは読取り専用、作業場所は一時ファイルシステムで、候補と静的検査の `/tmp` は `noexec` とする。ホストのディレクトリ、ソケット、検証者の署名鍵を渡さない。コンテナはホストのカーネルを共有する。導入先では専用 VM 等の実行基盤で隔離を実証する。
 
 `profile.limits` に1実行の無進捗時間上限 `idle`（秒）、CPU 上限 `cpuSeconds`（秒）、メモリ上限 `memoryMiB` を固定する。Codex 用に `profile.agentLimits` を指定できる。`runtime.network` は64桁のネットワーク ID、`runtime.model` は許可モデル、`runtime.cap` は1回の最大費用、`runtime.budget` は総費用とする。
 

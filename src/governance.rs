@@ -374,6 +374,36 @@ impl Governance<'_> {
     }
 
     pub fn decide(&self, human: &Value) -> Result<Value> {
+        ensure!(
+            human.get("delegation").is_none()
+                && (human["decision"] != "ACCEPT"
+                    || self
+                        .auth
+                        .ledger
+                        .get("assignment", &key_of(&human["order"]))?
+                        .is_null()),
+            "RESERVED"
+        );
+        self.record_decision(human)
+    }
+
+    pub(crate) fn delegated(&self, signed: &Value) -> Result<Value> {
+        let data =
+            crate::integrity::authenticate(self.auth.keys, "authorizer", "adoption", signed)?;
+        let assignment = self
+            .auth
+            .ledger
+            .get("assignment", &key_of(&data["order"]))?;
+        ensure!(
+            assignment["decision"] == data && data["decision"] == "ACCEPT",
+            "ADOPTION"
+        );
+        let mut record = data;
+        record["signedAdoption"] = signed.clone();
+        self.record_decision(&record)
+    }
+
+    fn record_decision(&self, human: &Value) -> Result<Value> {
         let accepted = human["decision"] == "ACCEPT";
         ensure!(
             versioned(human)
@@ -528,8 +558,16 @@ impl Governance<'_> {
             self.db().execute("INSERT OR IGNORE INTO gov_tracking VALUES (?,?,?,?,?)",
                 params![k,work,scope,class,canonical_json(&record)])?;
             self.deadline(&k,&record,now)?;
+            crate::autonomy::track(&self.auth,order,&record)?;
             Ok(record)
         })
+    }
+
+    pub(crate) fn expire(&self, proposal: &Value, now: u64) -> Result<()> {
+        let item = self.get(proposal)?;
+        ensure!(item["tracking"].is_object(), "R22 unknown merge");
+        self.deadline(&key(proposal), &item["tracking"], now)?;
+        Ok(())
     }
 
     fn observations(&self, k: &str) -> Result<Vec<Value>> {

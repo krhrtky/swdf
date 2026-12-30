@@ -238,22 +238,36 @@ fn required<'a>(policy: &'a Value, app: &Value) -> Result<&'a [Value]> {
     Ok(checks)
 }
 
-fn succeeded(required: &[Value], checks: &[Value], request: &Value) -> bool {
-    required.iter().all(|s| {
-        let Some(name) = s["name"].as_str() else {
-            return false;
-        };
+fn checks_pending(required: &[Value], checks: &[Value], request: &Value) -> Result<bool> {
+    let mut pending = false;
+    for s in required {
+        let name = text(&s["name"])?;
         let rows = named(checks, name);
-        let [row] = rows.as_slice() else { return false };
-        if name == STATUS {
-            return matches_status(row, request);
+        if name == STATUS && request["kind"] == "publishStatus" {
+            ensure!(rows.is_empty(), "EXISTING_STATUS");
+            continue;
         }
-        row["name"] == name
-            && row["app"] == s["app"]
-            && row["sha"] == request["sha"]
-            && row["result"] == "success"
-            && row["verified"] == true
-    })
+        let [row] = rows.as_slice() else {
+            bail!("CHECKS")
+        };
+        if name == STATUS {
+            ensure!(matches_status(row, request), "CHECKS");
+            continue;
+        }
+        ensure!(
+            row["name"] == name
+                && row["app"] == s["app"]
+                && row["sha"] == request["sha"]
+                && row["verified"] == true,
+            "CHECKS"
+        );
+        match row["result"].as_str() {
+            Some("success") => {}
+            Some("pending") => pending = true,
+            _ => bail!("CHECKS"),
+        }
+    }
+    Ok(pending)
 }
 
 fn prepare(remote: &impl Remote, kind: &str, ctx: &Value) -> Result<Value> {
@@ -307,9 +321,11 @@ fn prepare(remote: &impl Remote, kind: &str, ctx: &Value) -> Result<Value> {
     let pulls = remote.pulls(&branch, &marker)?;
     let mut live = json!({"repo":order["repo"],"target":target,"base":base,"head":head,"tree":tree,
         "strict":true,"protected":true});
-    let mut checks = Vec::new();
-    if fresh || kind == "createPR" {
+    let previous = &ctx["ciWait"];
+    let delegated = ctx["approvalSource"] == "delegation";
+    let pull = if fresh || kind == "createPR" {
         ensure!(pulls.is_empty(), "EXISTING_WORK");
+        Value::Null
     } else {
         let pr = id(&candidate["pr"]).context("PR")?;
         ensure!(pulls.len() == 1 && pulls[0]["number"] == pr, "PR");
@@ -322,12 +338,19 @@ fn prepare(remote: &impl Remote, kind: &str, ctx: &Value) -> Result<Value> {
                 && pull["draft"] == false
                 && pull["merged"] == false
                 && pull["auto"] == false
-                && pull["mergeable"] == true
-                && (kind != "merge" || pull["eligible"] == true),
+                && (pull["mergeable"] == true || (delegated && pull["computing"] == true)),
             "INELIGIBLE"
         );
+        ensure!(
+            previous["preview"].is_null() || previous["preview"] == pull["preview"],
+            "STATUS_TARGET"
+        );
         live["pr"] = json!(pr);
-        live["eligible"] = json!(true);
+        pull
+    };
+    let computing = pull["computing"] == true;
+    let mut checks = Vec::new();
+    if !pull.is_null() && !computing {
         let preview = oid(&pull["preview"]).context("TEST_MERGE")?;
         ensure!(
             preview_tree(&remote.commit(preview)?, base, head)? == tree,
@@ -341,9 +364,11 @@ fn prepare(remote: &impl Remote, kind: &str, ctx: &Value) -> Result<Value> {
             preview
         };
         request["sha"] = json!(sha);
-        if kind == "publishStatus" {
-            ensure!(named(&checks, STATUS).is_empty(), "EXISTING_STATUS");
-        } else {
+        ensure!(
+            previous["sha"].is_null() || previous["sha"] == sha,
+            "STATUS_TARGET"
+        );
+        if kind == "merge" {
             ensure!(ctx["statusSha"] == sha, "STATUS_TARGET");
         }
     }
@@ -361,12 +386,32 @@ fn prepare(remote: &impl Remote, kind: &str, ctx: &Value) -> Result<Value> {
     };
     let policy = remote.policy(&request)?;
     let required = required(&policy, &plan["app"])?;
+    let expiry = id(&policy["expiresAt"]).context("PROTECTION")?;
+    if !pull.is_null() {
+        let rules = digest(&policy["required"]);
+        ensure!(
+            previous.is_null() || previous["rules"] == rules,
+            "PROTECTION"
+        );
+        if computing || checks_pending(required, &checks, &request)? {
+            ensure!(delegated, "CHECKS");
+            let reason = if computing { "TEST_MERGE" } else { "CHECKS" };
+            let sha = request
+                .get("sha")
+                .or_else(|| previous.get("sha"))
+                .unwrap_or(&ctx["statusSha"]);
+            return Ok(
+                json!({"wait":{"reason":reason,"sha":sha,"preview":pull["preview"],"rules":rules},
+                "expiresAt":expiry}),
+            );
+        }
+        live["eligible"] = pull["eligible"].clone();
+    }
     if kind == "merge" {
-        ensure!(succeeded(required, &checks, &request), "CHECKS");
+        ensure!(live["eligible"] == true, "INELIGIBLE");
         live["app"] = plan["app"].clone();
         live["status"] = json!("success");
     }
-    let expiry = id(&policy["expiresAt"]).context("PROTECTION")?;
     repo.prepared.borrow_mut().insert(digest(&request), expiry);
     Ok(json!({"request":request,"live":live,"expiresAt":expiry}))
 }

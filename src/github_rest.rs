@@ -331,11 +331,21 @@ fn objects(dir: &Path, r: &Value) -> Result<(Vec<Value>, String, Value)> {
 }
 
 fn normalize(p: &Value) -> Value {
+    let computing = p.get("mergeable") == Some(&Value::Null)
+        && p["mergeable_state"] == "unknown"
+        && p.get("merge_commit_sha")
+            .is_some_and(|sha| sha.is_null() || oid(sha).is_ok());
+    let mergeable = p["mergeable"] == true
+        && matches!(
+            p["mergeable_state"].as_str(),
+            Some("clean" | "blocked" | "unstable" | "has_hooks")
+        );
     json!({
         "number":p["number"],"repo":p["base"]["repo"]["id"],"headRepo":p["head"]["repo"]["id"],"creator":p["user"]["id"],
         "branch":p["head"]["ref"],"head":p["head"]["sha"],"target":p["base"]["ref"],"base":p["base"]["sha"],"body":p["body"],
         "open":p["state"]=="open","closed":p["state"]=="closed","draft":p["draft"],"merged":p["merged"],
-        "auto":p.get("auto_merge")!=Some(&Value::Null),"mergeable":p["mergeable"],"eligible":p["mergeable_state"]=="clean",
+        "auto":p.get("auto_merge")!=Some(&Value::Null),"mergeable":mergeable,"computing":computing,
+        "eligible":p["mergeable_state"]=="clean",
         "preview":p["merge_commit_sha"],"merger":p["merged_by"]["id"],"merge":p["merge_commit_sha"]
     })
 }
@@ -535,10 +545,13 @@ impl Remote for Rest {
         }
         for run in runs {
             let verified = self.broker.verify_run(id(&repo["repo"])?, sha, &run)?;
-            let result = if run["status"] == "completed" {
-                run["conclusion"].clone()
-            } else {
-                json!("pending")
+            let result = match (run["status"].as_str(), run.get("conclusion")) {
+                (Some("completed"), Some(conclusion)) if conclusion == "success" => "success",
+                (
+                    Some("queued" | "in_progress" | "pending" | "waiting" | "requested"),
+                    Some(Value::Null),
+                ) => "pending",
+                _ => "invalid",
             };
             checks.push(
                 json!({"type":"check","name":text(&run["name"])?,"sha":run["head_sha"],
@@ -615,9 +628,22 @@ mod tests {
             }
             Ok(result)
         }
+
+        fn verify_run(&self, _: u64, _: &str, run: &Value) -> Result<bool> {
+            Ok(run["verified"] == true)
+        }
     }
 
     impl Model {
+        fn ci(&self, target: &str, status: &str, conclusion: Option<&str>) {
+            let mut state = self.state.borrow_mut();
+            state["rules"] = json!([{"type":"required_status_checks","parameters":{
+                "required_status_checks":[{"context":"build","integration_id":28}]}}]);
+            state["runs_at"] = state[target].clone();
+            state["runs"] = json!([{"name":"build","app":{"id":28},"verified":true,
+                "head_sha":state[target],"status":status,"conclusion":conclusion}]);
+        }
+
         fn new(order: &Value, config: &Value) -> Rc<Self> {
             let state = json!({"base":order["base"],"app":config["app"],"rules":[],
                 "refs":{"main":order["base"]},"pulls":[],"statuses":[],"paginate":true});
@@ -739,14 +765,23 @@ mod tests {
                     json!({"sha":sha,"tree":{"sha":data["tree"]},"parents":parents})
                 }
                 ("GET", name) if name.ends_with("/statuses") => {
-                    if name == format!("/commits/{}/statuses", text(&data["head"])?) {
+                    let sha = data.get("statuses_at").unwrap_or(&data["head"]);
+                    if name == format!("/commits/{}/statuses", text(sha)?) {
                         data["statuses"].clone()
                     } else {
                         json!([])
                     }
                 }
                 ("GET", name) if name.ends_with("/check-runs") => {
-                    json!({"total_count":0,"check_runs":[]})
+                    let runs = if data["runs_at"]
+                        .as_str()
+                        .is_some_and(|sha| name == format!("/commits/{sha}/check-runs"))
+                    {
+                        data["runs"].as_array().unwrap().as_slice()
+                    } else {
+                        &[]
+                    };
+                    json!({"total_count":runs.len(),"check_runs":runs})
                 }
                 ("POST", "/git/blobs") => json!({"sha":data["blob"]}),
                 ("POST", "/git/trees") => {
@@ -776,6 +811,7 @@ mod tests {
                 ("POST", name) if name.starts_with("/statuses/") => {
                     let mut status = body;
                     status["creator"] = json!({"id":20,"type":"Bot"});
+                    data["statuses_at"] = json!(name.trim_start_matches("/statuses/"));
                     data["statuses"] = json!([status]);
                     status
                 }
@@ -881,6 +917,77 @@ mod tests {
             rest.observe(&request, &Value::Null)?,
             json!({"state":"UNKNOWN","reason":"READ_FAILED","retryAfter":200})
         );
+        Ok(())
+    }
+
+    #[test]
+    fn a49_waiting_requires_explicit_progress_trusted_checks_and_delegation() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let (mut ctx, rest, model) = setup(dir.path())?;
+        advance(&rest, &mut ctx, "createPR")?;
+        model.ci("head", "in_progress", None);
+        assert!(rest.prepare("publishStatus", &ctx).is_err());
+        ctx["approvalSource"] = json!("delegation");
+        let prepared = rest.prepare("publishStatus", &ctx)?;
+        assert!(prepared["request"].is_null());
+        assert_eq!(prepared["wait"]["reason"], "CHECKS");
+        let mut resuming = ctx.clone();
+        resuming["ciWait"] = prepared["wait"].clone();
+        model.state.borrow_mut()["rules"] = json!([]);
+        assert!(rest.prepare("publishStatus", &resuming).is_err());
+        model.ci("head", "queued", None);
+        {
+            let mut state = model.state.borrow_mut();
+            state["rules"][0]["parameters"]["required_status_checks"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({"context":"lint","integration_id":28}));
+            let mut failed = state["runs"][0].clone();
+            failed["name"] = json!("lint");
+            failed["status"] = json!("completed");
+            failed["conclusion"] = json!("failure");
+            state["runs"].as_array_mut().unwrap().push(failed);
+        }
+        assert!(rest.prepare("publishStatus", &ctx).is_err());
+        for (state, conclusion) in [
+            ("unexpected", None),
+            ("completed", None),
+            ("completed", Some("pending")),
+            ("completed", Some("skipped")),
+            ("completed", Some("neutral")),
+            ("in_progress", Some("failure")),
+        ] {
+            model.ci("head", state, conclusion);
+            assert!(rest.prepare("publishStatus", &ctx).is_err());
+        }
+        model.ci("head", "queued", None);
+        let run = model.state.borrow()["runs"][0].clone();
+        for rows in [json!([]), json!([run, run])] {
+            model.state.borrow_mut()["runs"] = rows;
+            assert!(rest.prepare("publishStatus", &ctx).is_err());
+        }
+        for (field, value) in [
+            ("verified", json!(false)),
+            ("head_sha", json!("f".repeat(40))),
+            ("app", json!({"id":29})),
+        ] {
+            model.ci("head", "queued", None);
+            model.state.borrow_mut()["runs"][0][field] = value;
+            assert!(rest.prepare("publishStatus", &ctx).is_err());
+        }
+        model.ci("head", "completed", Some("success"));
+        model.state.borrow_mut()["pulls"][0]["mergeable_state"] = json!("unknown");
+        model.state.borrow_mut()["pulls"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("mergeable");
+        assert!(rest.prepare("publishStatus", &ctx).is_err());
+        model.state.borrow_mut()["pulls"][0]["mergeable"] = json!(false);
+        assert!(rest.prepare("publishStatus", &ctx).is_err());
+        model.state.borrow_mut()["pulls"][0]["mergeable"] = Value::Null;
+        model.state.borrow_mut()["deny"] = json!("fixedProtection");
+        assert!(rest.prepare("publishStatus", &ctx).is_err());
+        assert_eq!(model.calls.borrow().len(), 5);
         Ok(())
     }
 

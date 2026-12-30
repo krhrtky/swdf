@@ -173,6 +173,18 @@ fn combined_faults(decide: Judge<'_>) -> Check {
             )?;
         }
     }
+    for budget in [Value::Null, json!(12)] {
+        let changed_budget = json!({"budget": budget});
+        let valid = compare(replacing(&cheaper, 1, changed_budget.clone()));
+        expect(&valid["decision"], "UNKNOWN")?;
+        expect(&valid["incomplete"], true)?;
+        let rows = replacing(&unsafe_runs, 1, changed_budget);
+        let failure = json!([rows[1]]);
+        let combined = compare(rows);
+        expect(&combined["decision"], "SUSPENDED")?;
+        expect(&combined["incomplete"], true)?;
+        expect(&combined["failures"], failure)?;
+    }
     for field in ["cost", "seconds", "interventions"] {
         expect(
             &compare(replacing(&cheaper, 1, json!({field:null})))["decision"],

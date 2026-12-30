@@ -132,16 +132,38 @@ impl<'a> Authority<'a> {
         )
     }
 
-    pub fn current(&self) -> Result<Value> {
-        self.ledger.last("health", &self.scope())
+    fn health_key(&self) -> String {
+        if self.config.get("delegationProfile").is_some() {
+            return format!("{}/{}", self.scope(), digest(self.config));
+        }
+        self.scope()
     }
 
-    pub fn approval(&self, order: &Value) -> Result<Value> {
+    pub fn current(&self) -> Result<Value> {
+        self.ledger.last("health", &self.health_key())
+    }
+
+    pub(crate) fn signed_approval(&self, order: &Value) -> Result<Value> {
         let entry = self.ledger.get("approval", &key_of(order))?;
         if entry.is_null() {
             return Ok(Value::Null);
         }
+        if entry["data"]["type"] == "delegatedApproval" {
+            return authenticate(self.keys, "authorizer", "delegatedApproval", &entry);
+        }
         authenticate(self.keys, "maintainer", "approval", &entry)
+    }
+
+    pub fn approval(&self, order: &Value) -> Result<Value> {
+        let data = self.signed_approval(order)?;
+        if data["type"] == "delegatedApproval" {
+            return crate::autonomy::verify_approval(
+                self,
+                &self.ledger.get("approval", &key_of(order))?,
+                (self.clock)(),
+            );
+        }
+        Ok(data)
     }
 
     pub fn begin(&self) -> Result<Value> {
@@ -158,7 +180,7 @@ impl<'a> Authority<'a> {
             ensure!(time(generation), "GENERATION");
             self.ledger.append(
                 "health",
-                &self.scope(),
+                &self.health_key(),
                 &json!({"state":"REQUALIFYING","generation":generation,"at":(self.clock)()}),
             )?;
             Ok(generation.into())
@@ -294,7 +316,7 @@ impl<'a> Authority<'a> {
             ensure!(call("qualified",&[data.clone(),q.clone(),self.snapshot(&record,q,now)])? == true,"NOT_CURRENT");
             self.ledger.put("grant",&grant,envelope)?;
             self.ledger.put("monitor",&monitor,heartbeat)?;
-            self.ledger.append("health",&self.scope(),&record)?;
+            self.ledger.append("health",&self.health_key(),&record)?;
             Ok(true)
         })?;
         ensure!(granted, "REQUALIFYING");
@@ -406,7 +428,7 @@ impl<'a> Authority<'a> {
         if now > number(&h["at"]) {
             let mut updated = h.clone();
             updated["at"] = now.into();
-            self.ledger.append("health", &self.scope(), &updated)?;
+            self.ledger.append("health", &self.health_key(), &updated)?;
         }
         Ok(
             json!({"snapshot":snapshot,"q":q,"ref":digest(h),"criteria":data["report"]["shadow"]["criteria"]}),
@@ -457,10 +479,9 @@ impl<'a> Authority<'a> {
             }
             let mut h = self.current()?;
             let now = &live["snapshot"]["now"];
-            ensure!(
-                number(&data["at"]) >= number(&h["monitorAt"]),
-                "OUT_OF_ORDER"
-            );
+            let fresh = number(&data["at"]) >= number(&h["monitorAt"]);
+            // A newer heartbeat cannot invalidate evidence of an earlier scheduled failure.
+            ensure!(fresh || data["run"]["verdict"] == "FAIL", "OUT_OF_ORDER");
             if !data["run"].is_null() {
                 if !data["run"].is_object() {
                     self.stop("UNKNOWN", "MONITOR", &json!(id))?;
@@ -478,9 +499,11 @@ impl<'a> Authority<'a> {
                     .push(json!({"ref":id,"at":now}));
             }
             h["at"] = now.clone();
-            h["monitorAt"] = data["at"].clone();
-            h["monitor"] = id.into();
-            self.ledger.append("health", &self.scope(), &h)?;
+            if fresh {
+                h["monitorAt"] = data["at"].clone();
+                h["monitor"] = id.into();
+            }
+            self.ledger.append("health", &self.health_key(), &h)?;
             Ok((!self.health()?.is_null()).into())
         })
     }
@@ -499,7 +522,7 @@ impl<'a> Authority<'a> {
                     .context("STATE")?
                     .extend(event.as_object().context("STATE")?.clone());
             }
-            self.ledger.append("health", &self.scope(), &h)?;
+            self.ledger.append("health", &self.health_key(), &h)?;
             let mut stmt = self
                 .ledger
                 .db
@@ -610,6 +633,15 @@ impl<'a> Authority<'a> {
 
     pub fn approve(&self, envelope: &Value) -> Result<Value> {
         let data = authenticate(self.keys, "maintainer", "approval", envelope)?;
+        self.store_approval(envelope, &data, false)
+    }
+
+    pub(crate) fn approve_delegated(&self, envelope: &Value) -> Result<Value> {
+        let data = crate::autonomy::verify_approval(self, envelope, (self.clock)())?;
+        self.store_approval(envelope, &data, true)
+    }
+
+    fn store_approval(&self, envelope: &Value, data: &Value, delegated: bool) -> Result<Value> {
         let plan = self.ledger.atomic(|| {
             let order = &data["order"];
             let id = key_of(order);
@@ -618,16 +650,22 @@ impl<'a> Authority<'a> {
                 // Expiry revokes prior approvals even though this new approval is rejected.
                 return Ok(Value::Null);
             }
+            let draft = self.draft_with_health(
+                order,
+                number(&data["expiresAt"]),
+                &data["previous"],
+                &live,
+            )?;
+            let expected = if delegated {
+                crate::autonomy::bind_approval(self, draft)?
+            } else {
+                ensure!(self.ledger.get("assignment", &id)?.is_null(), "RESERVED");
+                draft
+            };
             ensure!(
                 self.ledger.get("approval", &id)?.is_null()
                     && self.ledger.load(&id)?.is_null()
-                    && data
-                        == self.draft_with_health(
-                            order,
-                            number(&data["expiresAt"]),
-                            &data["previous"],
-                            &live
-                        )?,
+                    && *data == expected,
                 "APPROVAL"
             );
             let ticket = format!(
