@@ -76,3 +76,15 @@
 | [GitHub の定期実行の制約](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule) | 高負荷時には予定した実行が遅延・欠落し得る | R16・R18。週次 CI 自身からは未起動を報告できない。実サービスとの契約と期待した完了記録を外部から確認する |
 
 S1 の外部シナリオと B6 の仮説検証を R18・R22 に適用する。初期は GitHub の挙動と対象変更の利用結果を確認し、全依存サービスの複製や自律的なルール変更は保留する。
+
+## 7. 要求を選ぶ判断の検証
+
+Lauren Tan 氏の [プロジェクトに関する投稿](https://x.com/poteto/status/2137749795133354178) と [引用元](https://x.com/poteto/status/2137630422595231887) は、判断に使う原則、全体と各部分の目標、新しい提案の実証を挙げている。投稿本文は [同一 ID の公開ミラー](https://teapawt.net/poteto/status/2137749795133354178) と [引用元のミラー](https://teapawt.net/poteto/status/2137630422595231887) で確認した。以下の仕様は本プロジェクトでの設計判断。公開の pstack と投稿で述べられた新プロジェクトの実装が同一かは未確認。
+
+| 根拠と確認した点 | 設計への適用 |
+|---|---|
+| 指定 EPUB §3.1〜3.7（017〜023）と §11.5（075）。長期の価値判断と日々の実験では見直す理由が違い、関連原則から変更の影響を辿れる。O1 は原則の一部を静的に強制 | R23・R24。原則の優先順位、目標の依存関係、参照版を明示し、衝突は人に戻す |
+| 同 §11.3〜11.5（073〜075）、§12.6（082）。報告の重複、取得不能、重要度の誤分類を区別し、不採用の理由も残す | R25・R26。取得漏れを分類精度の分母から切り分け、不採用も独立評価する。外部からの自動収集・起票は保留 |
+| pstack [Prototype](https://github.com/cursor/plugins/blob/aa9d1dfec8a1e0a24e6cd71fb4f85d8ce66e75cb/pstack/skills/poteto-mode/playbooks/prototype.md#L7-L14)、[Hillclimb](https://github.com/cursor/plugins/blob/aa9d1dfec8a1e0a24e6cd71fb4f85d8ce66e75cb/pstack/skills/poteto-mode/playbooks/hillclimb.md#L7-L18)、[Explain the Number](https://github.com/cursor/plugins/blob/aa9d1dfec8a1e0a24e6cd71fb4f85d8ce66e75cb/pstack/skills/principle-explain-the-number/SKILL.md#L7-L14)。隔離した試作、測定器の感度確認と固定、処理省略の排除 | R27。比較条件を事前登録し、測定不能と反証を区別。既知不良は既存の再現例を利用できる |
+| S4 は無益な指摘への反応、O4 は行動すべき場合と控える場合の両方を評価。EPUB §12.5（081）は経験を採用済み規則から分ける | R28・R29。4種類の推奨判断を反復して調べ、改善案を人の承認と再認定にかける。4種類・各2回以上は本設計の下限であり実運用の精度保証ではない |
+| [Q04 と M29](../spec/acceptance.md#判定器の変異を検出したと認める条件) の反例。既知不良が通過した試行と結果不明の試行を重ねると、欠落を先に処理する判定器は停止理由を失う | R30。R15 の優先順位を反復試験にも適用する。外部事例からの推定ではなく、仕様検査で再現可能な故障 |
