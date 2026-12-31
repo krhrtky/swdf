@@ -192,6 +192,7 @@ cargo test --locked
 |---|---|
 | 実行や復旧の手順を確認する | [運用手順](docs/operation.md)・[候補の検査](docs/candidate.md)・[GitHub 接続](docs/github.md) |
 | 採否、利用後の結果、再認定を扱う | [要求と認定の管理](docs/governance.md)・[ADR 0003](docs/adr/0003-runtime.md) |
+| ソフトウェアファクトリ全体の振る舞いを把握する | [課題の発見から運用・改善までの判断、停止条件、SWDF との対応](docs/software-factory.md)・[日本語 Gherkin 仕様 F01〜F48](spec/features) |
 | 調査から設計までの根拠を追う | [書籍・Lauren Tan 氏・公開事例・公式仕様の比較](docs/research.md) → [ADR 0001](docs/adr/0001-autonomous-merge.md)・[ADR 0002](docs/adr/0002-verification.md) |
 | 実装の契約と受入条件を確認する | [実装契約 R01〜R36](spec/factory.md) → [構築後の受入試験 A01〜A54](spec/acceptance.md#4-構築後の受入試験) |
 | 個別の指示なしで課題を選ぶ条件を確認する | [事前委任の決定](docs/adr/0005-delegated-autonomy.md) → [設計](docs/autonomy.md)・[選定と観測の判定例](spec/autonomy.rs)・[受入試験 A39〜A54](spec/acceptance.md#委任による自律運転) |
