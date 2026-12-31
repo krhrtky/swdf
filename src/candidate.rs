@@ -57,7 +57,7 @@ impl ExprType {
         }
     }
 
-    fn as_str(self) -> &'static str {
+    const fn as_str(self) -> &'static str {
         match self {
             Self::Boolean => "boolean",
             Self::Number => "number",
