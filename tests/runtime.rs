@@ -4,6 +4,50 @@ use anyhow::{Context, Result};
 use serde_json::{Value, json};
 use std::{env, fs, os::unix::fs::symlink, process::Command};
 
+#[cfg(not(feature = "typescript"))]
+#[test]
+fn default_worker_exposes_only_rust_and_rejects_typescript_before_starting() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_swdf"))
+            .current_dir(dir.path())
+            .env_clear()
+            .env("PATH", dir.path())
+            .args(args)
+            .output()
+    };
+    let output = run(&["worker", "--capabilities"])?;
+    assert!(output.status.success());
+    assert!(output.stderr.is_empty());
+    assert_eq!(
+        serde_json::from_slice::<Value>(&output.stdout)?,
+        json!({"default":"rust","languages":["rust"]})
+    );
+    let local = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/examples/typescript/local.json"
+    );
+    for args in [
+        ["worker", "--profile", local].as_slice(),
+        &["worker", "--local"],
+        &["demo"],
+        &["execute"],
+        &["static-check"],
+    ] {
+        let output = run(args)?;
+        assert_eq!(output.status.code(), Some(1), "{args:?}");
+        assert!(output.stdout.is_empty());
+        assert_eq!(
+            String::from_utf8(output.stderr)?.trim(),
+            "TYPESCRIPT_DISABLED",
+            "{args:?}"
+        );
+    }
+    assert!(fs::read_dir(dir.path())?.next().is_none());
+    Ok(())
+}
+
+#[cfg(feature = "typescript")]
 #[test]
 fn standalone_binary_needs_only_git_for_both_local_workflows() -> Result<()> {
     let temp = tempfile::tempdir()?;
@@ -136,6 +180,18 @@ fn self_worker_selects_the_most_frequent_cli_failure_without_writing() -> Result
     };
     assert_eq!(report["result"], result);
     assert_eq!(report.get("selected"), Some(&selected));
+    let apply = Command::new(env!("CARGO_BIN_EXE_swdf"))
+        .current_dir(temp.path())
+        .env_clear()
+        .env("PATH", temp.path())
+        .args(["worker", "--self", "--apply", &"a".repeat(40)])
+        .output()?;
+    assert_eq!(apply.status.code(), Some(1));
+    assert!(apply.stdout.is_empty());
+    assert_eq!(
+        String::from_utf8(apply.stderr)?.trim(),
+        "SELF_APPLY_REMOVED"
+    );
     assert!(fs::read_dir(temp.path())?.next().is_none());
     Ok(())
 }
@@ -191,15 +247,119 @@ fn ordinary_worker_explores_an_unrelated_rust_package_without_remote_access() ->
     assert_eq!(selected["issue"], report["selected"]);
     assert_eq!(selected["issue"], before["ranking"][0]["issue"]);
     assert_eq!(selected["impact"], before["ranking"][0]["avoidable"]);
-    let selection = json!({"base":base,"profile":swdf::digest(&config),"candidates":before["candidates"],
-        "selected":selected["id"],"measurement":swdf::digest(before)});
-    assert_eq!(report["selectionRef"], swdf::digest(&selection));
+    let selection = &report["selection"];
+    assert_eq!(report["language"], "rust");
+    assert_eq!(selection["base"], base);
+    assert_eq!(selection["measurement"], swdf::digest(before));
+    assert_eq!(selection["selected"], selected["id"]);
+    assert_eq!(selection["profile"], swdf::digest(&config));
+    assert_eq!(report["selectionRef"], swdf::digest(selection));
     assert_eq!(before["profile"]["controls"].as_array().unwrap().len(), 1);
     assert!(!repo.join("target").exists());
     assert!(git(&repo, &["status", "--porcelain"], None)?.is_empty());
     Ok(())
 }
 
+#[test]
+fn rust_worker_prioritizes_a_failed_acceptance_goal_over_clippy() -> Result<()> {
+    use swdf::candidate_git::{git, init_fixture};
+
+    let dir = tempfile::tempdir()?;
+    let repo = dir.path().join("inventory");
+    let source = r#"fn available(stock: u32, requested: u32) -> bool { stock > requested }
+fn main() {
+    let mut stock = String::new();
+    std::io::stdin().read_line(&mut stock).unwrap();
+    let requested = std::env::args().nth(1).unwrap().parse().unwrap();
+    let ok = available(stock.trim().parse().unwrap(), requested);
+    println!("{{\"available\":{ok}}}");
+}
+"#;
+    let base = init_fixture(
+        &repo,
+        &json!({
+            "Cargo.toml":"[package]\nname = \"inventory\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[workspace]\n",
+            "Cargo.lock":"version = 3\n\n[[package]]\nname = \"inventory\"\nversion = \"0.1.0\"\n",
+            "src/main.rs":source
+        }),
+    )?;
+    let config = json!({
+        "kind":"rust","package":"inventory","binary":"inventory","files":["src/main.rs"],
+        "workloads":[{"args":["2"],"stdin":"4\n","fields":["/available"]}],
+        "goals":[
+            {"id":"partial","file":"src/main.rs","title":"Allow a partial order",
+             "args":["2"],"stdin":"4\n","pointer":"/available","expected":true},
+            {"id":"exact","file":"src/main.rs","title":"Allow ordering all remaining stock",
+             "args":["4"],"stdin":"4\n","pointer":"/available","expected":true}
+        ],
+        "github":{"repo":"example/inventory","id":123,"branch":"trunk","workflow":42,
+                  "path":".github/workflows/ci.yml","job":"Cargo"}
+    });
+    let file = dir.path().join("profile.json");
+    fs::write(&file, config.to_string())?;
+    let output = Command::new(env!("CARGO_BIN_EXE_swdf"))
+        .current_dir(&repo)
+        .args(["worker", "--profile"])
+        .arg(&file)
+        .output()?;
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report: Value = serde_json::from_slice(&output.stdout)?;
+    let before = &report["before"];
+    assert_eq!(
+        before["goals"],
+        json!([
+            {"id":"partial","actual":true,"expected":true,"met":true},
+            {"id":"exact","actual":false,"expected":true,"met":false}
+        ])
+    );
+    let selection = &report["selection"];
+    let rows = selection["candidates"].as_array().context("candidates")?;
+    let find = |id: &str| rows.iter().find(|c| c["id"] == id).context("candidate");
+    let selected = find("acceptance:exact")?;
+    assert_eq!(selected["reason"], "PROPOSE");
+    assert_eq!(selected["source"], "acceptance");
+    assert_eq!(selected["profile"], "rust");
+    assert_eq!(find("acceptance:partial")?["reason"], "PROCESSED");
+    assert!(
+        rows.iter()
+            .any(|c| c["source"] == "clippy::missing_const_for_fn" && c["reason"] == "PROPOSE")
+    );
+    assert_eq!(report["result"], "SELECT");
+    assert_eq!(report["selected"], config["goals"][1]["title"]);
+    assert_eq!(before["ranking"][0]["issue"], report["selected"]);
+    assert_eq!(before["selected"], selected["id"]);
+    assert_eq!(selection["selected"], selected["id"]);
+    assert_eq!(selection["profile"], swdf::digest(&config));
+    assert_eq!(selection["measurement"], swdf::digest(before));
+    assert_eq!(report["selectionRef"], swdf::digest(selection));
+
+    let order = &selected["order"];
+    assert!(swdf::valid("order", order));
+    assert_eq!(order["repo"], config["github"]["id"]);
+    assert_eq!(order["target"], config["github"]["branch"]);
+    assert_eq!(order["base"], base);
+    assert_eq!(
+        order["workId"],
+        swdf::digest(&json!([
+            selected["cause"],
+            selection["profile"],
+            selection["measurement"]
+        ]))
+    );
+    assert_eq!(order["files"], config["files"]);
+    assert_eq!(order["problem"], report["selected"]);
+    assert_eq!(order["criteria"][0]["given"], selection["measurement"]);
+    assert_eq!(order["criteria"][0]["when"], selected["id"]);
+    assert!(!repo.join("target").exists());
+    assert!(git(&repo, &["status", "--porcelain"], None)?.is_empty());
+    Ok(())
+}
+
+#[cfg(feature = "typescript")]
 #[test]
 fn typescript_profiles_reject_apply_and_require_a_host_for_delegation() -> Result<()> {
     let dir = tempfile::tempdir()?;

@@ -181,6 +181,7 @@ fn verify(dir: &Path, original: &str, tests: &str, extended: &str, changed: &str
         "test",
         "--locked",
         "--offline",
+        "--all-features",
         "--test",
         "candidate",
     ];

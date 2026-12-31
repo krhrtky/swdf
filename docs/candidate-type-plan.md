@@ -44,13 +44,13 @@ SWDF 本体は Rust で実装されている。リポジトリに独立した `.
 ## 検証
 
 ```sh
-mise exec -- cargo test --locked --test candidate
-mise exec -- cargo test --locked --lib candidate::
-mise exec -- cargo test --locked --lib r04_type_error_in_a_repair
-mise exec -- cargo test --locked --test runtime standalone_binary_needs_only_git_for_both_local_workflows
+mise exec -- cargo test --locked --features typescript --test candidate
+mise exec -- cargo test --locked --features typescript --lib candidate::
+mise exec -- cargo test --locked --features typescript --lib r04_type_error_in_a_repair
+mise exec -- cargo test --locked --features typescript --test runtime standalone_binary_needs_only_git_for_both_local_workflows
 mise run verify
 ```
 
 ## worker への引き渡し
 
-[計画の実行手順](../README.md#計画を指定して候補の型判定を修正する)に従い、この文書を `swdf worker --plan docs/candidate-type-plan.md` に渡す。[ADR 0007](adr/0007-self-maintenance.md) に沿って、SWDF 自身の修正は通常の保守 PR で扱う。この計画に PR 公開やマージの許可は含まれない。
+[計画の実行手順](../README.md#計画を指定して候補の型判定を修正する)に従い、この文書を `swdf worker --plan docs/candidate-type-plan.md` に渡す。検証時はワーカーが `--all-features` で候補テストを実行する。[ADR 0011](adr/0011-rust-delegation.md) に沿って、SWDF 自身の修正は通常の保守 PR で扱う。この計画に PR 公開やマージの許可は含まれない。

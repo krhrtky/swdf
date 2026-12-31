@@ -595,6 +595,7 @@ mod tests {
     use reqwest::blocking::Request;
     use std::{cell::RefCell, rc::Rc};
 
+    #[cfg(feature = "typescript")]
     mod qualification;
 
     struct Model {

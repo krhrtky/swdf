@@ -51,6 +51,7 @@ impl Ledger {
         Ok(Self { db })
     }
 
+    #[cfg(feature = "typescript")]
     pub(crate) fn snapshot<T>(&self, f: impl FnOnce() -> Result<T>) -> Result<T> {
         ensure!(self.db.is_readonly("main")?, "READ_ONLY");
         let tx = self.db.unchecked_transaction()?;

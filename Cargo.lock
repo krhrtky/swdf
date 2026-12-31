@@ -1974,6 +1974,7 @@ dependencies = [
  "oxc_ast",
  "oxc_parser",
  "oxc_span",
+ "proc-macro2",
  "regex",
  "reqwest",
  "ring",
@@ -1982,6 +1983,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "syn 2.0.119",
  "tempfile",
  "unicode-normalization",
 ]

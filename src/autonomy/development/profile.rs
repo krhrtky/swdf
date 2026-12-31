@@ -108,7 +108,9 @@ pub(super) fn measure(dir: &Path, profile: &RustProfile, sites: &[(&str, &str)])
         )
     })?;
     let binary = dir
-        .join("target/debug")
+        .parent()
+        .context("WORKSPACE")?
+        .join("build/debug")
         .join(&profile.binary)
         .canonicalize()?;
     let mut counts = vec![Counter::default(); sites.len()];
@@ -119,7 +121,12 @@ pub(super) fn measure(dir: &Path, profile: &RustProfile, sites: &[(&str, &str)])
             .env_clear()
             .env("PATH", env::var_os("PATH").context("PATH")?)
             .args(&workload.args);
-        let output = subprocess(&mut cmd, None, 120, 16 * 1024 * 1024)?;
+        let output = subprocess(
+            &mut cmd,
+            workload.stdin.as_deref().map(str::as_bytes),
+            120,
+            16 * 1024 * 1024,
+        )?;
         ensure!(output.status.success(), "PROFILE_WORKLOAD");
         controls.push(control(&output.stdout, &workload.fields)?);
         for line in std::str::from_utf8(&output.stderr)?.lines() {

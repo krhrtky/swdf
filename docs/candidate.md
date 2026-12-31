@@ -13,11 +13,11 @@
 ## ローカルで確認する
 
 ```sh
-cargo test --locked --lib candidate::
-cargo test --locked --lib r04_type_error_in_a_repair
-cargo test --locked --test candidate
-cargo run --locked -- demo
-cargo run --locked -- demo --multi
+cargo test --locked --features typescript --lib candidate::
+cargo test --locked --features typescript --lib r04_type_error_in_a_repair
+cargo test --locked --features typescript --test candidate
+cargo run --locked --features typescript -- demo
+cargo run --locked --features typescript -- demo --multi
 ```
 
 [単一ファイルの例](../examples/pager/single.json) のページ送り仕様では、ページ番号の一覧に次の番号があるときだけ次へ進める。整数 `1 ≤ page ≤ total ≤ 20` の210組のうち公開2組と非公開208組を検査する。模擬エージェントの最初の回答は公開例にだけ合わせており、非公開の最終ページ19組で失敗する。次の回答では全210組のうち190組が次へ進める。回帰検査には範囲外の (3, 2) を含め、実行検査では `next` API の返す遷移先を観測する。ブラウザの表示・操作は対象外。
@@ -67,9 +67,9 @@ Codex の接続先を `http://swdf-model:8080/v1` に固定し、プロバイダ
 
 ## 隔離と Codex CLI の接続試験
 
-[専用スクリプト](../test/docker.sh)は [Docker の試験](../src/demo/docker.rs) だけを `--ignored --exact` で起動する。通常の `cargo test` と `./verify.sh` ではこの試験は `ignored` になる。テストバイナリを一時ディレクトリにコピーして実行するため、並行ビルドで検証中の実行ファイルが置き換わらない。
+[専用スクリプト](../test/docker.sh)は [Docker の試験](../src/demo/docker.rs) だけを `--ignored --exact` で起動する。`cargo test --features typescript` と `./verify.sh` ではこの試験は `ignored` になる。テストバイナリを一時ディレクトリにコピーして実行するため、並行ビルドで検証中の実行ファイルが置き換わらない。
 
-ホスト側には Cargo、Git、Docker、Python 3 と、オフラインでビルドできる Cargo 依存が必要。Docker に次の3つのイメージを用意する。試験用の `swdf-model` というコンテナ名が使用中なら試験は開始しない。
+ホスト側には Cargo、Git、Docker、Python 3 と、オフラインでビルドできる Cargo 依存が必要。Docker に次の3つのイメージを用意する。検査用の `swdf` は `cargo build --locked --features typescript` で Linux 向けにビルドする。試験用の `swdf-model` というコンテナ名が使用中なら試験は開始しない。
 
 - 検査用に同じソースから Linux 用にビルドした `swdf` を置く。
 - エージェント用に Linux ネイティブの Codex CLI を置く。

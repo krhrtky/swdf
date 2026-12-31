@@ -244,7 +244,7 @@ A23〜A38 では G46〜G55、Q01〜Q13 と認定モデルの該当経路を実�
 
 ### 委任による自律運転
 
-**A39〜A54 はローカル受入と専用 repo での実証を分ける**。`mise run verify` は [自律運転のローカル試験](../src/autonomy/local)、[CI 待機](../src/github_rest/tests/qualification.rs)、[応答喪失](../src/demo/tests.rs) を含む。`mise exec -- cargo run --locked -- worker --local` で A39 の二巡と見送りを単独で実行できる。モデル応答、通知元、時刻、GitHub は模擬し、実 Git の親・ツリー、API の出力、SQLite 台帳の承認・観測記録を照合する。[選定の実行可能仕様](autonomy.rs) は判断を単独で試す。既存の `mise run verify` の成功や週次 CI の起動だけで自律運転の合格とはしない。[設計](../docs/autonomy.md) と [ADR 0005](../docs/adr/0005-delegated-autonomy.md) に従い、独立した観測者が起動元、取得した元 ID、候補と除外理由、順位、委任の版、認定世代、案件別の判断、K、費用、各送信回数、マージ、観測結果、次の選定を照合する。操作を見送った回も記録する。
+**A39〜A54 はローカル受入と専用 repo での実証を分ける**。`mise run verify` は [自律運転のローカル試験](../src/autonomy/local)、[CI 待機](../src/github_rest/tests/qualification.rs)、[応答喪失](../src/demo/tests.rs) を含む。`mise exec -- cargo run --locked --features typescript -- worker --local` で A39 の二巡と見送りを単独で実行できる。モデル応答、通知元、時刻、GitHub は模擬し、実 Git の親・ツリー、API の出力、SQLite 台帳の承認・観測記録を照合する。[選定の実行可能仕様](autonomy.rs) は判断を単独で試す。既存の `mise run verify` の成功や週次 CI の起動だけで自律運転の合格とはしない。[設計](../docs/autonomy.md) と [ADR 0005](../docs/adr/0005-delegated-autonomy.md) に従い、独立した観測者が起動元、取得した元 ID、候補と除外理由、順位、委任の版、認定世代、案件別の判断、K、費用、各送信回数、マージ、観測結果、次の選定を照合する。操作を見送った回も記録する。
 
 **A39 の試験環境**　専用 repo の同じ対象ブランチに、一覧の最終ページで `canNext(2, 2)` が true になる不具合と、検索結果の最終ページで `isLastResultPage(2, 2)` が false になる不具合を用意する。期待値はそれぞれ false と true。独立した既存ファイルを使い、両方のプロファイルを事前に認定して一つの委任に列挙する。目標は同じで、初回の観測期間に影響があった件数を順に12件、5件とする。3巡目も上限で停止せず選定を検査できるよう、件数枠と一件分の予算を少なくとも3件分用意し、全巡が期限内に入るようにする。
 
@@ -271,7 +271,7 @@ A23〜A38 では G46〜G55、Q01〜Q13 と認定モデルの該当経路を実�
 
 ### 提案の診断と個別承認後の起動
 
-[R37〜R40 の受入条件](readiness.md#受入例)は共通の認定条件と分けて扱う。`mise run verify` では [試験の一覧検査](../test/mutants/main.rs) が A01〜A66 の全番号と169件の成功を要求する。除外は専用イメージを使う Docker 接続試験1件だけとする。
+[R37〜R40 の受入条件](readiness.md#受入例)は共通の認定条件と分けて扱う。`mise run verify` では [試験の一覧検査](../test/mutants/main.rs) が TypeScript 機能を含む構成で A01〜A66 の全番号と173件の成功を要求する。既定構成でも Rust の委任試験を実行し、依存関係に Oxc と QuickJS が含まれないことを検査する。除外は専用イメージを使う Docker 接続試験1件だけとする。
 
 | 対象 | ローカルで再現する条件 |
 |---|---|

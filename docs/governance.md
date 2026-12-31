@@ -42,7 +42,7 @@
 
 ## 検証方法
 
-`cargo test --locked --test governance` は、ローカルの SQLite 台帳、試験用の Ed25519 鍵と制御した時計で審査・承認・失効を再現する。`r18_expiry_at_approval_invalidates_existing_work_across_restart` は比較の期限ちょうどで新たな承認を拒否し、再起動後も旧承認が失効していることを確認する。`a15_a30_recording_a_miss_and_revoking_existing_work_share_a_transaction` は SQLite のトリガーで失効記録の挿入を拒否し、見逃し記録だけが残らないことを調べる。GitHub、運用鍵、実際の監視者との接続は導入先で別途確認する。
+`cargo test --locked --features typescript --test governance` は、ローカルの SQLite 台帳、試験用の Ed25519 鍵と制御した時計で審査・承認・失効を再現する。`r18_expiry_at_approval_invalidates_existing_work_across_restart` は比較の期限ちょうどで新たな承認を拒否し、再起動後も旧承認が失効していることを確認する。`a15_a30_recording_a_miss_and_revoking_existing_work_share_a_transaction` は SQLite のトリガーで失効記録の挿入を拒否し、見逃し記録だけが残らないことを調べる。GitHub、運用鍵、実際の監視者との接続は導入先で別途確認する。
 
 ## A16 の履歴再生
 

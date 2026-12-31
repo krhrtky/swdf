@@ -30,7 +30,7 @@ git fetch --no-tags origin "refs/pull/$PR/merge" &&
 ## ローカルで確認する範囲
 
 ```sh
-cargo test --locked -p swdf --lib github
+cargo test --locked --features typescript -p swdf --lib github
 ```
 
 [Local](../src/github_local.rs) は隔離した試験用 Git リポジトリの ref を更新する。作業ツリーのファイルは変更しない。PR と status は SQLite に記録する。通常は利用者の作業場所とは別の一時ディレクトリを使う。[Rest のテスト](../src/github_rest.rs) は reqwest が組み立てた HTTP リクエストを送信直前に取得し、送信先、引数、役割、転送する Git オブジェクトと模擬応答に対する照合結果を検査する。実際の GitHub には接続しない。

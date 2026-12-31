@@ -37,14 +37,7 @@ pub(crate) enum Status {
     Closed,
 }
 
-#[derive(Clone, Copy, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub(crate) enum Actor {
-    Maintainer,
-    Host,
-    Requester,
-    Authorizer,
-}
+use outcome::Actor;
 
 #[derive(Clone, Copy, PartialEq, Serialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]

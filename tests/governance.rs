@@ -1,3 +1,5 @@
+#![cfg(feature = "typescript")]
+
 use anyhow::Result;
 use ring::signature::Ed25519KeyPair;
 use serde_json::{Value, json};

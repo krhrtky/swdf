@@ -1,3 +1,5 @@
+#![cfg(feature = "typescript")]
+
 use anyhow::{Context, Result};
 use serde_json::{Value, json};
 use swdf::{

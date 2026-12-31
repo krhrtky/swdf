@@ -4,24 +4,36 @@
   "binary": "swdf",
   "lazyJsonLookups": true,
   "files": [
-    "src/candidate.rs",
-    "src/candidate/static_check.rs",
-    "src/autonomy/intake.rs",
-    "src/autonomy/local.rs",
-    "src/autonomy/outcome.rs",
-    "src/autonomy/search.rs",
-    "src/readiness.rs",
+    "src/candidate_git.rs",
+    "src/github_local.rs",
+    "src/lib.rs",
+    "src/main.rs",
+    "src/order.rs",
     "src/readiness/outcome.rs",
-    "src/demo.rs"
+    "src/runner/process.rs"
   ],
   "workloads": [
     {
-      "args": ["demo"],
-      "fields": ["/phase", "/attempt", "/events", "/key", "/reports", "/mutations"]
+      "args": [
+        "worker",
+        "--capabilities"
+      ],
+      "fields": [
+        "/default",
+        "/languages"
+      ]
     },
     {
-      "args": ["demo", "--multi"],
-      "fields": ["/phase", "/attempt", "/events", "/key", "/reports", "/mutations"]
+      "args": [
+        "order"
+      ],
+      "stdin": "{\"v\":1,\"repo\":101,\"workId\":\"check\",\"target\":\"main\",\"base\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"problem\":\"pagination\",\"goal\":\"stop at end\",\"nonGoals\":\"layout\",\"files\":[\"src/main.rs\"],\"criteria\":[{\"id\":\"AC-1\",\"given\":\"last page\",\"when\":\"next\",\"then\":\"stop\"}]}",
+      "fields": [
+        "/repo",
+        "/target",
+        "/files",
+        "/criteria"
+      ]
     }
   ],
   "github": {

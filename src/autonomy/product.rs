@@ -2,7 +2,15 @@ use super::{digest, number, positive, text};
 use crate::{call, ledger::Ledger};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
-use std::collections::HashSet;
+use std::{cmp::Reverse, collections::HashSet};
+pub(super) fn rank(c: &Value) -> (u64, Reverse<u64>, u64, &str) {
+    (
+        number(&c["priority"]),
+        Reverse(number(&c["impact"])),
+        number(&c["firstSeen"]),
+        c["id"].as_str().unwrap_or_default(),
+    )
+}
 
 pub(super) fn ranked(candidates: &[Value]) -> Result<Vec<&Value>> {
     let mut ids = HashSet::new();
@@ -18,7 +26,7 @@ pub(super) fn ranked(candidates: &[Value]) -> Result<Vec<&Value>> {
         );
         proposed.push(candidate);
     }
-    proposed.sort_by_key(|&candidate| super::intake::rank(candidate));
+    proposed.sort_by_key(|&candidate| rank(candidate));
     Ok(proposed)
 }
 
