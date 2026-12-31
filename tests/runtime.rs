@@ -180,15 +180,53 @@ fn ordinary_worker_explores_an_unrelated_rust_package_without_remote_access() ->
         report["selected"],
         "src/main.rs:1 clippy::missing_const_for_fn"
     );
-    assert_eq!(
-        report["before"]["profile"]["controls"]
-            .as_array()
-            .unwrap()
-            .len(),
-        1
-    );
+    let before = &report["before"];
+    let selected = before["candidates"]
+        .as_array()
+        .context("candidates")?
+        .iter()
+        .find(|c| c["id"] == before["selected"])
+        .context("selected")?;
+    assert_eq!(selected["reason"], "PROPOSE");
+    assert_eq!(selected["issue"], report["selected"]);
+    assert_eq!(selected["issue"], before["ranking"][0]["issue"]);
+    assert_eq!(selected["impact"], before["ranking"][0]["avoidable"]);
+    let selection = json!({"base":base,"profile":swdf::digest(&config),"candidates":before["candidates"],
+        "selected":selected["id"],"measurement":swdf::digest(before)});
+    assert_eq!(report["selectionRef"], swdf::digest(&selection));
+    assert_eq!(before["profile"]["controls"].as_array().unwrap().len(), 1);
     assert!(!repo.join("target").exists());
     assert!(git(&repo, &["status", "--porcelain"], None)?.is_empty());
+    Ok(())
+}
+
+#[test]
+fn typescript_profiles_reject_apply_and_require_a_host_for_delegation() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let profile = dir.path().join("profile.json");
+    let local = json!({"kind":"typescript","mode":"local"});
+    let delegated = json!({"kind":"typescript","mode":"delegated","delegation":"a".repeat(64)});
+    let base = "b".repeat(40);
+    let apply = ["--apply", base.as_str()];
+    for (config, args, reason) in [
+        (&local, apply.as_slice(), "APPLY_NOT_ALLOWED"),
+        (&delegated, apply.as_slice(), "APPLY_NOT_ALLOWED"),
+        (&delegated, &[], "HOST_REQUIRED"),
+    ] {
+        fs::write(&profile, config.to_string())?;
+        let output = Command::new(env!("CARGO_BIN_EXE_swdf"))
+            .current_dir(dir.path())
+            .env_clear()
+            .env("PATH", dir.path())
+            .args(["worker", "--profile", "profile.json"])
+            .args(args)
+            .output()?;
+        assert!(!output.status.success());
+        assert!(output.stdout.is_empty());
+        assert_eq!(String::from_utf8(output.stderr)?.trim(), reason);
+        assert_eq!(fs::read_to_string(&profile)?, config.to_string());
+        assert_eq!(fs::read_dir(dir.path())?.count(), 1);
+    }
     Ok(())
 }
 

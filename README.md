@@ -1,14 +1,14 @@
 # SWDF — 承認された変更を検証し、GitHub PR をマージする工場
 
-SWDF は、承認された小さな変更を一件受け取り、Codex が隔離環境で修正し、独立した検証を通過した候補を GitHub の保護ブランチに自動マージする仕組みである。完了時に、どの要件を、何で検証し、どの内容がマージされたかを辿れるようにする。結果を確かめられないときは、処理を止め、理由と照会先を残す。
+SWDF は、観測した課題から一件を選び、修正・検証・PR・マージを経て、反映後の効果を確かめる。Rust の保守と TypeScript の開発委任で[同じワーカー](#ワーカーのプロファイルを選ぶ)を使う。SWDF 自身も Rust の対象の一つである。結果を確かめられないときは、処理を止め、理由と照会先を残す。
 
 **[提案時の事前診断と個別承認後の起動](docs/readiness.md)**　導入先のホストが提案や依頼案の更新時に診断し、進めない理由、次の担当、再判定条件を表示する。自動起動を明記した計画に保守者が署名すると、ホストの巡回で受付と実行が進む。利用者による CLI 操作は不要。従来の署名は明示投入を維持する。
 
-**事前委任による自律運転をローカルで試せる**。起動後、SWDF は許可された観測から解く課題を選び、実装・マージ後の結果を測って次の課題を選ぶ。[二巡の実行方法](#ローカルで自律運転を試す) と [委任と停止の条件](docs/autonomy.md) を参照。既定は個別承認。`mode=auto` の指定だけで委任は成立しない。
+**事前委任による自律運転をローカルで試せる**。[二件の修正と残件確認](#ローカルで自律運転を試す) と [委任と停止の条件](docs/autonomy.md) を参照。TypeScript の既定は個別承認。`mode=auto` の指定だけで委任は成立しない。
 
 [本体](src/lib.rs) は外部連携を含めて Rust で実装している。ビルド、ローカルの模擬実行、通常の CI に Node.js と npm は不要。`qualification` と `auto` では [静的検査用イメージ](docs/candidate.md) に Node.js と TypeScript 5.9.3 を用意する。[調停者](src/factory.rs) が[受付](src/order.rs)、[合否と認定期限](src/gate.rs)、[状態遷移・予算・送信権](src/workflow.rs)、[要求の評価](src/requirements.rs)をまとめる。[SQLite 台帳](src/ledger.rs)、[署名](src/integrity.rs)、[独立検証](src/verifier.rs)、[Git](src/candidate_git.rs)、[Docker と Codex CLI](src/runner.rs)、[GitHub REST](src/github_rest.rs) も同じ Rust ライブラリから利用する。
 
-個別承認と事前委任で変更できるのは承認済みの既存 TypeScript ファイルにある、互いに独立した純粋な式。複数ファイルを許可するには、ファイルごとの署名・式の位置・検査・変異を含む[プロファイル](docs/candidate.md)を承認する。この経路での実際のモデル呼出しと GitHub への書き込みは[導入条件](docs/operation.md)を満たした環境でのみ使う。[Rust リポジトリの保守](#rust-リポジトリを保守する)には、対象と計測方法を明示した別のプロファイルを使う。SWDF 自身も同じ手順で保守する。
+個別承認と事前委任で変更できるのは承認済みの既存 TypeScript ファイルにある、互いに独立した純粋な式。複数ファイルを許可するには、ファイルごとの署名・式の位置・検査・変異を含む[プロファイル](docs/candidate.md)を承認する。[導入条件](docs/operation.md)を満たした環境では、Codex が隔離環境で修正し、独立した検証を通過した候補を GitHub の保護ブランチにマージする。
 
 ## 開発環境と変更中の検査
 
@@ -48,6 +48,18 @@ cargo build --locked
 
 仕様例の出力は `"ALLOW_INTENT"`。このコマンドは観測済みのスナップショットを評価するだけで、送信権の発行も通信も行わない。`cargo run --locked -- order` は標準入力に依頼単体の UTF-8 JSON を受け取り、受理できる形式なら整形した JSON を返す。
 
+## ワーカーのプロファイルを選ぶ
+
+`worker --profile FILE` に対象の JSON を渡す。候補の順位付け、台帳に基づく実行、マージ後の観測判定を共有する。変更を許可する方法は対象ごとに異なる。[ADR 0010](docs/adr/0010-product-worker.md)
+
+| 対象 | 起動方法と権限 |
+|---|---|
+| [Rust の保守](#rust-リポジトリを保守する) | `worker --profile examples/rust/swdf.json` で探索。`--apply BASE` を付けた場合に限り、指定 SHA を基点に保守 PR 一件の公開・マージと再計測を許可する |
+| [TypeScript のローカル試験](#ローカルで自律運転を試す) | `worker --profile examples/typescript/local.json` で A39 を3巡。外部への書き込みなし |
+| [TypeScript の実運用](docs/autonomy.md#実運用のプロファイル) | 保護されたホストが署名済みの委任を照合し、`Worker::tick_profile` で一巡する。CLI 単体では `HOST_REQUIRED` で停止 |
+
+TypeScript では `--apply` を受け付けない。`--self` は従来の CLI 計測用、`--plan` は特定の変更計画をローカルで検証する補助手順である。
+
 ## Rust リポジトリを保守する
 
 `worker --profile` は、指定した Cargo パッケージを Clippy で調べ、実行結果を保ちながら改善できる一か所を選ぶ。SWDF 自身を対象にするときも、他の Rust リポジトリと同じワーカーに [JSON プロファイル](examples/rust/swdf.json)を渡す。
@@ -69,7 +81,10 @@ mise exec -- cargo run --locked --offline -- worker --profile examples/rust/swdf
 | `result` | `SELECT` なら `selected` が今回の候補。適格な候補がなければ `IDLE`。計測できなければエラーで停止 |
 | `base`、`profile` | 探索したコミット SHA と、読み込んだプロファイルのダイジェスト |
 | `before.sites`、`before.profile.counters` | 同じ順序で参照箇所と実測値を記録。`some` は既に値があった回数、`fallback` は既定値を評価した回数 |
+| `before.candidates` | `reason` が `PROPOSE` の候補を順位付けする。`rationale` は提案または保留の理由。セミコロンの位置や数値の桁区切りなど表記だけの変更は除外する |
 | `before.ranking` | 省ける評価回数 `avoidable` が多い順。同数ならファイル名、位置、lint 名で決まる識別子の昇順。省ける回数が0の参照は除外し、ほかの適格な修正案は0として扱う |
+
+参照を遅延させる場合は、指定した入力で既定値の評価が何回減ったかを実測する。ほかの修正では対象の静的診断が一件減ったことと、指定した出力が保たれたことを確認する。どちらも実運用の処理時間の短縮を保証しない。
 
 ### 他の Rust リポジトリで使う
 
@@ -77,6 +92,7 @@ mise exec -- cargo run --locked --offline -- worker --profile examples/rust/swdf
 
 | 項目 | 指定内容 |
 |---|---|
+| `kind` | `"rust"`。従来の Rust 設定では省略可 |
 | `package`、`binary` | Cargo のパッケージ名と、計測時に実行するバイナリ名 |
 | `files` | 変更を許可する `src/` 配下の既存 `.rs` ファイルをリポジトリ相対パスで一つずつ列挙。重複、シンボリックリンク、`tests/` 配下、`tests.rs`、`*_tests.rs` は許可しない |
 | `workloads` | 実行例を1〜16件。各例に引数配列 `args` と比較対象の JSON Pointer 配列 `fields` を指定。ワーカーは各例で `binary` を実行 |
@@ -95,7 +111,9 @@ mise exec -- cargo run --locked --offline -- worker --profile examples/rust/swdf
 
 指定した基点で再び探索し、一位の候補を一件だけ修正する。`MachineApplicable` の候補には Clippy の提案を直接適用する。`clippy::or_fun_call` は副作用のない JSON 参照の遅延に限り、Codex が返す置換内容と Clippy の提案の一致を求める。
 
-候補を再計測し、対象パッケージで `cargo clippy --all-targets` と `cargo test` を通過したら PR を公開する。候補ブランチの `push` と `pull_request` の両方で CI の成功を確認する。仮マージと実際のマージの親・ツリーをそれぞれ照合し、反映版の再計測が候補と一致すると `OBSERVED` を返す。`next` は残った候補の一位で、候補がなければ `null`。一回の適用で次の PR は作成しない。処理の記録は `target/swdf-worker/<base>.jsonl` に残る。
+候補を再計測し、対象パッケージで `cargo clippy --all-targets` と `cargo test` を通過したら PR を公開する。候補ブランチの `push` と `pull_request` の両方で CI の成功を確認する。仮マージと実際のマージの親・ツリーをそれぞれ照合し、反映版の再計測が候補と一致すると `OBSERVED` を返す。`next` は残った候補の一位で、候補がなければ `null`。一回の適用で次の PR は作成しない。
+
+`target/swdf-worker/` に基点ごとの記録 `<base>.jsonl` と台帳 `ledger.sqlite` を残す。送信結果が不明なら `RECONCILE` で停止する。再送せず、記録を残したまま GitHub と照合する。反映後の再計測値が候補と異なる場合は `REEVALUATE`、計測不能または期限外なら `UNVERIFIED` を記録する。マージ確認後に中断して観測結果がない場合、同じ台帳での次の適用を1時間の観測期限まで保留する。期限後の次回受付時に `OVERDUE` を記録する。
 
 ### 計画を指定して候補の型判定を修正する
 
@@ -158,10 +176,10 @@ mise exec -- cargo run --locked -- worker --self --apply "$(git rev-parse HEAD)"
 ## ローカルで自律運転を試す
 
 ```sh
-mise exec -- cargo run --locked -- worker --local
+mise exec -- cargo run --locked -- worker --profile examples/typescript/local.json
 ```
 
-一時リポジトリに、一覧と検索の最終ページで起きる二つの不具合を用意する。起動は1回。委任・認定・監視元を用意した後は、人が依頼を作成、選択、承認、再開する操作はない。[ローカルの接続例](src/autonomy/local.rs) は時刻、監視データ、モデル回答、GitHub を模擬し、署名、SQLite、Git のコミット、対象版の API 実行を実際に検査する。利用者の作業ツリーや GitHub のブランチは更新しない。
+[設定例](examples/typescript/local.json) は `{"kind":"typescript","mode":"local"}`。従来の `worker --local` でも同じ試験を実行できる。一時リポジトリに、一覧と検索の最終ページで起きる二つの不具合を用意する。[ローカルの接続例](src/autonomy/local.rs) は時刻、監視データ、モデル回答、GitHub を模擬し、署名、SQLite、Git のコミット、対象版の API 実行を実際に検査する。利用者の作業ツリーや GitHub のブランチは更新しない。
 
 | JSON の出力 | 正常時の確認点 |
 |---|---|

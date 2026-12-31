@@ -103,16 +103,16 @@ impl Worker {
             return Ok(json!({"result":"HELD","reason":"LIMIT"}));
         }
         let s = self.intake(p)?;
-        f.ledger.atomic(|| self.save_intake(p, &s))?;
-        let Some(c) = winner(array(&s["candidates"])) else {
-            return Ok(json!({"result":"IDLE","selectionRef":digest(&s)}));
-        };
-        let Some(key) = self.claim(p, &s, c)? else {
-            return Ok(json!({"result":"WAIT","reason":"BUSY","selectionRef":digest(&s)}));
-        };
-        let mut result = self.progress(p, &key)?;
-        result["selectionRef"] = digest(&s).into();
-        Ok(result)
+        product::dispatch(
+            &s,
+            || f.ledger.atomic(|| self.save_intake(p, &s)),
+            |c, _, ()| {
+                let Some(key) = self.claim(p, &s, c)? else {
+                    return Ok(json!({"result":"WAIT","reason":"BUSY"}));
+                };
+                self.progress(p, &key)
+            },
+        )
     }
 
     pub(super) fn authorize(&self, p: &Value, f: &Factory, key: &str, a: &Value) -> Result<()> {

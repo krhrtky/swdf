@@ -1,4 +1,5 @@
 {
+  "kind": "rust",
   "package": "swdf",
   "binary": "swdf",
   "lazyJsonLookups": true,

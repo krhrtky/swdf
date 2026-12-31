@@ -1,5 +1,5 @@
 use super::{RustProfile, cargo_output, profile, repair};
-use crate::autonomy::intake;
+use crate::autonomy::product;
 use anyhow::{Context, Result, ensure};
 use regex::Regex;
 use serde_json::{Value, json};
@@ -19,6 +19,37 @@ struct Edit {
 impl Edit {
     fn name(&self) -> String {
         format!("{}:{} {}", self.file, self.line, self.lint)
+    }
+
+    fn assessment(&self, impact: u64) -> (&'static str, &'static str) {
+        match self.lint.as_str() {
+            "clippy::or_fun_call" if impact > 0 => {
+                ("PROPOSE", "値があるときに既定値の参照を省けます。")
+            }
+            "clippy::or_fun_call" => ("DEFER", "計測した入力で省ける既定値の参照は0回です。"),
+            "clippy::missing_const_for_fn" => {
+                ("PROPOSE", "const fn にすると定数式の中でも呼び出せます。")
+            }
+            "clippy::redundant_clone" => ("PROPOSE", "元の値を移動できるため、複製を省けます。"),
+            "clippy::semicolon_if_nothing_returned"
+            | "clippy::semicolon_inside_block"
+            | "clippy::semicolon_outside_block"
+            | "clippy::unreadable_literal"
+            | "clippy::inconsistent_digit_grouping"
+            | "clippy::separated_literal_suffix"
+            | "clippy::unseparated_literal_suffix"
+            | "clippy::doc_markdown" => ("DEFER", "表記だけが変わるため、改善対象から除外します。"),
+            "clippy::redundant_pub_crate"
+            | "clippy::wildcard_imports"
+            | "clippy::enum_glob_use" => (
+                "DEFER",
+                "公開範囲やインポートの変更には個別の確認が必要です。",
+            ),
+            _ => (
+                "PROPOSE",
+                "Clippy が自動修正できる診断で、修正前後の診断件数と実行結果を比較できます。",
+            ),
+        }
     }
 }
 
@@ -80,12 +111,7 @@ fn edit(
         {
             return Ok(None);
         }
-    } else if span["suggestion_applicability"] != "MachineApplicable"
-        || matches!(
-            lint,
-            "clippy::redundant_pub_crate" | "clippy::wildcard_imports" | "clippy::enum_glob_use"
-        )
-    {
+    } else if span["suggestion_applicability"] != "MachineApplicable" {
         return Ok(None);
     }
     Ok(Some(Edit {
@@ -174,30 +200,28 @@ pub(super) struct Survey {
     chosen: usize,
 }
 
-fn rank(scan: &Scan, measured: &Value) -> Result<Vec<(usize, u64)>> {
+fn candidates(scan: &Scan, measured: &Value) -> Result<Vec<Value>> {
     let mut counters = measured["counters"].as_array().context("COUNTERS")?.iter();
     let mut candidates = Vec::new();
     for (index, edit) in scan.edits.iter().enumerate() {
         let saved = if edit.lookup {
             let c = counters.next().context("COUNTERS")?;
-            let count = c["some"].as_u64().context("COUNTERS")?;
-            if count == 0 {
-                continue;
-            }
-            count
+            c["some"].as_u64().context("COUNTERS")?
         } else {
             0
         };
         let id = format!("{}:{:020}:{}", edit.file, edit.start, edit.lint);
+        let (reason, rationale) = edit.assessment(saved);
         candidates.push(json!({"id":id,"priority":1,"impact":saved,"firstSeen":0,
-            "index":index,"reason":"PROPOSE"}));
+            "index":index,"reason":reason,"rationale":rationale,"profile":edit.lint,"issue":edit.name()}));
     }
     ensure!(counters.next().is_none(), "COUNTERS");
-    let selected = intake::winner(&candidates).cloned();
-    candidates.sort_by(|a, b| intake::rank(a).cmp(&intake::rank(b)));
-    ensure!(selected.as_ref() == candidates.first(), "SELECTION");
-    candidates
-        .iter()
+    Ok(candidates)
+}
+
+fn rank(candidates: &[Value]) -> Result<Vec<(usize, u64)>> {
+    product::ranked(candidates)?
+        .into_iter()
         .map(|row| {
             Ok((
                 usize::try_from(row["index"].as_u64().context("INDEX")?)?,
@@ -218,12 +242,15 @@ impl Survey {
             .map(|e| (e.file.as_str(), e.old.as_str()))
             .collect();
         let measured = profile::measure(dir, config, &sites)?;
-        let ranked = rank(&scan, &measured)?;
+        let candidates = candidates(&scan, &measured)?;
+        let ranked = rank(&candidates)?;
+        let selected = ranked.first().map(|&(index, _)| &candidates[index]["id"]);
         let rows: Vec<_> = ranked
             .iter()
-            .map(|&(index, saved)| json!({"issue":scan.edits[index].name(),"avoidable":saved}))
+            .map(|&(index, saved)| json!({"issue":candidates[index]["issue"],"avoidable":saved}))
             .collect();
         let before = json!({"warnings":scan.warnings,"profile":measured,"ranking":rows,
+            "candidates":candidates,"selected":selected,
             "sites":scan.edits.iter().filter(|e|e.lookup).map(Edit::name).collect::<Vec<_>>()});
         Ok((
             ranked.first().map(|&(chosen, _)| Self { scan, chosen }),
@@ -245,11 +272,13 @@ impl Survey {
 
     pub(super) fn title(&self) -> String {
         let edit = self.selected();
-        if edit.lookup {
-            format!("{} で値が指定済みのときに既定値の参照を省く", edit.file)
-        } else {
-            format!("{} の {} の指摘を解消する", edit.file, edit.lint)
-        }
+        let change = match edit.lint.as_str() {
+            "clippy::or_fun_call" => "値が指定済みのときに既定値の参照を省く",
+            "clippy::missing_const_for_fn" => "関数を定数式でも呼び出せるようにする",
+            "clippy::redundant_clone" => "所有権を移して不要な複製を省く",
+            _ => return format!("{} の {} の指摘を解消する", edit.file, edit.lint),
+        };
+        format!("{}:{} で{change}", edit.file, edit.line)
     }
 
     pub(super) fn implement(&self, source: &str) -> Result<String> {
@@ -304,12 +333,7 @@ impl Survey {
             .count()
     }
 
-    pub(super) fn measure(
-        &self,
-        dir: &Path,
-        config: &RustProfile,
-        before: &Value,
-    ) -> Result<Value> {
+    fn read(&self, dir: &Path, config: &RustProfile, before: &Value) -> Result<(Scan, Value)> {
         let actual = scan(dir, config)?;
         let sites: Vec<_> = self
             .scan
@@ -329,20 +353,33 @@ impl Survey {
             })
             .collect();
         let measured = profile::measure(dir, config, &sites)?;
-        self.verify(&actual, before, &measured)?;
-        let mut remaining = measured.clone();
+        let result = json!({"warnings":actual.warnings,"profile":measured,"sites":before["sites"]});
+        Ok((actual, result))
+    }
+
+    pub(super) fn replay(&self, dir: &Path, config: &RustProfile, before: &Value) -> Result<Value> {
+        Ok(self.read(dir, config, before)?.1)
+    }
+
+    pub(super) fn measure(
+        &self,
+        dir: &Path,
+        config: &RustProfile,
+        before: &Value,
+    ) -> Result<(Value, Value)> {
+        let (actual, result) = self.read(dir, config, before)?;
+        self.verify(&actual, before, &result["profile"])?;
+        let mut remaining = result["profile"].clone();
         if self.selected().lookup {
             remaining["counters"]
                 .as_array_mut()
                 .context("COUNTERS")?
                 .remove(self.lookup_index());
         }
-        let next = rank(&actual, &remaining)?
+        let next = rank(&candidates(&actual, &remaining)?)?
             .first()
             .map(|&(index, _)| actual.edits[index].name());
-        Ok(
-            json!({"warnings":actual.warnings,"profile":measured,"sites":before["sites"],"next":next}),
-        )
+        Ok((result, json!(next)))
     }
 
     pub(super) fn description(&self, before: &Value, after: &Value) -> String {
@@ -358,6 +395,9 @@ impl Survey {
         if e.lookup {
             let position = self.lookup_index();
             body.push_str(&format!("\n\nプロファイルの計測処理を各1回実行し、省略できる既定値の評価が最も多い箇所を選びました。この箇所の評価回数は {} 回から {} 回になりました。",before["profile"]["counters"][position]["fallback"],after["profile"]["counters"][position]["fallback"]));
+        } else {
+            body.push_str("\n\n");
+            body.push_str(e.assessment(0).1);
         }
         body.push_str("\n\n計測対象の出力とほかの診断件数が変わらないことを確認しました。計測用のコードは差分に含めていません。");
         body
@@ -420,7 +460,12 @@ mod tests {
     fn example(lookup: bool) -> Edit {
         Edit {
             file: "src/demo.rs".into(),
-            lint: "clippy::example".into(),
+            lint: if lookup {
+                "clippy::or_fun_call"
+            } else {
+                "clippy::missing_const_for_fn"
+            }
+            .into(),
             line: 1,
             start: 0,
             old: "fn".into(),
@@ -431,14 +476,44 @@ mod tests {
 
     #[test]
     fn measured_savings_outrank_static_fixes_and_unused_sites_are_ineligible() -> Result<()> {
+        let style = Edit {
+            lint: "clippy::semicolon_if_nothing_returned".into(),
+            ..example(false)
+        };
+        let other = Edit {
+            lint: "clippy::needless_collect".into(),
+            ..example(false)
+        };
+        let mut edits = vec![
+            example(false),
+            example(true),
+            example(true),
+            example(true),
+            other,
+            style,
+        ];
+        for (index, edit) in edits.iter_mut().enumerate() {
+            edit.start = index;
+        }
         let scan = Scan {
-            edits: vec![example(false), example(true), example(true), example(true)],
+            edits,
             ..Scan::default()
         };
         let profile = json!({"counters":[{"some":2},{"some":0},{"some":7}]});
-        assert_eq!(rank(&scan, &profile)?, [(3, 7), (1, 2), (0, 0)]);
-        assert!(rank(&scan, &json!({"counters":[]})).is_err());
+        let rows = candidates(&scan, &profile)?;
+        assert_eq!(rank(&rows)?, [(3, 7), (1, 2), (0, 0), (4, 0)]);
+        assert_eq!(rows[0]["profile"], "clippy::missing_const_for_fn");
+        assert_eq!(
+            rows[0]["issue"],
+            "src/demo.rs:1 clippy::missing_const_for_fn"
+        );
+        assert_eq!(rows[2]["reason"], "DEFER");
+        assert_eq!(rows[5]["reason"], "DEFER");
+        assert_ne!(rows[2]["rationale"], rows[5]["rationale"]);
+        assert!(rank(&rows[5..])?.is_empty());
+        assert!(candidates(&scan, &json!({"counters":[]})).is_err());
         let survey = Survey { scan, chosen: 0 };
+        assert!(survey.title().contains("定数式"));
         assert_eq!(survey.implement("fn f() {}")?, "const fn f() {}");
         assert!(survey.implement("moved fn f() {}").is_err());
         Ok(())
