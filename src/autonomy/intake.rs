@@ -105,7 +105,7 @@ fn assessments(p: &Value, selection: &Value, reference: &str) -> Result<Value> {
     Ok(rows.into())
 }
 
-fn rank(c: &Value) -> (u64, Reverse<u64>, u64, &str) {
+pub(super) fn rank(c: &Value) -> (u64, Reverse<u64>, u64, &str) {
     (
         number(&c["priority"]),
         Reverse(number(&c["impact"])),

@@ -1,0 +1,34 @@
+{
+  "package": "swdf",
+  "binary": "swdf",
+  "lazyJsonLookups": true,
+  "files": [
+    "src/candidate.rs",
+    "src/candidate/static_check.rs",
+    "src/autonomy/intake.rs",
+    "src/autonomy/local.rs",
+    "src/autonomy/outcome.rs",
+    "src/autonomy/search.rs",
+    "src/readiness.rs",
+    "src/readiness/outcome.rs",
+    "src/demo.rs"
+  ],
+  "workloads": [
+    {
+      "args": ["demo"],
+      "fields": ["/phase", "/attempt", "/events", "/key", "/reports", "/mutations"]
+    },
+    {
+      "args": ["demo", "--multi"],
+      "fields": ["/phase", "/attempt", "/events", "/key", "/reports", "/mutations"]
+    }
+  ],
+  "github": {
+    "repo": "krhrtky/swdf",
+    "id": 1518104533,
+    "branch": "main",
+    "workflow": 474362743,
+    "path": ".github/workflows/verify-spec.yml",
+    "job": "Specification and mutation tests"
+  }
+}

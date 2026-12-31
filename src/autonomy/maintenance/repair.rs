@@ -56,6 +56,10 @@ pub(super) fn implement(source: &str, issue: Issue) -> Result<String> {
     let prompt = format!(
         "Implement a Rust CLI bug fix. No tools or file operations. Return only the replacement Rust expression in the expression field, no semicolon, comments, macros, strings, type annotations or Markdown.\nCurrent expression: {old}\n{goal}\nUse only these identifiers: {vocabulary}. No imports.\nContext:\n{source}"
     );
+    replace(source, issue, &expression(&prompt)?)
+}
+
+pub(super) fn expression(prompt: &str) -> Result<String> {
     let workspace = tempfile::tempdir()?;
     let dir = workspace.path();
     let schema = json!({"type":"object","properties":{"expression":{"type":"string"}},
@@ -87,11 +91,7 @@ pub(super) fn implement(source: &str, issue: Issue) -> Result<String> {
         ]);
     run(&mut cmd, Some(prompt.as_bytes()), 180, "CODEX")?;
     let answer: Value = serde_json::from_slice(&fs::read(dir.join("answer.json"))?)?;
-    replace(
-        source,
-        issue,
-        answer["expression"].as_str().unwrap_or_default(),
-    )
+    Ok(answer["expression"].as_str().unwrap_or_default().to_owned())
 }
 
 #[test]

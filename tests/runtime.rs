@@ -139,3 +139,55 @@ fn self_worker_selects_the_most_frequent_cli_failure_without_writing() -> Result
     assert!(fs::read_dir(temp.path())?.next().is_none());
     Ok(())
 }
+
+#[test]
+fn ordinary_worker_explores_an_unrelated_rust_package_without_remote_access() -> Result<()> {
+    use swdf::candidate_git::{git, init_fixture};
+
+    let dir = tempfile::tempdir()?;
+    let repo = dir.path().join("labels");
+    let base = init_fixture(
+        &repo,
+        &json!({
+            "Cargo.toml":"[package]\nname = \"labels\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[workspace]\n",
+            "Cargo.lock":"version = 3\n\n[[package]]\nname = \"labels\"\nversion = \"0.1.0\"\n",
+            "src/main.rs":"fn label() -> &'static str { \"ok\" }\nfn main() { println!(\"{}\", label()); }\n"
+        }),
+    )?;
+    let file = dir.path().join("profile.json");
+    let config = json!({
+        "package":"labels", "binary":"labels", "files":["src/main.rs"],
+        "workloads":[{"args":[],"fields":[]}],
+        "github":{"repo":"example/labels","id":123,"branch":"trunk","workflow":42,
+        "path":".github/workflows/ci.yml","job":"Cargo"}
+    });
+    fs::write(&file, config.to_string())?;
+    let output = Command::new(env!("CARGO_BIN_EXE_swdf"))
+        .current_dir(&repo)
+        .args(["worker", "--profile"])
+        .arg(&file)
+        .output()?;
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report: Value = serde_json::from_slice(&output.stdout)?;
+    assert_eq!(report["base"], base);
+    assert_eq!(report["repo"], config["github"]["repo"]);
+    assert_eq!(report["result"], "SELECT");
+    assert_eq!(
+        report["selected"],
+        "src/main.rs:1 clippy::missing_const_for_fn"
+    );
+    assert_eq!(
+        report["before"]["profile"]["controls"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert!(!repo.join("target").exists());
+    assert!(git(&repo, &["status", "--porcelain"], None)?.is_empty());
+    Ok(())
+}
