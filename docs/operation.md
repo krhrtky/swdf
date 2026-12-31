@@ -2,6 +2,8 @@
 
 既定は個別承認。事前委任は対象と期間を固定して [Worker](../src/autonomy.rs) で明示的に有効化する。`mode="auto"` だけでは起動しない。
 
+別端末で工程と子プロセスを追う [TUI の設計案](worker-watch.md) と [専用 worker への実装計画](worker-watch-task.md) は未実装。以下では現在の実行・復旧手順を扱う。
+
 ## 事前委任での起動と停止
 
 `mise exec -- cargo run --locked -- worker --local` は、[A39](../spec/acceptance.md#委任による自律運転) の3巡を一時環境で試すコマンドである。実環境の接続先は管理側ホストから Rust の API で渡す。
