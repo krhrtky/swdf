@@ -237,7 +237,11 @@ impl Environment for Lab {
                 "DENIED"
             );
             let history = ledger.last("candidate", &id_digest)?;
-            if !history.is_null() && history["retry"] != true
+            let repeated = feedback
+                && ledger.get("assignment", string(&parent["key"])?)?["decision"]["reason"]
+                    == rule["hypothesis"];
+            if repeated
+                || !history.is_null() && history["retry"] != true
                 || array(&raw["claimed"]).contains(&rule["signal"])
                 || number(&ledger.last("cause", &cause)?)
                     .saturating_sub(u64::from(assignment["cause"] == cause))

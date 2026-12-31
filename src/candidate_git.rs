@@ -40,7 +40,14 @@ fn command(repo: &Path) -> Command {
     command
 }
 
+#[cfg(test)]
+thread_local! {
+    pub(crate) static GIT_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 pub fn git_output(repo: &Path, args: &[&str], stdin: Option<&[u8]>) -> Result<Output> {
+    #[cfg(test)]
+    GIT_CALLS.set(GIT_CALLS.get() + 1);
     subprocess(command(repo).args(args), stdin, 10, 16 * 1024 * 1024)
 }
 

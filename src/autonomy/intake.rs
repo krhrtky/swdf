@@ -1,5 +1,100 @@
 use super::*;
+use crate::readiness::{Code, Finding, Stage, assess, inspect};
 use std::{cmp::Reverse, collections::BTreeSet};
+
+#[derive(Debug)]
+struct ScanFailure {
+    reason: &'static str,
+    assessment: Value,
+}
+
+impl std::fmt::Display for ScanFailure {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.write_str(self.reason)
+    }
+}
+
+impl std::error::Error for ScanFailure {}
+
+fn unavailable(subject: &str) -> Value {
+    assess(
+        Stage::Adoption,
+        true,
+        vec![Finding::new(Code::EvidenceUnavailable).at(subject)],
+    )
+}
+
+pub(super) fn held(error: &anyhow::Error) -> Value {
+    let reason = error.to_string();
+    let mut result = json!({"result":"HELD","reason":reason});
+    if let Some(failure) = error.downcast_ref::<ScanFailure>() {
+        result["readiness"] = failure.assessment.clone();
+    } else if matches!(
+        reason.as_str(),
+        "SOURCE"
+            | "INCOMPLETE"
+            | "MANIFEST"
+            | "RECORDS"
+            | "SOURCE_RECORD"
+            | "SOURCE_ROLLBACK"
+            | "SOURCE_CONFLICT"
+            | "AUTHENTICATION"
+    ) {
+        result["readiness"] = unavailable("snapshot");
+    }
+    result
+}
+
+fn describe(mut assessment: Value, id: &str, version: u64, order: &Value) -> Value {
+    assessment["proposal"] = json!({"id":id,"version":version});
+    assessment["orderDigest"] = digest(order).into();
+    assessment
+}
+
+fn assessments(p: &Value, selection: &Value, reference: &str) -> Result<Value> {
+    let guidance = call("advise", &[json!(principles(p)), json!(false)])?;
+    let rows = array(&selection["candidates"])
+        .iter()
+        .map(|item| {
+            let selected = item["id"] == selection["selected"];
+            let issue = match item["reason"].as_str() {
+                Some("PROPOSE") if selected => None,
+                Some("PROPOSE") => Some(Code::Busy),
+                Some("DECLINE") if guidance == "DECLINE" => Some(Code::Decline),
+                Some("DECLINE") => Some(Code::NotReproduced),
+                Some("DEFER") => Some(Code::Regression),
+                Some("ESCALATE") => Some(Code::Escalate),
+                Some("CLAIMED") => Some(Code::Claimed),
+                Some("PROCESSED") => Some(Code::Processed),
+                Some("CAUSE_LIMIT") => Some(Code::CauseLimit),
+                _ => bail!("SELECTION"),
+            };
+            let assessment = assess(
+                Stage::Adoption,
+                true,
+                issue.into_iter().map(Finding::new).collect(),
+            );
+            let mut row = describe(
+                assessment,
+                string(&item["id"])?,
+                number(&item["version"]),
+                &item["order"],
+            );
+            row["unchecked"] = if !item["proof"].is_null()
+                || matches!(issue, Some(Code::NotReproduced | Code::Regression))
+            {
+                json!(["APPROVAL_PLAN"])
+            } else {
+                json!(["BASE_EXPRESSION", "REPRODUCTION", "APPROVAL_PLAN"])
+            };
+            row["selectionRef"] = reference.into();
+            row["selected"] = selected.into();
+            row["recommendation"] = item["reason"].clone();
+            Ok(row)
+        })
+        .collect::<Result<Vec<_>>>()?;
+    Ok(rows.into())
+}
 
 fn rank(c: &Value) -> (u64, Reverse<u64>, u64, &str) {
     (
@@ -92,13 +187,22 @@ fn proposal(spec: &Value, p: &Value, order: &Value, candidate: &Value, now: u64)
 }
 
 impl Worker {
+    /// The host must authorize access to this scope before exposing the candidate list.
+    pub fn candidate_readiness(&self, selection_ref: &str) -> Result<Value> {
+        let f = self.primary();
+        let key = digest(&json!([f.auth().scope(), selection_ref]));
+        let rows = f.ledger.last("readiness", &key)?;
+        ensure!(rows.is_array(), "SELECTION");
+        Ok(rows)
+    }
+
     pub(super) fn intake(&self, p: &Value) -> Result<Value> {
         self.evaluate(p, None)
     }
 
     pub(super) fn evaluate(&self, p: &Value, at: Option<u64>) -> Result<Value> {
         let f = self.primary();
-        let signed = self.env.snapshot(p)?;
+        let signed = self.env.snapshot(p).context("SOURCE")?;
         let s = authenticate(&f.keys, "source", "snapshot", &signed)?;
         let now = f.services.now();
         let base = crate::github::oid(&s["base"])?;
@@ -197,7 +301,10 @@ impl Worker {
             let goal = &p["goals"][string(&spec["goalId"])?];
             let cause = digest(&json!([scope, spec["cause"]]));
             let mut proof = Value::Null;
-            let reason = if !history.is_null() && history["retry"] != true {
+            let repeated = !parent.is_null()
+                && f.ledger.get("assignment", string(&parent["key"])?)?["decision"]["reason"]
+                    == spec["hypothesis"];
+            let reason = if repeated || !history.is_null() && history["retry"] != true {
                 "PROCESSED"
             } else if array(&s["claimed"]).contains(&spec["signal"]) {
                 "CLAIMED"
@@ -211,6 +318,20 @@ impl Worker {
             } else if guidance == "ESCALATE" {
                 "ESCALATE"
             } else {
+                let head = target.github.target_head(&order).ok();
+                let issues = inspect(&target.candidate, &target.config, &order, head.as_deref());
+                if !issues.is_empty() {
+                    return Err(ScanFailure {
+                        reason: "STATIC_DIAGNOSIS",
+                        assessment: describe(
+                            assess(Stage::Adoption, true, issues),
+                            &id,
+                            version,
+                            &order,
+                        ),
+                    }
+                    .into());
+                }
                 match target.candidate.reproduce(&order) {
                     Ok(v) => {
                         proof = v;
@@ -218,7 +339,13 @@ impl Worker {
                     }
                     Err(e) if e.to_string() == "NOT_REPRODUCED" => "DECLINE",
                     Err(e) if e.to_string() == "REGRESSION" => "DEFER",
-                    Err(e) => return Err(e),
+                    Err(_) => {
+                        return Err(ScanFailure {
+                            reason: "REPRODUCTION_UNAVAILABLE",
+                            assessment: describe(unavailable("reproduction"), &id, version, &order),
+                        }
+                        .into());
+                    }
                 }
             };
             let mut c = json!({"id":id,"profile":name,"order":order,"goal":goal,"cause":cause,"parent":parent,
@@ -266,6 +393,12 @@ impl Worker {
             } else {
                 ensure!(old == *row, "SOURCE_CONFLICT");
             }
+        }
+        let reference = digest(selection);
+        let key = digest(&json!([p["scope"], reference]));
+        let rows = assessments(p, selection, &reference)?;
+        if f.ledger.last("readiness", &key)? != rows {
+            f.ledger.append("readiness", &key, &rows)?;
         }
         f.ledger.append("intake", string(&p["scope"])?, selection)
     }

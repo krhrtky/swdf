@@ -40,7 +40,7 @@ cargo test --locked
 
 ## 仕様比較と隔離試験
 
-[統合検査](../verify.sh) は一時コピーで Rust の試験と [既存の仕様検査](../spec/acceptance.md) を行う。Rust のテストで生成した監査行を、Quint から変換した2モデルへ投影する。仕様の判定器は本体に依存しない Rust クレート `swdf-spec` に置く。試験用の `swdf-mutants` が同じ入力例と期待値を本体に適用する。TLC は mise が PATH に置く `tla2tools.jar` を使う。`TLA2TOOLS_JAR` を指定した場合はそのファイルを優先する。いずれも実行前に SHA-256 を照合する。
+[統合検査](../verify.sh) は一時コピーで Rust の試験と [既存の仕様検査](../spec/acceptance.md) を行う。Rust のテストで生成した監査行と診断・承認記録を、Quint から変換した5モデルへ投影する。仕様の判定器は本体に依存しない Rust クレート `swdf-spec` に置く。試験用の `swdf-mutants` が同じ入力例と期待値を本体に適用する。TLC は mise が PATH に置く `tla2tools.jar` を使う。`TLA2TOOLS_JAR` を指定した場合はそのファイルを優先する。いずれも実行前に SHA-256 を照合する。
 
 ```sh
 mise run verify
@@ -66,6 +66,14 @@ mise run verify
 - `reserve(payment)` はモデル用プロキシで `reservation, cap, model, deadline` を強制できた場合だけ true。呼出し前に最大額を消費し、応答喪失時にも戻さない。
 - `continuity(audit_ref, operation_key)` は外部の耐久記録と突き合わせ、当該操作を初めて発行できると確認した場合だけ true。台帳の復元や欠落が疑われる間は発行しない。
 - `authorize(principal, id)` は認証済みの利用者が当該依頼と証拠を参照できる場合だけ true。`id` は `repo/workId`。
+
+### 診断と署名による自動起動
+
+個別承認で自動起動を使う場合は[ホストの接続手順](readiness.md#読取と処理の起動)に従う。ホストが利用者を認証し、対象ごとの閲覧権限を確認してから提案を表示する。利用者の事前照会は `client.diagnose(principal, raw_order)`、採用済みの案件は `client.readiness(principal, work_key)` を使う。対象と基点の事実はホストが `factory.refresh_target(&order)` で取得する。保護された設定 `factoryRepo` に SWDF 自身の数値リポジトリ ID を指定する。省略時は自己変更の明示判定ができない。
+
+自動起動を明記した計画に対して、保守者から受け取った署名を `factory.approve_and_queue(&envelope)` に渡す。起動時・変更通知時・次回時刻には `factory.poll_individual` を呼ぶ。委任を併用するホストは `worker.tick_with_individual` に同じ台帳と対象の個別工場を渡す。常駐、通知配送、チェックポイントの復旧、旧担当が停止したことの確認はホストが担う。
+
+### 従来の個別署名と明示投入
 
 次の例では、信頼済みのホストが設定と接続先を提供する。各呼び出しは同期的に完了する。停止監視は独立した実行主体から行う。
 
@@ -114,5 +122,6 @@ if let Some(reference) = response["auditRef"].as_str() {
 | A20〜A24 | [版・期限の再照合](../src/demo/validity.rs)、[管理 API](../tests/governance.rs) | 改変履歴、バックアップ復元、時計の連続性、認定者と監視者の独立性、実際の検査未起動 |
 | A25〜A38 | [Q01〜Q13](../spec/qualification_cases.rs)、[採否と再認定](../tests/governance.rs)、[進捗監視と停止](../src/demo/tests.rs) | 業務上の正解、実サービスとの差、実負荷、未開示事例、利用後の結果、人による並行評価 |
 | A39〜A54 | [選定・実行・観測のローカル試験](../src/autonomy/local)、[CI 待機](../src/github_rest/tests/qualification.rs)、[未確定の照会](../src/demo/tests.rs) | 実際のモデルと専用 repo での二巡、監視と署名主体の独立性、対象での並行評価と停止 |
+| A55〜A66 | [事前診断と自動起動の受入](../spec/acceptance.md#提案の診断と個別承認後の起動) | ホスト認可、監視・巡回・配信遅延、障害復旧、実サービスへの接続と権限分離 |
 
 試験 ID の照合は実行漏れを防ぐ検査の一つ。各テストは表に示すローカルの条件だけを扱う。台帳のトリガーはデータベース所有者による置換を防げない。ファイルの再読と更新時刻の照合だけでは監視経路の完全性を証明できない。これらを導入先で実証できない場合は自動マージを有効にしない。

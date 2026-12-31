@@ -73,7 +73,7 @@ impl Worker {
             db.append("conflictingObservation", key, envelope)?;
         }
         let job = db.load(key)?;
-        let result = auth.gov().observe(&job["order"], &row, now)?;
+        let result = auth.gov().observe_delegated(&job["order"], &row, now)?;
         if action == "UNVERIFIED" || old["action"] == action {
             return Ok(());
         }

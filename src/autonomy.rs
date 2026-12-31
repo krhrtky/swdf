@@ -71,7 +71,8 @@ pub(crate) fn verify_approval(auth: &Authority<'_>, entry: &Value, now: u64) -> 
     let profile = &p["profiles"][a["profile"].as_str().context("PROFILE")?];
     let expiry = number(&data["expiresAt"]);
     ensure!(
-        data["approvalSource"] == "delegation"
+        data.get("start").is_none()
+            && data["approvalSource"] == "delegation"
             && data["order"] == d["order"]
             && data["delegationVersion"] == p["version"]
             && data["delegation"] == d["delegation"]
@@ -194,7 +195,7 @@ impl Worker {
         )
     }
 
-    fn cycle(&self, p: &Value) -> Result<Value> {
+    fn cycle(&self, p: &Value, allow_selection: bool) -> Result<Value> {
         let f = self.primary();
         let scope = f.auth().scope();
         let slot = f.ledger.last("slot", &scope)?;
@@ -228,10 +229,51 @@ impl Worker {
         if let Some(key) = slot["key"].as_str() {
             return self.progress(p, key);
         }
+        if !allow_selection {
+            return Ok(json!({"result":"WAIT","reason":"INDIVIDUAL_CHECK"}));
+        }
         self.select(p)
     }
 
     pub fn tick(&self) -> Result<Value> {
+        self.tick_scoped(true)
+    }
+
+    pub fn tick_with_individual(
+        &self,
+        individual: &Factory,
+        interval: u64,
+        expires_at: u64,
+        stopped: impl Fn(&Value) -> bool,
+    ) -> Result<Value> {
+        let f = self.primary();
+        let scope = f.auth().scope();
+        ensure!(
+            individual.auth().scope() == scope
+                && individual.config["mode"] == f.config["mode"]
+                && individual.config["runtime"]["vault"] == f.config["runtime"]["vault"]
+                && individual.keys == f.keys,
+            "PROFILE_SCOPE"
+        );
+        let poll = || individual.poll_individual(interval, expires_at, stopped);
+        let (individual, delegated) = if f.ledger.last("slot", &scope)?["key"].is_null() {
+            let individual = poll();
+            let delegated = self.tick_scoped(individual.is_ok());
+            (individual?, delegated?)
+        } else {
+            let delegated = self.tick();
+            let individual = poll();
+            (individual?, delegated?)
+        };
+        let next = [individual["next"].as_u64(), delegated["next"].as_u64()]
+            .into_iter()
+            .flatten()
+            .min()
+            .context("TIME")?;
+        Ok(json!({"individual":individual,"delegation":delegated,"next":next}))
+    }
+
+    fn tick_scoped(&self, allow_selection: bool) -> Result<Value> {
         let f = self.primary();
         // A separate database holds the process lock so network calls never block a revocation.
         let vault = Path::new(string(&f.config["runtime"]["vault"])?);
@@ -248,22 +290,27 @@ impl Worker {
         let p = self.permit()?;
         let scope = f.auth().scope();
         let start = f.services.now();
-        f.ledger.atomic(|| {
+        let scheduled = f.ledger.atomic(|| {
             if current(&f.auth(), &json!(digest(&p)), start).is_err() {
                 self.disarm(&p, "SCHEDULE")?;
             }
+            let scheduled = number(&f.ledger.last("wake", &scope)?["next"]);
             f.ledger.append(
                 "started",
                 &scope,
                 &json!({"at":start,"version":p["version"]}),
-            )
+            )?;
+            Ok(scheduled)
         })?;
-        let mut result = match self.cycle(&p) {
+        let mut result = match self.cycle(&p, allow_selection) {
             Ok(v) => v,
-            Err(e) => json!({"result":"HELD","reason":e.to_string()}),
+            Err(e) => intake::held(&e),
         };
         let now = f.services.now();
         let mut next = now.checked_add(number(&p["interval"])).context("TIME")?;
+        if start < scheduled {
+            next = next.min(scheduled);
+        }
         let slot = f.ledger.last("slot", &scope)?;
         if let Some(key) = slot["key"].as_str() {
             let job = f.ledger.load(key)?;
@@ -287,6 +334,10 @@ impl Worker {
         }
         result["next"] = next.into();
         f.ledger.atomic(|| {
+            ensure!(
+                f.ledger.last("delegation", &scope)?["data"] == p,
+                "STALE_DELEGATION"
+            );
             let old = f.ledger.last("wake", &scope)?;
             if now < start || !time(now) || now >= number(&old["deadline"]) {
                 self.disarm(&p, "SCHEDULE")?;

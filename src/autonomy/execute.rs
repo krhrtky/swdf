@@ -10,7 +10,7 @@ impl Worker {
                 .is_some_and(|n| n <= number(&p["budget"])))
     }
 
-    pub(super) fn claim(&self, p: &Value, s: &Value, c: &Value) -> Result<String> {
+    pub(super) fn claim(&self, p: &Value, s: &Value, c: &Value) -> Result<Option<String>> {
         let scope = string(&p["scope"])?;
         ensure!(
             winner(array(&s["candidates"])) == Some(c)
@@ -44,11 +44,19 @@ impl Worker {
             "observation":profile["observation"],"cause":c["cause"],"reserved":p["reserve"]});
         let db = &f.ledger;
         db.atomic(|| {
-            current(&f.auth(), &decision["delegation"], now)?;
+            let at = f.services.now();
+            current(&f.auth(), &decision["delegation"], at)?;
+            ensure!(now <= at && at < until, "EXPIRED");
             ensure!(db.last("intake", scope)? == *s, "STALE_SELECTION");
+            if db.individual_waiting(scope)? || !db.active(scope)?.is_null() {
+                return Ok(None);
+            }
+            ensure!(
+                f.auth().health_snapshot()?["q"] == profile["qualification"],
+                "QUALIFICATION"
+            );
             ensure!(
                 db.last("slot", scope)?["key"].is_null()
-                    && db.active(scope)?.is_null()
                     && db.get("approval", &key)?.is_null()
                     && db.load(&key)?.is_null()
                     && self.available(p)?,
@@ -61,7 +69,7 @@ impl Worker {
             let proposal = &exp["proposal"];
             ensure!(
                 gov.plan_experiment(proposal, &exp["plan"])? == digest(&exp["plan"])
-                    && gov.submit(proposal)? != "CONFLICT"
+                    && gov.submit_delegated(proposal)? != "CONFLICT"
                     && gov.get(proposal)?["recommendation"] == "PROPOSE",
                 "R25"
             );
@@ -75,9 +83,8 @@ impl Worker {
             db.append("cause", cause, &json!(count + 1))?;
             db.put("assignment", &key, &assignment)?;
             db.append("slot", scope, &json!({"key":key,"profile":name,"at":now}))?;
-            Ok(())
-        })?;
-        Ok(key)
+            Ok(Some(key))
+        })
     }
 
     pub(super) fn select(&self, p: &Value) -> Result<Value> {
@@ -89,6 +96,9 @@ impl Worker {
                 json!({"result":if active["pending"].is_null(){"WAIT"}else{"RECONCILE"},"key":active["id"]}),
             );
         }
+        if f.ledger.individual_waiting(scope)? {
+            return Ok(json!({"result":"WAIT","reason":"BUSY"}));
+        }
         if !self.available(p)? {
             return Ok(json!({"result":"HELD","reason":"LIMIT"}));
         }
@@ -97,8 +107,12 @@ impl Worker {
         let Some(c) = winner(array(&s["candidates"])) else {
             return Ok(json!({"result":"IDLE","selectionRef":digest(&s)}));
         };
-        let key = self.claim(p, &s, c)?;
-        self.progress(p, &key)
+        let Some(key) = self.claim(p, &s, c)? else {
+            return Ok(json!({"result":"WAIT","reason":"BUSY","selectionRef":digest(&s)}));
+        };
+        let mut result = self.progress(p, &key)?;
+        result["selectionRef"] = digest(&s).into();
+        Ok(result)
     }
 
     pub(super) fn authorize(&self, p: &Value, f: &Factory, key: &str, a: &Value) -> Result<()> {

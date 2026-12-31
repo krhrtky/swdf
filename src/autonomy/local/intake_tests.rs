@@ -295,3 +295,175 @@ fn a45_idle_records_distinct_exclusions_and_only_an_unclaimed_candidate_starts()
     );
     Ok(())
 }
+
+#[test]
+fn a62_queued_individual_wins_even_after_selection_and_hints_do_not_postpone_scans() -> Result<()> {
+    let lab = Lab::new()?;
+    let (worker, mut p) = lab.setup()?;
+    p["interval"] = 20.into();
+    worker.activate(&lab.sign(&p), &Value::Null)?;
+    let scope = string(&p["scope"])?;
+    let db = &worker.primary().ledger;
+    let selection = worker.intake(&p)?;
+    db.atomic(|| worker.save_intake(&p, &selection))?;
+    let item = winner(array(&selection["candidates"])).context("SELECTION")?;
+    lab.open()?
+        .primary()
+        .ledger
+        .append("individualQueue", scope, &json!({"key":"individual"}))?;
+    assert!(worker.claim(&p, &selection, item)?.is_none());
+    let first = worker.tick()?;
+    assert_eq!(first["result"], "WAIT");
+    let wake = db.last("wake", scope)?;
+    let start = number(&p["issuedAt"]);
+    assert_eq!(wake["next"], start + 20);
+    for step in [1, 2, 10, 19] {
+        set_time(&lab, start + step);
+        let event = lab.open()?.tick()?;
+        assert_eq!(event["result"], "WAIT");
+        assert_eq!(event["next"], wake["next"]);
+        assert_eq!(db.last("wake", scope)?["deadline"], wake["deadline"]);
+    }
+    assert!(db.last("usage", &digest(&p))?.is_null());
+    assert!(db.last("slot", scope)?.is_null());
+    assert!(db.get("assignment", &key_of(&item["order"]))?.is_null());
+    assert!(db.load(&key_of(&item["order"]))?.is_null());
+    assert!(db.load("individual")?.is_null());
+    Ok(())
+}
+
+#[test]
+fn a62_combined_poll_uses_the_first_due_time_and_rejects_split_vaults() -> Result<()> {
+    let lab = Lab::new()?;
+    let (worker, mut p) = lab.setup()?;
+    p["interval"] = 20.into();
+    worker.activate(&lab.sign(&p), &Value::Null)?;
+    readings(&lab, &[], &[]);
+    let start = number(&p["issuedAt"]);
+    let mut host = lab.open()?;
+    let individual = host.factories.get_mut("listing").unwrap();
+    let tick = |f: &Factory| worker.tick_with_individual(f, 5, start + 600, |_| false);
+    let first = tick(individual)?;
+    assert_eq!(first["delegation"]["result"], "IDLE");
+    assert_eq!(first["next"], start + 5);
+    assert_eq!(first["delegation"]["next"], start + 20);
+    set_time(&lab, start + 2);
+    let early = tick(individual)?;
+    assert_eq!(early["next"], first["next"]);
+    assert_eq!(early["delegation"]["next"], first["delegation"]["next"]);
+    individual.config["runtime"]["vault"] = json!(lab.repo().join("other.sqlite"));
+    assert_eq!(tick(individual).unwrap_err().to_string(), "PROFILE_SCOPE");
+    Ok(())
+}
+
+#[test]
+fn a63_diagnostics_distinguish_snapshot_reproduction_and_platform_without_claiming() -> Result<()> {
+    let lab = Lab::new()?;
+    let (mut worker, p) = lab.setup()?;
+    worker.activate(&lab.sign(&p), &Value::Null)?;
+    let scope = string(&p["scope"])?;
+    let other = lab.open()?;
+    let db = &other.primary().ledger;
+    lab.readings.borrow_mut()["complete"] = false.into();
+    let missing = worker.tick()?;
+    assert_eq!(missing["result"], "HELD");
+    assert_eq!(missing["readiness"]["status"], "UNKNOWN");
+    assert_eq!(
+        missing["readiness"]["diagnostics"][0]["subject"],
+        "snapshot"
+    );
+    assert!(db.last("intake", scope)?.is_null());
+    lab.readings.borrow_mut()["complete"] = true.into();
+    lab.readings.borrow_mut()["claimed"] = json!(["search"]);
+    for (expression, reason, action) in [
+        ("p < n", "NOT_REPRODUCED", "DECLINE"),
+        ("false", "REGRESSION", "DEFER"),
+    ] {
+        change_listing(&lab, expression)?;
+        let event = worker.tick()?;
+        assert_eq!(event["result"], "IDLE", "{event}");
+        let selection = db.last("intake", scope)?;
+        let reference = string(&event["selectionRef"])?;
+        assert_eq!(reference, digest(&selection));
+        let candidate = candidate(&selection, "listing");
+        let rows = other.candidate_readiness(reference)?;
+        let assessment = array(&rows)
+            .iter()
+            .find(|row| row["proposal"]["id"] == candidate["id"])
+            .context("DIAGNOSTIC")?;
+        assert_eq!(assessment["source"], "delegation");
+        assert_eq!(assessment["orderDigest"], digest(&candidate["order"]));
+        assert_eq!(assessment["recommendation"], action);
+        assert_eq!(assessment["diagnostics"][0]["code"], reason);
+        assert_eq!(assessment["nextAction"]["code"], action);
+        assert_eq!(assessment["unchecked"], json!(["APPROVAL_PLAN"]));
+        assert_eq!(assessment["canRequestApproval"], false);
+        assert_eq!(assessment["canAdmit"], false);
+        assert!(!rows.to_string().contains("private-"));
+        assert!(!rows.to_string().contains("signature"));
+        assert_eq!(db.last("intake", scope)?, selection);
+    }
+    let prior = db.last("intake", scope)?;
+    lab.readings.borrow_mut()["claimed"] = json!([]);
+    worker
+        .factories
+        .get_mut("listing")
+        .unwrap()
+        .candidate
+        .fail_reproduction();
+    change_listing(&lab, "n")?;
+    let mismatch = worker.tick()?;
+    assert_eq!(mismatch["result"], "HELD");
+    assert_eq!(
+        mismatch["readiness"]["diagnostics"][0]["code"], "PROFILE_MISMATCH",
+        "{mismatch}"
+    );
+    change_listing(&lab, "p <= n")?;
+    let failed = worker.tick()?;
+    assert_eq!(failed["result"], "HELD");
+    assert_eq!(failed["readiness"]["status"], "UNKNOWN");
+    assert_eq!(
+        failed["readiness"]["diagnostics"][0]["subject"],
+        "reproduction"
+    );
+    assert_eq!(db.last("intake", scope)?, prior);
+    assert!(db.last("usage", &digest(&p))?.is_null());
+    assert!(db.last("slot", scope)?.is_null());
+    Ok(())
+}
+
+#[test]
+fn a64_translated_candidate_advice_leaves_selection_and_signature_unchanged() -> Result<()> {
+    let lab = Lab::new()?;
+    let (worker, p) = lab.setup()?;
+    worker.activate(&lab.sign(&p), &Value::Null)?;
+    let f = worker.primary();
+    let selection = worker.intake(&p)?;
+    let reference = digest(&selection);
+    f.ledger.atomic(|| worker.save_intake(&p, &selection))?;
+    let rows = worker.candidate_readiness(&reference)?;
+    assert_eq!(array(&rows).len(), 2);
+    let mut english = rows.clone();
+    let chosen = english
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|row| row["selected"] == true)
+        .context("SELECTION")?;
+    assert_eq!(chosen["nextAction"]["actor"], "authorizer");
+    chosen["nextAction"]["message"] = "Review the proposal".into();
+    assert_ne!(rows, english);
+    assert_eq!(worker.candidate_readiness(&reference)?, rows);
+    assert_eq!(worker.intake(&p)?, selection);
+    assert_eq!(f.ledger.last("intake", string(&p["scope"])?)?, selection);
+    assert!(f.ledger.last("usage", &digest(&p))?.is_null());
+    let item = winner(array(&selection["candidates"])).context("SELECTION")?;
+    let key = worker.claim(&p, &selection, item)?.context("BUSY")?;
+    let assigned = f.ledger.get("assignment", &key)?;
+    worker.authorize(&p, f, &key, &assigned)?;
+    let signature = f.ledger.get("approval", &key)?;
+    assert_eq!(signature["data"]["selectionRef"], reference);
+    assert!(!signature.to_string().contains("nextAction"));
+    assert_eq!(assigned["selection"], selection);
+    Ok(())
+}

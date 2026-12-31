@@ -51,6 +51,14 @@ impl Ledger {
         Ok(Self { db })
     }
 
+    pub(crate) fn snapshot<T>(&self, f: impl FnOnce() -> Result<T>) -> Result<T> {
+        ensure!(self.db.is_readonly("main")?, "READ_ONLY");
+        let tx = self.db.unchecked_transaction()?;
+        let value = f()?;
+        tx.commit()?;
+        Ok(value)
+    }
+
     pub fn atomic<T>(&self, f: impl FnOnce() -> Result<T>) -> Result<T> {
         if !self.db.is_autocommit() {
             return f();
@@ -122,6 +130,18 @@ impl Ledger {
     pub fn active(&self, scope: &str) -> Result<Value> {
         self.one("SELECT body FROM jobs WHERE active=?", &[scope])
     }
+    pub(crate) fn individual_queue(&self, scope: &str) -> Result<Value> {
+        self.rows(
+            "SELECT e.body FROM events e LEFT JOIN jobs j ON j.id=json_extract(e.body,'$.key')
+             WHERE e.kind='individualQueue' AND e.id=? AND j.id IS NULL ORDER BY e.seq",
+            &[scope],
+        )
+    }
+
+    pub(crate) fn individual_waiting(&self, scope: &str) -> Result<bool> {
+        Ok(self.individual_queue(scope)? != json!([]))
+    }
+
     pub fn trace(&self, id: &str) -> Result<Value> {
         self.rows("SELECT body FROM audit WHERE job=? ORDER BY version", &[id])
     }
@@ -168,6 +188,9 @@ impl Ledger {
         row["at"] = json!(at);
         row["event"] = json!(event);
         row["evidence"] = evidence;
+        if job["phase"] != "MERGED" {
+            row["nextAction"] = crate::readiness::outcome::advice(&job);
+        }
         let reference = digest(&row);
         job["auditRef"] = json!(reference);
         let id = job["id"].as_str().context("STATE")?;

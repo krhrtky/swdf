@@ -4,11 +4,13 @@ use super::*;
 fn reserve(worker: &Worker, p: &Value) -> Result<(String, Value)> {
     let s = worker.intake(p)?;
     worker.save_intake(p, &s)?;
-    let key = worker.claim(
-        p,
-        &s,
-        winner(array(&s["candidates"])).context("NO_SELECTION")?,
-    )?;
+    let key = worker
+        .claim(
+            p,
+            &s,
+            winner(array(&s["candidates"])).context("NO_SELECTION")?,
+        )?
+        .context("BUSY")?;
     let a = worker.primary().ledger.get("assignment", &key)?;
     Ok((key, a))
 }
@@ -125,6 +127,9 @@ fn a46_only_a_matching_independent_signature_can_start_the_selected_order() -> R
     lab.readings.borrow_mut()["claimed"] = json!([]);
     w.authorize(&p, f, &key, &a)?;
     let approval = f.ledger.get("approval", &key)?;
+    let mut automatic = approval["data"].clone();
+    automatic["start"] = "onApproval".into();
+    assert!(verify_approval(&f.auth(), &seal(&lab.authorizer, &automatic), s.now.get()).is_err());
     let mut changed = approval["data"].clone();
     changed["order"]["base"] = "f".repeat(40).into();
     assert!(verify_approval(&f.auth(), &seal(&lab.authorizer, &changed), s.now.get()).is_err());

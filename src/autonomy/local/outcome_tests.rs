@@ -69,6 +69,13 @@ impl Merged {
         let history = f.ledger.history("follow", &self.key)?;
         let actual: Vec<_> = array(&history).iter().map(|r| &r["action"]).collect();
         assert_eq!(json!(actual), json!(actions));
+        let assessment = crate::readiness::outcome::assess(&f.auth(), &self.job, f.services.now())?;
+        assert_eq!(assessment["stage"], "OUTCOME");
+        assert_eq!(
+            assessment["outcome"],
+            actions.last().copied().unwrap_or("WAIT")
+        );
+        assert_eq!(assessment["observation"]["deadline"], self.deadline);
         let usage = f.ledger.last("usage", &digest(&self.permit))?;
         assert_eq!(usage["count"], orders);
         let writes: u64 =
@@ -201,6 +208,8 @@ fn a52_unmet_outcome_proposes_one_alternative_for_the_same_cause() -> Result<()>
     assert_eq!(second["cause"], first["cause"]);
     assert_ne!(second["decision"]["id"], first["decision"]["id"]);
     let proposal = f.auth().gov().get(&second["decision"])?["proposal"].clone();
+    let assessment = crate::readiness::outcome::assess(&f.auth(), &t.job, f.services.now())?;
+    assert_eq!(assessment["nextAction"]["code"], "REFER");
     let parent = &proposal["parent"];
     assert_eq!(parent["key"], t.key);
     assert_eq!(parent["merge"], t.job["merge"]);
@@ -251,5 +260,31 @@ fn a53_confirmed_miss_overrides_success_even_after_expiry_and_restart() -> Resul
     assert_eq!(array(&records).len(), 2);
     assert_eq!(records[1]["observation"]["missed"], true);
     assert_eq!(records[1]["action"], "SUSPENDED");
+    Ok(())
+}
+
+#[test]
+fn a66_a_renamed_profile_cannot_repeat_an_unmet_hypothesis_or_publish_unsigned_results()
+-> Result<()> {
+    let t = Merged::new(|_, p| {
+        p["profiles"]["search"]["cause"] = p["profiles"]["listing"]["cause"].clone();
+        p["profiles"]["search"]["hypothesis"] = p["profiles"]["listing"]["hypothesis"].clone();
+    })?;
+    let worker = t.lab.open()?;
+    let f = worker.primary();
+    let fake = json!({"merge":t.job["merge"],"missed":false,"met":true,"at":t.job["confirmedAt"],"evidence":"unsigned"});
+    assert!(f.follow_up(&t.key, &fake).is_err());
+    assert!(
+        f.auth()
+            .gov()
+            .observe(&t.job["order"], &fake, f.services.now())
+            .is_err()
+    );
+    assert_eq!(t.check(&[], 1)?, json!([]));
+    let event = t.tick(t.deadline - 2, json!([t.unmet()]))?;
+    assert_eq!(event["result"], "IDLE", "{event}");
+    assert_eq!(array(&t.check(&["REEVALUATE"], 1)?).len(), 1);
+    let pending = crate::readiness::outcome::assess(&f.auth(), &t.job, f.services.now())?;
+    assert_eq!(pending["nextAction"]["code"], "COMPARE");
     Ok(())
 }

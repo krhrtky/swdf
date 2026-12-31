@@ -36,7 +36,7 @@ fn versioned(v: &Value) -> bool {
     text(&v["id"]) && positive(&v["version"])
 }
 
-fn key(v: &Value) -> String {
+pub(crate) fn key(v: &Value) -> String {
     canonical_json(&json!([v["id"], v["version"]]))
 }
 
@@ -148,6 +148,24 @@ fn decode(row: &Row<'_>, index: usize) -> Result<Value> {
     Ok(serde_json::from_str(&row.get::<_, String>(index)?)?)
 }
 
+pub(crate) fn observed_outcome(reports: &[Value]) -> Option<&'static str> {
+    if reports.iter().any(|r| r["action"] == "SUSPENDED") {
+        return Some("SUSPENDED");
+    }
+    let timely = |action: &str| {
+        reports
+            .iter()
+            .any(|r| r["evaluated"] == true && r["action"] == action)
+    };
+    match (timely("OBSERVED"), timely("REEVALUATE")) {
+        (true, true) => Some("REVIEW"),
+        (true, false) => Some("OBSERVED"),
+        (false, true) => Some("REEVALUATE"),
+        _ if reports.iter().any(|r| r["type"] == "DEADLINE") => Some("NO_EXPANSION"),
+        _ => None,
+    }
+}
+
 impl Governance<'_> {
     fn db(&self) -> &Connection {
         &self.auth.ledger.db
@@ -185,6 +203,7 @@ impl Governance<'_> {
 
     fn ready(&self) -> Result<()> {
         if !self.db().table_exists(None, "gov_proposals")? {
+            ensure!(!self.db().is_readonly("main")?, "MISSING_GOVERNANCE");
             self.initialize()?;
         }
         Ok(())
@@ -283,6 +302,14 @@ impl Governance<'_> {
     }
 
     pub fn submit(&self, p: &Value) -> Result<Value> {
+        self.register(p, false)
+    }
+
+    pub(crate) fn submit_delegated(&self, p: &Value) -> Result<Value> {
+        self.register(p, true)
+    }
+
+    fn register(&self, p: &Value, delegated: bool) -> Result<Value> {
         ensure!(
             versioned(p)
                 && fields(
@@ -344,6 +371,10 @@ impl Governance<'_> {
                 "INSERT INTO gov_proposals VALUES (?,?)",
                 params![k, canonical_json(&record)],
             )?;
+            if !delegated {
+                let assessment = crate::individual::adoption(&record, &Value::Null, vec![]);
+                self.auth.ledger.append("readiness", &k, &assessment)?;
+            }
             call("referral", &[Value::Null, digest(p).into(), false.into()])
         })
     }
@@ -436,6 +467,16 @@ impl Governance<'_> {
                 });
             }
             let order = &human["order"];
+            let draft = self.auth.ledger.last("orderDraft", &key(p))?;
+            if accepted
+                && !draft.is_null()
+                && (draft["order"] != *order
+                    || draft["orderDigest"] != digest(order)
+                    || draft["scope"] != self.auth.scope()
+                    || human.get("delegation").is_some())
+            {
+                return Ok("CONFLICT".into());
+            }
             if accepted
                 && (prior["recommendation"] != "PROPOSE"
                     || invalid
@@ -462,11 +503,23 @@ impl Governance<'_> {
         })
     }
 
-    fn accepted(&self, order: &Value) -> Result<Value> {
-        let human = self.one(
-            "SELECT record FROM gov_decisions WHERE work=?",
-            &key_of(order),
-        )?;
+    pub(crate) fn decision_for(&self, key: &str) -> Result<Value> {
+        self.one("SELECT record FROM gov_decisions WHERE work=?", key)
+    }
+
+    pub(crate) fn superseded(&self, order: &Value) -> Result<bool> {
+        let d = self.decision_for(&key_of(order))?;
+        Ok(self.db().query_row(
+            "SELECT EXISTS(SELECT 1 FROM gov_decisions
+             WHERE work IS NOT NULL AND json_extract(record,'$.id')=?
+             AND json_extract(record,'$.version')>?)",
+            params![d["id"].as_str().context("DECISION")?, number(&d["version"])],
+            |r| r.get(0),
+        )?)
+    }
+
+    pub(crate) fn accepted(&self, order: &Value) -> Result<Value> {
+        let human = self.decision_for(&key_of(order))?;
         if human.is_null() || human["order"] != *order {
             return Ok(Value::Null);
         }
@@ -606,14 +659,41 @@ impl Governance<'_> {
         record["recordedAt"] = now.into();
         record["evaluated"] = false.into();
         record["action"] = "NO_EXPANSION".into();
-        record["id"] = self.store_observation(k, &record)?.into();
+        record["id"] = if self.db().is_readonly("main")? {
+            digest(&record).into()
+        } else {
+            self.store_observation(k, &record)?.into()
+        };
         reports.push(record);
         Ok(reports)
     }
 
     pub fn observe(&self, order: &Value, observation: &Value, now: u64) -> Result<Value> {
+        self.record_observation(order, observation, now, false)
+    }
+
+    pub(crate) fn observe_delegated(
+        &self,
+        order: &Value,
+        observation: &Value,
+        now: u64,
+    ) -> Result<Value> {
+        self.record_observation(order, observation, now, true)
+    }
+
+    fn record_observation(
+        &self,
+        order: &Value,
+        observation: &Value,
+        now: u64,
+        delegated: bool,
+    ) -> Result<Value> {
         self.auth.ledger.atomic(|| {
             let prior = self.accepted(order)?;
+            ensure!(
+                prior["decision"].get("delegation").is_some() == delegated,
+                "SIGNED_OBSERVATION_REQUIRED"
+            );
             let track = &prior["tracking"];
             ensure!(
                 !track.is_null()
@@ -681,20 +761,19 @@ impl Governance<'_> {
             let mut holds = Vec::new();
             for (k, track) in tracked {
                 let reports = self.deadline(&k, &track, now)?;
-                let reason = if reports.iter().any(|r| r["action"] == "SUSPENDED") {
-                    "MISSED"
-                } else if reports.iter().any(|r| r["type"] == "DEADLINE") {
-                    "OVERDUE"
-                } else if !time(now)
-                    || !positive(&track["confirmedAt"])
-                    || now < number(&track["confirmedAt"])
-                    || reports.iter().any(|r| number(&r["recordedAt"]) > now)
-                {
-                    "CLOCK"
-                } else if reports.iter().any(|r| r["evaluated"] == true) {
-                    continue;
-                } else {
-                    "UNOBSERVED"
+                let reason = match observed_outcome(&reports) {
+                    Some("SUSPENDED") => "MISSED",
+                    Some("REVIEW") => "CONFLICT",
+                    Some("NO_EXPANSION") => "OVERDUE",
+                    _ if !time(now)
+                        || !positive(&track["confirmedAt"])
+                        || now < number(&track["confirmedAt"])
+                        || reports.iter().any(|r| number(&r["recordedAt"]) > now) =>
+                    {
+                        "CLOCK"
+                    }
+                    Some(_) => continue,
+                    None => "UNOBSERVED",
                 };
                 let records: Vec<_> = reports.iter().map(|r| &r["id"]).collect();
                 let added: Vec<_> = allow
@@ -725,10 +804,15 @@ impl Governance<'_> {
                 target["generation"]
             ]));
             let plan = json!({"target":target,"baseline":baseline});
-            self.db().execute(
-                "INSERT OR IGNORE INTO gov_config VALUES (?,?)",
-                params![id, canonical_json(&plan)],
-            )?;
+            let read_only = self.db().is_readonly("main")?;
+            if read_only {
+                ensure!(array(runs).is_empty(), "READ_ONLY");
+            } else {
+                self.db().execute(
+                    "INSERT OR IGNORE INTO gov_config VALUES (?,?)",
+                    params![id, canonical_json(&plan)],
+                )?;
+            }
             ensure!(
                 self.one("SELECT baseline FROM gov_config WHERE target=?", &id)? == plan,
                 "R20 comparison changed"
@@ -752,10 +836,12 @@ impl Governance<'_> {
             )?;
             let receipt = digest(&json!([target, baseline, records, result]));
             let saved = json!({"records":records,"result":result});
-            self.db().execute(
-                "INSERT OR IGNORE INTO gov_results VALUES (?,?,?)",
-                params![id, receipt, canonical_json(&saved)],
-            )?;
+            if !read_only {
+                self.db().execute(
+                    "INSERT OR IGNORE INTO gov_results VALUES (?,?,?)",
+                    params![id, receipt, canonical_json(&saved)],
+                )?;
+            }
             result["receipt"] = receipt.into();
             Ok(result)
         })
@@ -887,7 +973,7 @@ impl Governance<'_> {
     }
 }
 
-fn prepare_proposal(gov: &Governance<'_>, order: &Value, now: u64) -> Result<Value> {
+pub(crate) fn prepare_proposal(gov: &Governance<'_>, order: &Value, now: u64) -> Result<Value> {
     ensure!(time(now), "R25 invalid time");
     let id = format!(
         "ticket-{}-{}",

@@ -4,14 +4,14 @@ use anyhow::bail;
 
 const WRITES: [&str; 4] = ["createRef", "createPR", "publishStatus", "merge"];
 
-fn setup() -> Result<(Rc<Simulation>, Factory)> {
+pub(super) fn setup() -> Result<(Rc<Simulation>, Factory)> {
     let mut s = Simulation::load(false)?;
     s.answers.remove(0);
     let s = Rc::new(s);
     let f = s.start()?;
     Ok((s, f))
 }
-fn before(s: &Simulation, f: &Factory, kind: &str) -> Result<Value> {
+pub(super) fn before(s: &Simulation, f: &Factory, kind: &str) -> Result<Value> {
     let admitted = f.admit(&s.order.to_string())?["job"].clone();
     let frozen = f.build(&admitted, &json!([]), &json!({}))?;
     let mut job = f.verify(&frozen)?;
@@ -29,10 +29,10 @@ fn before(s: &Simulation, f: &Factory, kind: &str) -> Result<Value> {
 fn remote(s: &Simulation) -> Result<Local> {
     Local::new(&s.dir.path().join("repo"), &s.config, s.vault())
 }
-fn requests(s: &Simulation) -> Result<Vec<String>> {
+pub(super) fn requests(s: &Simulation) -> Result<Vec<String>> {
     remote(s)?.requests(s.order["workId"].as_str().unwrap())
 }
-fn write_trace(name: &str, rows: &Value) -> Result<()> {
+pub(super) fn write_trace(name: &str, rows: &Value) -> Result<()> {
     if let Some(dir) = std::env::var_os("SWDF_TRACE_DIR") {
         std::fs::write(
             Path::new(&dir).join(format!("{name}.json")),
@@ -41,7 +41,7 @@ fn write_trace(name: &str, rows: &Value) -> Result<()> {
     }
     Ok(())
 }
-fn send(s: &Simulation, f: &Factory, kind: &str) -> Result<()> {
+pub(super) fn send(s: &Simulation, f: &Factory, kind: &str) -> Result<()> {
     let op = f
         .ledger
         .get("operation", &format!("{}/{kind}", key_of(&s.order)))?;
@@ -611,9 +611,9 @@ fn a13_a14_mismatched_pr_stops_the_scope_and_preserves_the_actual_ref() -> Resul
     Ok(())
 }
 
-struct Peer {
-    now: u64,
-    receipt: Value,
+pub(super) struct Peer {
+    pub(super) now: u64,
+    pub(super) receipt: Value,
 }
 impl Services for Peer {
     fn now(&self) -> u64 {

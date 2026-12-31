@@ -160,7 +160,7 @@ fn qualified(order: &Value, q: &Value, health: &Value) -> bool {
     pending.values().all(|slot| now < seconds(slot, "deadline"))
 }
 
-fn covered(order: &Value, plan: &Value) -> bool {
+pub(crate) fn covered(order: &Value, plan: &Value) -> bool {
     let Some(mutations) = plan["mutations"].as_object() else {
         return false;
     };

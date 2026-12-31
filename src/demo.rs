@@ -131,7 +131,7 @@ impl Simulation {
         Ok(f)
     }
 
-    pub(crate) fn approve(&self, f: &Factory) -> Result<()> {
+    pub(crate) fn qualify(&self, f: &Factory) -> Result<()> {
         let auth = f.auth();
         let now = self.now();
         let generation = auth.begin()?;
@@ -149,6 +149,13 @@ impl Simulation {
             &seal(&self.maintainer, &cert),
             &seal(&self.monitor, &heartbeat),
         )?;
+        Ok(())
+    }
+
+    pub(crate) fn approve(&self, f: &Factory) -> Result<()> {
+        self.qualify(f)?;
+        let now = self.now();
+        let auth = f.auth();
         seed_proposal(&auth.gov(), &self.order, now)?;
         auth.approve(&seal(
             &self.maintainer,
@@ -208,6 +215,13 @@ pub fn run(multi: bool) -> Result<Value> {
       "merge":job["merge"],"reports":reports,"mutations":mutations}),
     )
 }
+
+#[cfg(test)]
+mod diagnostics;
+#[cfg(test)]
+mod individual;
+#[cfg(test)]
+mod outcomes;
 
 #[cfg(test)]
 mod validity;

@@ -2,6 +2,8 @@
 
 SWDF は、承認された小さな変更を一件受け取り、Codex が隔離環境で修正し、独立した検証を通過した候補を GitHub の保護ブランチに自動マージする仕組みである。完了時に、どの要件を、何で検証し、どの内容がマージされたかを辿れるようにする。結果を確かめられないときは、処理を止め、理由と照会先を残す。
 
+**[提案時の事前診断と個別承認後の起動](docs/readiness.md)**　導入先のホストが提案や依頼案の更新時に診断し、進めない理由、次の担当、再判定条件を表示する。自動起動を明記した計画に保守者が署名すると、ホストの巡回で受付と実行が進む。利用者による CLI 操作は不要。従来の署名は明示投入を維持する。
+
 **事前委任による自律運転をローカルで試せる**。起動後、SWDF は許可された観測から解く課題を選び、実装・マージ後の結果を測って次の課題を選ぶ。[二巡の実行方法](#ローカルで自律運転を試す) と [委任と停止の条件](docs/autonomy.md) を参照。既定は個別承認。`mode=auto` の指定だけで委任は成立しない。
 
 [本体](src/lib.rs) は外部連携を含めて Rust で実装している。ビルド、ローカルの模擬実行、通常の CI に Node.js と npm は不要。`qualification` と `auto` では [静的検査用イメージ](docs/candidate.md) に Node.js と TypeScript 5.9.3 を用意する。[調停者](src/factory.rs) が[受付](src/order.rs)、[合否と認定期限](src/gate.rs)、[状態遷移・予算・送信権](src/workflow.rs)、[要求の評価](src/requirements.rs)をまとめる。[SQLite 台帳](src/ledger.rs)、[署名](src/integrity.rs)、[独立検証](src/verifier.rs)、[Git](src/candidate_git.rs)、[Docker と Codex CLI](src/runner.rs)、[GitHub REST](src/github_rest.rs) も同じ Rust ライブラリから利用する。
@@ -20,17 +22,18 @@ mise run spec
 
 | タイミング | コマンド | 検査範囲 |
 |---|---|---|
-| モデルを編集したら | `mise run quick` | Quint の型検査、送信と失効の5シナリオ、両モデルの正常系・障害系各100回のシミュレーションと到達判定 |
-| 実装前 | `mise run spec` | `quick` に加えて独立仕様の G01〜G55・Q01〜Q13 と自律選定・観測の判定例を検査し、TLC で4設定を全探索 |
+| モデルを編集したら | `mise run quick` | Quint 5モデルの型検査、送信・失効・受付の10シナリオ、主・認定モデルの正常系と障害系各100回のシミュレーションと到達判定 |
+| 実装前 | `mise run spec` | `quick` に加えて独立仕様の G01〜G55・Q01〜Q13 と自律選定・観測の判定例を検査し、TLC で7設定を全探索 |
+| 仕様を確定する前 | `mise exec -- ./spec/verify.sh` | 一時コピーで全探索・成立例の反例検査・変異試験を実行し、検査対象のハッシュを照合 |
 | 実装中 | `mise run check` | 上記に加えて本体にも同じ68件を適用し、書式と Clippy を検査 |
 | 保存するたび | `mise run watch` | 起動時と保存後に `check` を実行。検査中の変更は終了後に再検査。Ctrl+C で停止 |
 | マージ前 | `mise run verify` | CI と同じ全検証。変異、履歴再生、検査対象のハッシュ照合を含む |
 
 `quick` は [通常の遷移で到達すべき状態](spec/acceptance.md#quick-で必須とする到達状態) を検査する。正常系は全100回でマージと4操作の照会が完了し、障害系は失効・応答喪失・未達・拒否などの指定状態にそれぞれ1回以上到達する必要がある。到達数はモデルと環境ごとに表示する。
 
-モデルの正本は [Quint](spec/Factory.model) の `.qnt` ファイル。全探索と履歴再生では `quint compile --target=tlaplus` が生成した同じ TLA+ を使う。変換は一時ディレクトリで行う。[ADR 0004](docs/adr/0004-quint.md) に検査の分担と移行の判断基準を記載した。
+モデルの正本は [Quint](spec/Factory.model) の `.qnt` ファイル。全探索では `quint compile --target=tlaplus` が生成した TLA+ を使う。5モデルの生成物を実装の履歴再生にも使う。変換は一時ディレクトリで行う。[ADR 0004](docs/adr/0004-quint.md) に検査の分担と移行の判断基準を記載した。
 
-仕様を変えるときは、先に [契約の判定例](spec/contract_cases.rs)・[認定の判定例](spec/qualification_cases.rs) や [Quint の性質](spec/Factory.model/MCFactory.qnt)・[送信と失効のテスト](spec/Factory.model/Scenarios.qnt) に期待結果を加える。`spec` で仕様の整合性を確認し、`check` で本体の不一致を再現してから実装を直す。個別の Rust テストは `mise exec -- cargo test --locked -p swdf a13` のように絞り込める。
+仕様を変えるときは、先に [契約の判定例](spec/contract_cases.rs)・[認定の判定例](spec/qualification_cases.rs) や [Quint の性質](spec/Factory.model/MCFactory.qnt)・[送信・失効・受付のテスト](spec/Factory.model/Scenarios.qnt) に期待結果を加える。`spec` で仕様の整合性を確認し、`check` で本体の不一致を再現してから実装を直す。個別の Rust テストは `mise exec -- cargo test --locked -p swdf a13` のように絞り込める。
 
 `watch` は初回に watchexec 2.10.0 を取り込む。Git フックの登録は不要。変更中の検査は Cargo のビルド成果物を再利用する。別の作業ツリーで作った実行ファイルの再利用を避けるため、`CARGO_TARGET_DIR` はツリーごとに分ける。[全検証](#検証を実行する)は毎回新しいディレクトリでビルドする。
 
@@ -94,6 +97,7 @@ cargo test --locked
 | 調査から設計までの根拠を追う | [書籍・Lauren Tan 氏・公開事例・公式仕様の比較](docs/research.md) → [ADR 0001](docs/adr/0001-autonomous-merge.md)・[ADR 0002](docs/adr/0002-verification.md) |
 | 実装の契約と受入条件を確認する | [実装契約 R01〜R36](spec/factory.md) → [構築後の受入試験 A01〜A54](spec/acceptance.md#4-構築後の受入試験) |
 | 個別の指示なしで課題を選ぶ条件を確認する | [事前委任の決定](docs/adr/0005-delegated-autonomy.md) → [設計](docs/autonomy.md)・[選定と観測の判定例](spec/autonomy.rs)・[受入試験 A39〜A54](spec/acceptance.md#委任による自律運転) |
+| 提案を診断し、保守者の署名で自動起動する | [R37〜R40 と受入試験 A55〜A66](spec/readiness.md)・[R37〜R40 の形式検証](spec/readiness.md#実装前の形式検証)・[実装設計](docs/readiness.md)・[ADR 0006](docs/adr/0006-approval-readiness.md) |
 | 入力と判断結果を確かめる | [ページ送りの不具合例](spec/example.json) → [JSON Schema](spec/contract.schema.json) → [判定テスト G01〜G55](spec/contract_cases.rs) |
 | 二重送信や古い証拠の流用を検討する | [状態遷移](spec/Factory.model/Factory.qnt) → [求める性質](spec/Factory.model/MCFactory.qnt) → [反例検査](spec/check_model.py) |
 | 工場が外部へ書き込める条件を確認する | [認定・期限・監視と送信の競合](spec/Factory.model/Certification.qnt) → [認定の性質](spec/Factory.model/MCCertification.qnt)・[要求と工場の判定例 Q01〜Q13](spec/qualification_cases.rs) |
@@ -109,7 +113,7 @@ mise run verify
 
 [統合検査](verify.sh) は一時コピーで Rust の試験を実行し、既存の判定例との比較、Quint モデルへの履歴再生、[仕様単体の検査](spec/verify.sh) を行う。仕様だけの全検証は `mise exec -- ./spec/verify.sh` で実行できる。必要なツールを用意済みなら `./verify.sh` でも実行できる。専用イメージが必要な [Docker 接続試験](docs/candidate.md#隔離と-codex-cli-の接続試験) は通常テストの対象から外し、`./test/docker.sh` で個別に実行する。
 
-[受入基準と実行環境](spec/acceptance.md) に従い、一時コピーで契約テスト55件、認定などの判定例13件、[判定式の変異42件](spec/lib.rs)、送信遷移を外す試験2件、Quint モデル4設定の全探索・成立例25件・モデルの変異33件を検査する。[GitHub Actions](.github/workflows/verify-spec.yml) は PR、push、手動、毎週月曜 12:17（日本時間）に同じ入口を使う。実行中に必須検査が欠けたら不合格とする。CI 自体の未起動は独立した監視報告と検査予定の期限で検知する。
+[受入基準と実行環境](spec/acceptance.md) に従い、一時コピーで契約テスト55件、認定などの判定例13件、[判定式の変異42件](spec/lib.rs)、送信遷移を外す試験2件、Quint モデル7設定の全探索・成立例49件・モデルの変異77件を検査する。このうち [R37〜R40](spec/readiness.md#実装前の形式検証) は3設定・成立例24件・変異44件を占める。[GitHub Actions](.github/workflows/verify-spec.yml) は PR、push、手動、毎週月曜 12:17（日本時間）に同じ入口を使う。実行中に必須検査が欠けたら不合格とする。CI 自体の未起動は独立した監視報告と検査予定の期限で検知する。
 
 - **R13 検証能力の保証**　正常対照の成功に加え、必須の変異が指定した理由で全て検出されることを要求する。例えば G36 は親が1個でも承認した基点と異なれば拒否し、M04 で親の個数だけを比べる判定器に差し替えると失敗する。
 - **R14 検証結果の有効性の保証**　公開・送信前に候補、仕様、テスト、検証器、依存、環境、承認世代と証拠を再照合する。変更を元に戻しても一度失効した合格は使えない。
@@ -118,8 +122,9 @@ mise run verify
 - **R23〜R29 要求の選定**　原則と目標の版を固定し、入力の欠落と分類漏れを別々に測る。Agent は仮説を検証して提案する。個別承認では人が採否を決める。規則の変更は常に人が決める。
 - **R30 複合障害**　別試行の不明や欠落で、確認済みの不良通過を覆わない。Q04 では6試行の全4,096通りを通常順と逆順で調べる。
 - **R31〜R36 事前委任**　5候補の全120順列、処理済みの除外、観測の期限・矛盾などを独立仕様で検査する。本体のローカル試験で A39〜A54 を扱い、専用環境での受入証拠と分けて管理する。
+- **R37〜R40 個別承認と診断**　[A55〜A66](spec/readiness.md#受入例) で、診断の読取専用性、署名と受付待ちの同時保存、通知欠落・競合・失効、利用結果と次の対応を確認する。ローカルの試験は模擬 GitHub、試験鍵、実際の Git と SQLite を使う。
 
-[仕様の判定器](spec/check_contract.rs)・[認定の判定器](spec/check_qualification.rs) と [本体](test/mutants/main.rs) に同じ G01〜G55、Q01〜Q13 を適用する。[変異試験](spec/build.rs) は Rust ソースの指定箇所だけを変更した M01〜M42 を試験専用の実行ファイルにコンパイルし、検出したケースと理由を照合する。[成功、競合、応答喪失の履歴](test/tlc/trace.rs) は二つのモデルで再生する。専用 repo での強制と [A01〜A38 と委任時の A39〜A54](spec/acceptance.md#4-構築後の受入試験) の受入は別途必要になる。
+[仕様の判定器](spec/check_contract.rs)・[認定の判定器](spec/check_qualification.rs) と [本体](test/mutants/main.rs) に同じ G01〜G55、Q01〜Q13 を適用する。[変異試験](spec/build.rs) は Rust ソースの指定箇所だけを変更した M01〜M42 を試験専用の実行ファイルにコンパイルし、検出したケースと理由を照合する。[履歴の再生](test/tlc/trace.rs)では、成功、競合、応答喪失を主・認定モデルに、A59 の診断から利用結果までを追加の3モデルに投影する。専用 repo での強制と [A01〜A38 と委任時の A39〜A54](spec/acceptance.md#4-構築後の受入試験) の受入は別途必要になる。
 
 ## 個別承認した一件の流れ
 
@@ -150,7 +155,7 @@ flowchart TD
 
 ## 実装の変更と導入の順序
 
-1. R01〜R36 を規範、JSON Schema を既存の依頼・判定の形式、判定テストを期待例、Quint を限定した競合モデルとして読む。調査資料の事例から権限を追加しない。相互に食い違ったら、反例と影響する要件 ID を示して該当箇所の実装を止める。テストを弱めて合わせない。
+1. R01〜R40 を規範、JSON Schema を既存の依頼・判定の形式、判定テストを期待例、Quint を限定した競合モデルとして読む。調査資料の事例から権限を追加しない。相互に食い違ったら、反例と影響する要件 ID を示して該当箇所の実装を止める。テストを弱めて合わせない。
 2. 最初に依頼の受理・重複検出と純粋な合否判定を作る。G01〜G55 と Q01〜Q13 と同じ入出力を本体でも確かめる。検証済みフラグは保護された証拠から導出し、依頼者に指定させない。
 3. 次に隔離した実装・修正・検証と、永続台帳、模擬 GitHub を接続する。並行実行、クラッシュ、応答喪失を再現し、実装トレースと状態モデルの対応を確かめる。
 4. その後、専用の検証リポジトリで実際の Codex と GitHub を接続する。対象プロジェクトでは事前に受入試験と並行評価を行い、認定した範囲でのみ自動マージを有効にする。委任には [追加の導入条件](spec/acceptance.md#5-段階的な導入と解除) を適用する。

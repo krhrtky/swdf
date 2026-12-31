@@ -218,6 +218,11 @@ fn project(rows: &[Value], model: &Path) -> Result<[Replay; 2]> {
 fn check_model(dir: &Path, replay: &Replay) -> Result<()> {
     let name = replay.name;
     let steps = replay.steps.len();
+    let initial = match name {
+        "MCReadiness" => r#"route = "individual" /\ facts = {"base"}"#,
+        "MCAutonomy" => r#"route = "individual""#,
+        _ => "TRUE",
+    };
     let recorded = replay
         .steps
         .iter()
@@ -230,7 +235,7 @@ fn check_model(dir: &Path, replay: &Replay) -> Result<()> {
 EXTENDS {name}
 VARIABLE cursor
 ReplayVars == <<vars, cursor>>
-ReplayInit == init /\ cursor = 0
+ReplayInit == init /\ {initial} /\ cursor = 0
 Recorded ==
 {recorded}
 ReplayNext ==
@@ -340,7 +345,7 @@ fn verify_chain(rows: &[Value]) {
     }
 }
 
-fn replay(rows: &[Value]) -> Result<[Replay; 2]> {
+fn run_replays(traces: &[Replay]) -> Result<()> {
     let jar = fs::read(env::var_os("TLA2TOOLS_JAR").context("TLA2TOOLS_JAR")?)?;
     ensure!(
         format!("{:x}", Sha256::digest(&jar)) == TLC_HASH,
@@ -348,16 +353,25 @@ fn replay(rows: &[Value]) -> Result<[Replay; 2]> {
     );
     let dir = tempfile::tempdir()?;
     fs::write(dir.path().join("tla2tools.jar"), jar)?;
-    let model = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../spec/Factory.model");
+
     let generated = PathBuf::from(env::var_os("SWDF_MODEL_DIR").context("SWDF_MODEL_DIR")?);
-    for module in ["MCFactory", "MCCertification", "Apalache", "Variants"] {
+    for module in traces
+        .iter()
+        .map(|r| r.name)
+        .chain(["Apalache", "Variants"])
+    {
         let file = format!("{module}.tla");
         fs::copy(generated.join(&file), dir.path().join(file))?;
     }
-    let traces = project(rows, &model)?;
-    for trace in &traces {
+    for trace in traces {
         check_model(dir.path(), trace)?;
     }
+    Ok(())
+}
+
+fn replay(rows: &[Value]) -> Result<[Replay; 2]> {
+    let traces = project(rows, &model_dir())?;
+    run_replays(&traces)?;
     verify_chain(rows);
     Ok(traces)
 }
@@ -403,5 +417,251 @@ pub fn concurrent() -> Result<()> {
 pub fn lost() -> Result<()> {
     let [factory, _] = replay(&trace("lost")?)?;
     assert!(factory.steps.iter().any(|s| s.starts_with("Timeout")));
+    Ok(())
+}
+
+fn model_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../spec/Factory.model")
+}
+
+fn individual_replay(name: &'static str, steps: Vec<String>) -> Result<Replay> {
+    let config = fs::read_to_string(model_dir().join(format!("{name}.cfg")))?;
+    Ok(Replay {
+        name,
+        steps,
+        config,
+    })
+}
+
+fn inspect(row: &Value) -> Result<String> {
+    let action = &row["nextAction"];
+    let reasons = row["diagnostics"]
+        .as_array()
+        .context("diagnostics")?
+        .iter()
+        .map(|d| format!("{:?}", id(&d["code"])))
+        .collect::<Vec<_>>()
+        .join(", ");
+    Ok(format!(
+        r#"Inspect /\ DisplayStage' = {:?} /\ Status' = {:?} /\ NextAction' = <<{:?}, {:?}, {:?}>> /\ Diagnostics' = {{{reasons}}} /\ CanRequestApproval' = {} /\ CanAdmit' = {}"#,
+        id(&row["stage"]),
+        id(&row["status"]),
+        id(&action["code"]),
+        id(&action["actor"]),
+        id(&action["trigger"]),
+        boolean(
+            row["canRequestApproval"]
+                .as_bool()
+                .context("canRequestApproval")?
+        ),
+        boolean(row["canAdmit"].as_bool().context("canAdmit")?)
+    ))
+}
+
+fn individual_steps(history: &[Value], observed: &Value, rows: &[Value]) -> Result<Vec<String>> {
+    let mut steps = Vec::new();
+    let mut writes = ["createRef", "createPR", "publishStatus", "merge"].into_iter();
+    let events = [
+        "ADMIT", "RESERVE", "FREEZE", "RESERVE", "FREEZE", "VERIFIED",
+    ]
+    .into_iter()
+    .chain(
+        writes
+            .clone()
+            .flat_map(|_| ["ISSUE", "RESPONSE", "OBSERVE"]),
+    );
+    ensure!(
+        rows.iter().map(|row| id(&row["event"])).eq(events),
+        "missing repair or publication event"
+    );
+    for row in rows {
+        let e = &row["evidence"];
+        let attempt = &row["attempt"];
+        match id(&row["event"]) {
+            "ADMIT" => ensure!(
+                row["version"] == 1 && row["phase"] == "ADMITTED" && row["cost"] == 0,
+                "admission"
+            ),
+            "RESERVE" => {
+                if *attempt == 1 {
+                    ensure!(
+                        e["preflight"]["red"]["result"] == "FAIL"
+                            && e["preflight"]["base"] == row["order"]["base"],
+                        "preflight"
+                    );
+                    steps.push(r"Preflight /\ checked'".into());
+                } else {
+                    ensure!(
+                        e["failedProof"].is_string() && row["nextAction"]["code"] == "REPAIR",
+                        "unjustified repair"
+                    );
+                    steps.push(r#"Verify /\ verdict' = "REPAIRABLE""#.into());
+                }
+                ensure!(
+                    count(&e["cap"]).checked_mul(count(attempt)) == row["cost"].as_u64(),
+                    "cost"
+                );
+                steps.push(format!(r"Reserve /\ cost' = {attempt}"));
+            }
+            "FREEZE" => ensure!(row["candidate"]["attempt"] == *attempt, "candidate"),
+            "VERIFIED" => {
+                ensure!(e["positiveControl"] == "PASS", "control");
+                steps.push(r#"Verify /\ verdict' = "PASS""#.into());
+            }
+            "ISSUE" => {
+                let kind = writes.next().context("extra issue")?;
+                ensure!(
+                    e["kind"] == kind && row["pending"] == kind && e["valid"] == true,
+                    "issue"
+                );
+                if kind == "merge" {
+                    steps.push(r#"SubmitMerge /\ writes' = 1 /\ NextAction' = "RECONCILE""#.into());
+                }
+            }
+            "RESPONSE" => ensure!(confirms(row), "response"),
+            "OBSERVE" => {
+                ensure!(e["state"] == "APPLIED", "unconfirmed write");
+                if e["kind"] == "merge" {
+                    let waiting = history.last().context("missing observation plan")?;
+                    steps.push(format!(
+                        r#"Query /\ phase' = {:?} /\ outcome' = {:?} /\ NextAction' = {:?}"#,
+                        id(&row["phase"]),
+                        id(&waiting["outcome"]),
+                        id(&waiting["nextAction"]["code"])
+                    ));
+                }
+            }
+            event => bail!("unmapped individual event {event}"),
+        }
+    }
+    ensure!(
+        writes.next().is_none()
+            && rows.last().unwrap()["done"]
+                == serde_json::json!(["createRef", "createPR", "publishStatus", "merge"]),
+        "missing operations"
+    );
+    steps.push(format!(
+        r#"Report /\ outcome' = {:?} /\ NextAction' = {:?} /\ reports' = {{"MET"}}"#,
+        id(&observed["outcome"]),
+        id(&observed["nextAction"]["code"])
+    ));
+    Ok(steps)
+}
+
+pub fn individual() -> Result<()> {
+    let trace = trace("individual")?;
+    let [history, requests, ready, queue, audit, observed] = trace.as_slice() else {
+        bail!("individual trace shape");
+    };
+    let history = history.as_array().context("diagnosis history")?;
+    let [
+        missing,
+        unknown,
+        adopted,
+        eligible,
+        pending,
+        authorised,
+        waiting,
+    ] = history.as_slice()
+    else {
+        bail!("missing readiness transition");
+    };
+    let [sent, registered] = requests.as_array().context("requests")?.as_slice() else {
+        bail!("expected one request and one approval");
+    };
+    let [queued] = queue.as_array().context("queue")?.as_slice() else {
+        bail!("expected one queue entry")
+    };
+    let rows = audit.as_array().context("job history")?;
+    let job = rows.first().context("missing ADMIT")?;
+    verify_chain(rows);
+    let data = &sent["data"];
+    let key = swdf::key_of(&job["order"]);
+    let reference = digest(data);
+    let order_digest = digest(&job["order"]);
+    ensure!(
+        sent["state"] == "PENDING"
+            && registered["state"] == "APPROVED"
+            && sent["reference"] == reference
+            && registered["reference"] == reference
+            && ready["approval"] == reference
+            && queued["approval"] == reference
+            && data["start"] == "onApproval"
+            && data["type"] == "approval"
+            && data["order"] == job["order"]
+            && data["plan"]["epoch"] == job["epoch"]
+            && data["plan"]["orderDigest"] == order_digest
+            && ready["orderDigest"] == order_digest
+            && queued["key"] == key
+            && job["id"] == key
+            && job["approvalSource"] == "individual"
+            && count(&job["at"]) < count(&data["expiresAt"])
+            && sent["reproduction"] == digest(&rows[1]["evidence"]["preflight"]),
+        "approval and admission disagree"
+    );
+    ensure!(
+        missing["diagnostics"][0]["code"] == "ORDER_REQUIRED"
+            && missing["nextAction"]["code"] == "ADD_ORDER"
+            && unknown["draftRef"].is_string()
+            && history
+                .iter()
+                .all(|r| r["source"] == "individual" && r["proposal"] == missing["proposal"])
+            && history[1..]
+                .iter()
+                .all(|r| r["orderDigest"] == order_digest && r["draftRef"] == unknown["draftRef"]),
+        "proposal revision changed"
+    );
+    let last = rows.last().unwrap();
+    ensure!(
+        [waiting, observed].iter().all(|r| r["key"] == key
+            && r["stage"] == "OUTCOME"
+            && r["phase"] == "MERGED"
+            && r["auditRef"] == digest(last)
+            && r["orderDigest"] == order_digest)
+            && waiting["status"] == "WAIT"
+            && observed["status"] == "CLOSED"
+            && observed["outcome"] == "OBSERVED"
+            && waiting["observation"] == observed["observation"]
+            && waiting["nextAction"]["nextAt"] == observed["observation"]["deadline"],
+        "missing post-merge observation"
+    );
+    let diagnosis = individual_replay(
+        "MCReadiness",
+        vec![
+            inspect(unknown)?,
+            "Revise".into(),
+            inspect(adopted)?,
+            "Adopt".into(),
+            inspect(eligible)?,
+            "Request".into(),
+            inspect(pending)?,
+            "Approve".into(),
+            inspect(authorised)?,
+        ],
+    )?;
+    let admission = individual_replay(
+        "MCAdmission",
+        vec![
+            "Adopt".into(),
+            "Request".into(),
+            r#"Register("auto") /\ ticket'.queued"#.into(),
+            "Tick".into(),
+            r#"Read("a")"#.into(),
+            r#"Admit("a") /\ admitted' = 1"#.into(),
+        ],
+    )?;
+    let execution = individual_replay("MCAutonomy", individual_steps(history, observed, rows)?)?;
+    let mut traces = [diagnosis, admission, execution];
+    run_replays(&traces)?;
+    let admission = &mut traces[1];
+    admission.steps.remove(2);
+    let error = run_replays(std::slice::from_ref(admission)).unwrap_err();
+    ensure!(
+        error
+            .to_string()
+            .starts_with("MCAdmission rejected trace: deadlock before Read"),
+        "{error}"
+    );
+    println!("A59 individual diagnosis, automatic admission and observed outcome replayed");
     Ok(())
 }

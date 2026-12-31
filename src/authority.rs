@@ -19,6 +19,13 @@ pub struct Authority<'a> {
     pub clock: &'a dyn Fn() -> u64,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Approval {
+    Explicit,
+    Delegated,
+    Automatic,
+}
+
 fn rank(state: &str) -> u8 {
     match state {
         "SUSPENDED" => 3,
@@ -377,7 +384,7 @@ impl<'a> Authority<'a> {
         })
     }
 
-    fn read_health(&self, h: &Value, now: u64) -> Result<Value> {
+    fn read_health(&self, h: &Value, now: u64, persist: bool) -> Result<Value> {
         let envelope = self
             .ledger
             .get("grant", h["grant"].as_str().context("GRANT")?)?;
@@ -392,7 +399,9 @@ impl<'a> Authority<'a> {
         );
         if data["mode"] == "auto" {
             if let Some((status, rule, source)) = self.release_fault(&data, now, &h["grant"])? {
-                self.stop(status, rule, &source)?;
+                if persist {
+                    self.stop(status, rule, &source)?;
+                }
                 return Ok(Value::Null);
             }
         }
@@ -418,14 +427,18 @@ impl<'a> Authority<'a> {
         ensure!(
             digest(&monitor) == h["monitor"]
                 && heartbeat["at"] == h["monitorAt"]
-                && h["runs"] == json!(runs)
-                && call(
-                    "qualified",
-                    &[self.config.clone(), q.clone(), snapshot.clone()]
-                )? == true,
-            "LAPSE"
+                && h["runs"] == json!(runs),
+            "MONITOR"
         );
-        if now > number(&h["at"]) {
+        if call(
+            "qualified",
+            &[self.config.clone(), q.clone(), snapshot.clone()],
+        )? != true
+        {
+            ensure!(!persist, "LAPSE");
+            return Ok(Value::Null);
+        }
+        if persist && now > number(&h["at"]) {
             let mut updated = h.clone();
             updated["at"] = now.into();
             self.ledger.append("health", &self.health_key(), &updated)?;
@@ -435,13 +448,34 @@ impl<'a> Authority<'a> {
         )
     }
 
+    pub(crate) fn health_snapshot(&self) -> Result<Value> {
+        if !self.ledger.db.is_readonly("main")? {
+            let vault = self.config["runtime"]["vault"]
+                .as_str()
+                .context("DEPLOYMENT")?;
+            let ledger = Ledger::read_only(std::path::Path::new(vault))?;
+            return ledger.snapshot(|| {
+                Authority {
+                    ledger: &ledger,
+                    ..*self
+                }
+                .health_snapshot()
+            });
+        }
+        let h = self.current()?;
+        if h["state"] != "HEALTHY" {
+            return Ok(Value::Null);
+        }
+        self.read_health(&h, (self.clock)(), false)
+    }
+
     pub fn health(&self) -> Result<Value> {
         self.ledger.atomic(|| {
             let h = self.current()?;
             if h["state"] != "HEALTHY" {
                 return Ok(Value::Null);
             }
-            match self.read_health(&h, (self.clock)()) {
+            match self.read_health(&h, (self.clock)(), true) {
                 Ok(live) => Ok(live),
                 Err(_) => {
                     self.stop("UNKNOWN", "R15_R16", &Value::Null)?;
@@ -577,7 +611,7 @@ impl<'a> Authority<'a> {
         self.draft_with_health(order, expires_at, previous, &self.health()?)
     }
 
-    fn draft_with_health(
+    pub(crate) fn draft_with_health(
         &self,
         order: &Value,
         expires_at: u64,
@@ -591,6 +625,7 @@ impl<'a> Authority<'a> {
             !live.is_null()
                 && !material.is_null()
                 && order["repo"] == c["repo"]
+                && order["repo"] != c["factoryRepo"]
                 && order["target"] == c["target"]
                 && contradiction(order).is_none()
                 && (c["mode"] != "auto"
@@ -631,17 +666,67 @@ impl<'a> Authority<'a> {
         )
     }
 
+    pub(crate) fn previous(&self, order: &Value) -> Result<Value> {
+        let material = self.gov().material(order)?;
+        let source = material["proposal"]["source"]
+            .as_str()
+            .context("MATERIAL")?;
+        let ticket = format!("{}/{}", order["repo"], source);
+        let old = self.ledger.last("ticket", &ticket)?;
+        if let Some(previous) = old["id"].as_str() {
+            let job = self.ledger.load(previous)?;
+            ensure!(
+                job["phase"] == "HELD"
+                    && job["pending"].is_null()
+                    && (job["pr"].is_null() || !self.ledger.get("closed", previous)?.is_null()),
+                "PREVIOUS_WORK"
+            );
+        }
+        Ok(old["id"].clone())
+    }
+
+    pub(crate) fn target_version(&self, order: &Value) -> Result<Value> {
+        let target = self.ledger.last("targetEvidence", &self.scope())?;
+        ensure!(
+            target["base"] == order["base"] && positive(&target["version"]),
+            "BASE_MISMATCH"
+        );
+        Ok(target["version"].clone())
+    }
+
+    pub(crate) fn automatic_plan(&self, order: &Value, until: u64, live: &Value) -> Result<Value> {
+        let material = self.gov().material(order)?;
+        ensure!(
+            number(&self.config["runtime"]["cap"]) <= number(&self.config["runtime"]["budget"]),
+            "BUDGET"
+        );
+        ensure!(!self.gov().superseded(order)?, "SUPERSEDED");
+        let end = until
+            .min(number(&live["q"]["expiresAt"]))
+            .min(number(&material["proposal"]["observation"]["deadline"]));
+        let mut data = self.draft_with_health(order, end, &self.previous(order)?, live)?;
+        data["start"] = json!("onApproval");
+        Ok(data)
+    }
+
     pub fn approve(&self, envelope: &Value) -> Result<Value> {
         let data = authenticate(self.keys, "maintainer", "approval", envelope)?;
-        self.store_approval(envelope, &data, false)
+        ensure!(data.get("start").is_none(), "START");
+        self.store_approval(envelope, &data, Approval::Explicit)
     }
 
     pub(crate) fn approve_delegated(&self, envelope: &Value) -> Result<Value> {
         let data = crate::autonomy::verify_approval(self, envelope, (self.clock)())?;
-        self.store_approval(envelope, &data, true)
+        self.store_approval(envelope, &data, Approval::Delegated)
     }
 
-    fn store_approval(&self, envelope: &Value, data: &Value, delegated: bool) -> Result<Value> {
+    pub(crate) fn register_individual(&self, envelope: &Value) -> Result<Value> {
+        let data = authenticate(self.keys, "maintainer", "approval", envelope)?;
+        ensure!(data["start"] == "onApproval", "START");
+        self.store_approval(envelope, &data, Approval::Automatic)
+    }
+
+    fn store_approval(&self, envelope: &Value, data: &Value, mode: Approval) -> Result<Value> {
         let plan = self.ledger.atomic(|| {
             let order = &data["order"];
             let id = key_of(order);
@@ -650,17 +735,41 @@ impl<'a> Authority<'a> {
                 // Expiry revokes prior approvals even though this new approval is rejected.
                 return Ok(Value::Null);
             }
-            let draft = self.draft_with_health(
-                order,
-                number(&data["expiresAt"]),
-                &data["previous"],
-                &live,
-            )?;
-            let expected = if delegated {
-                crate::autonomy::bind_approval(self, draft)?
-            } else {
+            let automatic = mode == Approval::Automatic;
+            if mode != Approval::Delegated {
                 ensure!(self.ledger.get("assignment", &id)?.is_null(), "RESERVED");
-                draft
+            }
+            if automatic {
+                let request = self.ledger.last("individualRequest", &id)?;
+                if request["state"] == "APPROVED" {
+                    let ready = self.ledger.get("individualReady", &id)?;
+                    ensure!(
+                        self.ledger.get("approval", &id)? == *envelope
+                            && ready["approval"] == digest(data)
+                            && ready["orderDigest"] == digest(order)
+                            && self.ledger.get("revoked", &id)?.is_null(),
+                        "APPROVAL"
+                    );
+                    return Ok(data["plan"].clone());
+                }
+                ensure!(
+                    request["state"] == "PENDING"
+                        && request["targetVersion"] == self.target_version(order)?
+                        && request["data"] == *data
+                        && request["reference"] == digest(data),
+                    "STALE_REQUEST"
+                );
+            }
+            let expires = number(&data["expiresAt"]);
+            let expected = if automatic {
+                self.automatic_plan(order, expires, &live)?
+            } else {
+                let draft = self.draft_with_health(order, expires, &data["previous"], &live)?;
+                if mode == Approval::Delegated {
+                    crate::autonomy::bind_approval(self, draft)?
+                } else {
+                    draft
+                }
             };
             ensure!(
                 self.ledger.get("approval", &id)?.is_null()
@@ -673,18 +782,10 @@ impl<'a> Authority<'a> {
                 order["repo"],
                 data["ticket"].as_str().context("TICKET")?
             );
-            let old = self.ledger.last("ticket", &ticket)?;
-            ensure!(old["id"] == data["previous"], "TICKET");
-            if !old.is_null() {
-                let previous = old["id"].as_str().context("TICKET")?;
-                let job = self.ledger.load(previous)?;
-                ensure!(
-                    job["phase"] == "HELD"
-                        && job["pending"].is_null()
-                        && (job["pr"].is_null() || !self.ledger.get("closed", previous)?.is_null()),
-                    "PREVIOUS_WORK"
-                );
-                self.revoke(&job["order"], "SUPERSEDED")?;
+            let previous = self.previous(order)?;
+            ensure!(previous == data["previous"], "TICKET");
+            if let Some(old) = previous.as_str() {
+                self.revoke(&self.ledger.load(old)?["order"], "SUPERSEDED")?;
             }
             let plan = &data["plan"];
             ensure!(plan["epoch"] == self.advance_epoch()?, "EPOCH");
@@ -694,6 +795,24 @@ impl<'a> Authority<'a> {
             }
             self.ledger.put("approval", &id, envelope)?;
             self.ledger.append("ticket", &ticket, &json!({"id":id}))?;
+            if automatic {
+                let reference = digest(data);
+                self.ledger.put(
+                    "individualReady",
+                    &id,
+                    &json!({"approval":reference,"orderDigest":digest(order),"targetVersion":self.target_version(order)?}),
+                )?;
+                self.ledger.append(
+                    "individualQueue",
+                    &self.scope(),
+                    &json!({"key":id,"approval":reference}),
+                )?;
+                self.ledger.append(
+                    "individualRequest",
+                    &id,
+                    &json!({"state":"APPROVED","reference":reference}),
+                )?;
+            }
             Ok(plan.clone())
         })?;
         ensure!(!plan.is_null(), "APPROVAL");

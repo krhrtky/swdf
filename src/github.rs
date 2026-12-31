@@ -12,6 +12,9 @@ use std::{
 
 pub trait Github {
     fn identifies(&self, config: &Value) -> bool;
+    fn target_head(&self, _order: &Value) -> Result<String> {
+        bail!("TARGET_EVIDENCE")
+    }
     fn admit(&self, order: &Value) -> Result<()>;
     fn prepare(&self, kind: &str, context: &Value) -> Result<Value>;
     fn send(&self, request: &Value, can_dispatch: &dyn Fn(u64) -> bool) -> Result<Value>;
@@ -548,17 +551,18 @@ impl<T: Remote> Github for T {
                     .all(|k| config["github"][*k] == repo.identity[*k]))
     }
 
-    fn admit(&self, order: &Value) -> Result<()> {
+    fn target_head(&self, order: &Value) -> Result<String> {
         ensure!(
             order::parse(&order.to_string()).is_some() && self.repository().matches(order),
             "REF"
         );
         self.identity()?;
+        self.ref_sha(text(&order["target"])?)?.context("REF")
+    }
+
+    fn admit(&self, order: &Value) -> Result<()> {
         let base = oid(&order["base"])?;
-        ensure!(
-            self.ref_sha(text(&order["target"])?)?.as_deref() == Some(base),
-            "REF"
-        );
+        ensure!(self.target_head(order)? == base, "REF");
         let (branch, marker) = names(order)?;
         ensure!(
             self.ref_sha(&branch)?.is_none()

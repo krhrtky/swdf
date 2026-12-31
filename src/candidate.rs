@@ -242,6 +242,10 @@ pub fn validate_plan(order: &Value, plan: &Value, profile: &Value) -> Result<()>
         bail!("{reason}");
     }
     ensure!(error.is_null(), "PLAN");
+    validate_profile(order, plan, profile)
+}
+
+pub(crate) fn validate_profile(order: &Value, plan: &Value, profile: &Value) -> Result<()> {
     runner::validate_limits(&profile["limits"])?;
     if let Some(limits) = profile.get("agentLimits") {
         runner::validate_limits(limits)?;
@@ -356,8 +360,9 @@ pub fn validate_plan(order: &Value, plan: &Value, profile: &Value) -> Result<()>
         let boundary = &basis["boundary"];
         let counter = &basis["counterexample"];
         let matches = ["public-", "private-"].iter().any(|prefix| {
-            cases[&format!("{prefix}{id}")]
-                .as_object()
+            cases
+                .get(&format!("{prefix}{id}"))
+                .and_then(Value::as_object)
                 .is_some_and(|rows| rows.values().any(|row| input(row) == input(boundary)))
         });
         ensure!(
@@ -426,6 +431,30 @@ pub struct Candidate {
 }
 
 impl Candidate {
+    #[cfg(test)]
+    pub(crate) fn fail_reproduction(&mut self) {
+        let Backend::Fixture { observe, .. } = &mut self.backend else {
+            panic!("expected fixture")
+        };
+        *observe = Box::new(|_, _, _| bail!("RUNNER"));
+    }
+
+    pub(crate) fn mismatches(&self, order: &Value) -> Result<Vec<&str>> {
+        let modules = modules(order, &self.profile)?;
+        let base = git::sources(
+            &self.repo,
+            text(&order["base"]).context("REF")?,
+            &order["files"],
+        )?;
+        Ok(modules
+            .into_iter()
+            .filter_map(|(file, module)| {
+                let source = base[file].as_str()?;
+                module.expression(source).is_err().then_some(file)
+            })
+            .collect())
+    }
+
     pub fn new(repo: &Path, config: &Value) -> Result<Self> {
         let runtime = &config["runtime"];
         let profile = &config["profile"];

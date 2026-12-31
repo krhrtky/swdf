@@ -33,6 +33,20 @@ pub struct Factory {
     clock: Box<dyn Fn() -> u64>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Admission {
+    Explicit,
+    Queued,
+    Delegated,
+}
+
+pub(crate) struct AdmissionCheck<'a> {
+    order: &'a Value,
+    source: Admission,
+    approval: Value,
+    remote: Result<()>,
+}
+
 pub struct Prepared {
     job: Value,
     kind: String,
@@ -54,6 +68,13 @@ fn id(job: &Value) -> Result<&str> {
 fn num(v: &Value) -> Result<u64> {
     v.as_u64().context("STATE")
 }
+fn waiting(approval: &Value, order: &Value) -> Value {
+    if approval["data"]["order"] != *order {
+        return json!({"result":"KEY_CONFLICT"});
+    }
+    json!({"result":{"phase":"WAIT","auditRef":null}})
+}
+
 fn result(job: &Value) -> Value {
     json!({"phase":job["phase"],"auditRef":job["auditRef"]})
 }
@@ -159,6 +180,19 @@ impl Factory {
         let auth = self.auth();
         let approval = auth.signed_approval(order)?;
         ensure!(&approval["order"] == order, "UNAPPROVED");
+        if approval["start"] == "onApproval" {
+            let ready = self.ledger.get("individualReady", &key_of(order))?;
+            ensure!(
+                ready["approval"] == digest(&approval) && ready["orderDigest"] == digest(order),
+                "NOT_QUEUED"
+            );
+            ensure!(!auth.gov().superseded(order)?, "SUPERSEDED");
+            ensure!(
+                ready["targetVersion"]
+                    == self.ledger.last("targetEvidence", &auth.scope())?["version"],
+                "BASE_MISMATCH"
+            );
+        }
         let plan = &approval["plan"];
         ensure!(
             approval["mode"] == self.config["mode"]
@@ -232,48 +266,154 @@ impl Factory {
     }
 
     pub(crate) fn admit_as(&self, raw: &str, delegated: bool) -> Result<Value> {
-        self.outside()?;
         let Some(order) = order::parse(raw) else {
             return Ok(json!({"result":"INVALID_ORDER"}));
         };
+        self.outside()?;
         let found = self.existing(&order)?;
         if found != "NEW" {
             return Ok(json!({"result":found}));
         }
         let key = key_of(&order);
-        let conflict = contradiction(&order);
-        let remote = if conflict.is_none() && !self.ledger.get("approval", &key)?.is_null() {
+        let approval = self.ledger.get("approval", &key)?;
+        if !delegated && approval["data"]["start"] == "onApproval" {
+            return Ok(waiting(&approval, &order));
+        }
+        let remote = if contradiction(&order).is_none() && !approval.is_null() {
             self.github.admit(&order)
         } else {
             Ok(())
         };
-        self.ledger.atomic(||{
-            crate::autonomy::admission(&self.auth(),&key,delegated)?;
-            let previous=self.existing(&order)?;
-            if previous!="NEW"{return Ok(json!({"result":previous}))}
-            let base=json!({"id":key,"order":order,"orderDigest":digest(&order),"owner":1,"cost":0,
-                "attempt":0,"done":[],"failures":[],"priorFailures":[],"pending":null});
-            let admission=(||{
-                ensure!(conflict.is_none(),"CONTRADICTION");
-                ensure!(self.ledger.active(&self.auth().scope())?.is_null(),"OVERLAP");
-                remote?;
-                self.local(&order,&Value::Null)
-            })();
-            let live=match admission{
-                Ok(value)=>value,
+        let source = if delegated {
+            Admission::Delegated
+        } else {
+            Admission::Explicit
+        };
+        self.commit_admission(AdmissionCheck {
+            order: &order,
+            source,
+            approval,
+            remote,
+        })
+    }
+
+    pub(crate) fn read_queued<'a>(&self, order: &'a Value) -> Result<AdmissionCheck<'a>> {
+        self.outside()?;
+        let approval = self.ledger.get("approval", &key_of(order))?;
+        ensure!(
+            approval["data"]["start"] == "onApproval" && approval["data"]["order"] == *order,
+            "NOT_QUEUED"
+        );
+        let remote = self
+            .refresh_target(order)
+            .and_then(|_| self.github.admit(order));
+        Ok(AdmissionCheck {
+            order,
+            source: Admission::Queued,
+            approval,
+            remote,
+        })
+    }
+
+    fn admission_conditions(
+        &self,
+        order: &Value,
+        queued: bool,
+        remote: Result<()>,
+    ) -> Result<Option<Value>> {
+        let scope = self.auth().scope();
+        let key = key_of(order);
+        let active = !self.ledger.active(&scope)?.is_null();
+        ensure!(contradiction(order).is_none(), "CONTRADICTION");
+        if !queued {
+            ensure!(!active, "OVERLAP");
+            remote?;
+            return self.local(order, &Value::Null).map(Some);
+        }
+        let live = self.local(order, &Value::Null)?;
+        let available =
+            remote.is_ok() && self.ledger.last("targetEvidence", &scope)?["base"] == order["base"];
+        if self.ledger.last("individualProbe", &key)? != available {
+            self.ledger
+                .append("individualProbe", &key, &json!(available))?;
+        }
+        if let Err(error) = remote {
+            return match reason(&error).as_str() {
+                "REF" => bail!("BASE_MISMATCH"),
+                "EXISTING_WORK" => bail!("EXISTING_WORK"),
+                _ => Ok(None),
+            };
+        }
+        if !available
+            || active
+            || !self.ledger.last("slot", &scope)?["key"].is_null()
+            || self.ledger.individual_queue(&scope)?[0]["key"] != key
+        {
+            return Ok(None);
+        }
+        Ok(Some(live))
+    }
+
+    pub(crate) fn commit_admission(&self, check: AdmissionCheck<'_>) -> Result<Value> {
+        let AdmissionCheck {
+            order,
+            source,
+            approval,
+            remote,
+        } = check;
+        let key = key_of(order);
+        let queued = source == Admission::Queued;
+        let delegated = source == Admission::Delegated;
+        self.ledger.atomic(|| {
+            let previous=self.existing(order)?;
+            if previous!="NEW" {
+                return Ok(json!({"result":previous}));
+            }
+            let current=self.ledger.get("approval",&key)?;
+            if source==Admission::Explicit && current["data"]["start"]=="onApproval" {
+                return Ok(waiting(&current,order));
+            }
+            ensure!(current==approval,"STALE_APPROVAL");
+            let auth=self.auth();
+            if queued {
+                let ready=self.ledger.get("individualReady",&key)?;
+                let signed=auth.signed_approval(order)?;
+                ensure!(signed["start"]=="onApproval" && signed["order"]==*order
+                    && ready["orderDigest"]==digest(order) && ready["approval"]==digest(&signed)
+                    && self.ledger.get("assignment",&key)?.is_null(), "NOT_QUEUED");
+            } else {
+                crate::autonomy::admission(&auth,&key,delegated)?;
+            }
+            let base=json!({
+                "id":key, "order":order, "orderDigest":digest(order), "owner":1, "cost":0,
+                "approvalSource":if delegated {"delegation"} else {"individual"},
+                "attempt":0, "done":[], "failures":[], "priorFailures":[], "pending":null
+            });
+            let live=match self.admission_conditions(order,queued,remote) {
+                Ok(Some(value))=>value,
+                Ok(None)=>return Ok(waiting(&current,order)),
                 Err(e)=>{
-                    let held=self.ledger.save(&Value::Null,extend(&base,json!({"phase":"HELD","reason":reason(&e)})),
-                        "REFUSED",(self.clock)(),json!({"rule":"R01","conflict":conflict,"decision":"REVIEW_AND_REAPPROVE"}))?;
-                    return Ok(json!({"result":result(&held)}))
+                    let why=reason(&e);
+                    if queued {auth.revoke(order,&why)?;}
+                    let evidence=json!({
+                        "rule":if queued {"R39"} else {"R01"},
+                        "conflict":contradiction(order), "decision":"REVIEW_AND_REAPPROVE"
+                    });
+                    let held=self.ledger.save(
+                        &Value::Null,extend(&base,json!({"phase":"HELD","reason":why})),
+                        "REFUSED",(self.clock)(),evidence)?;
+                    return Ok(json!({"result":result(&held)}));
                 }
             };
             let now=num(&live["now"])?;
             let plan=&live["plan"];
-            let job=self.ledger.save(&Value::Null,extend(&base,json!({"phase":"ADMITTED","started":now,
-                "approvalSource":if delegated {"delegation"} else {"individual"},
-                "deadline":(now+1800).min(num(&live["expiresAt"])?),"policyDigest":plan["policyDigest"],"epoch":plan["epoch"],
-                "generation":plan["qualification"]["generation"],"changeClass":plan["qualification"]["changeClass"],
-                "allow":plan["allow"],"remaining":self.config["runtime"]["budget"]})),"ADMIT",now,json!({}))?;
+            let fields=json!({
+                "phase":"ADMITTED", "started":now, "deadline":(now+1800).min(num(&live["expiresAt"])?),
+                "policyDigest":plan["policyDigest"], "epoch":plan["epoch"],
+                "generation":plan["qualification"]["generation"], "changeClass":plan["qualification"]["changeClass"],
+                "allow":plan["allow"], "remaining":self.config["runtime"]["budget"]
+            });
+            let job=self.ledger.save(&Value::Null,extend(&base,fields),"ADMIT",now,json!({}))?;
             Ok(json!({"job":job}))
         })
     }
@@ -331,8 +471,16 @@ impl Factory {
             } else {
                 Value::Null
             };
+            let automatic = !self.ledger.get("individualReady", id(job)?)?.is_null();
+            if automatic {
+                ensure!(
+                    self.refresh_target(order)?["base"] == order["base"],
+                    "BASE_MISMATCH"
+                );
+            }
             self.change(job,||{
                 let current=self.local(order,job)?;
+                if automatic { self.auth().target_version(order)?; }
                 let patch=call("workflow.reserve",&[job.clone(),runtime.clone(),failures.clone(),json!(details.get("interrupted").is_some())])?;
                 self.ledger.save(job,patch,"RESERVE",num(&current["now"])?,
                     extend(details,json!({"preflight":preflight,"model":runtime["model"],"cap":runtime["cap"]})))
@@ -974,9 +1122,9 @@ impl Factory {
     }
 }
 
-pub struct Client<'a>(&'a Factory);
+pub struct Client<'a>(pub(crate) &'a Factory);
 impl Client<'_> {
-    fn access(&self, principal: &str, key: &str) -> Result<()> {
+    pub(crate) fn access(&self, principal: &str, key: &str) -> Result<()> {
         ensure!(self.0.services.authorize(principal, key)?, "ACCESS");
         Ok(())
     }

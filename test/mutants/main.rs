@@ -35,22 +35,22 @@ fn inventory(log: &str) -> Result<()> {
         "unexpected exclusions: {ignored:?}"
     );
     ensure!(
-        passed.len() == 117,
-        "expected 117 runtime tests, found {}",
+        passed.len() == 141,
+        "expected 141 runtime tests, found {}",
         passed.len()
     );
     let coverage: HashSet<_> = passed
         .iter()
         .flat_map(|name| name.split([':', '_']))
         .collect();
-    for i in 1..=54 {
+    for i in 1..=66 {
         ensure!(
             coverage.contains(format!("a{i:02}").as_str()),
             "missing runtime exercise A{i:02}"
         );
     }
     println!(
-        "{} runtime tests passed, A01-A54 represented locally",
+        "{} runtime tests passed, A01-A66 represented locally",
         passed.len()
     );
     Ok(())
@@ -150,6 +150,7 @@ fn main() -> Result<()> {
     trace::repair()?;
     trace::concurrent()?;
     trace::lost()?;
+    trace::individual()?;
     println!("A16 repair, concurrency and lost-response traces passed");
     Ok(())
 }

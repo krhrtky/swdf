@@ -1,6 +1,7 @@
 module Scenarios {
   import Factory(environment = "all") as F from "./Factory"
   import Certification(environment = "all") as C from "./Certification"
+  import Admission as A from "./Admission"
 
   // Random exploration rarely selects an entirely valid proof before invalidation.
   run race = F::init
@@ -22,4 +23,15 @@ module Scenarios {
     .expect(C::Health == "UNKNOWN").then(C::Issue.fail())
   run lapseAfterIssueTest = ready.then(C::Issue).then(C::Tick).then(C::Tick)
     .expect(C::Health == "UNKNOWN").then(C::Apply).then(C::Observe).expect(C::observed == 1)
+
+  run request = A::init.then(A::Adopt).then(A::Request)
+  run scheduled = request.then(A::Register("auto")).then(A::Tick).then(A::Read("a"))
+  run legacyApprovalTest = request.then(A::Register("manual")).then(A::Notify).then(A::Read("a").fail())
+  run admissionRaceTest = scheduled.then(A::Read("b")).then(A::Admit("a"))
+    .expect(A::admitted == 1).then(A::Admit("b").fail())
+  run expiryBeforeAdmissionTest = scheduled.then(A::Tick).then(A::Admit("a").fail())
+  run lostNotificationTest = scheduled.then(A::Restart).expect(A::readers == Set())
+    .then(A::Read("b")).then(A::Admit("b")).expect(A::admitted == 1)
+  run staleRequestTest = request.then(A::Claim).then(A::AdoptDelegated).then(A::SignDelegated)
+    .then(A::Register("auto").fail())
 }
