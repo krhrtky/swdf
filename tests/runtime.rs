@@ -4,6 +4,9 @@ use anyhow::{Context, Result};
 use serde_json::{Value, json};
 use std::{env, fs, os::unix::fs::symlink, process::Command};
 
+#[path = "runtime/watch.rs"]
+mod watch;
+
 #[cfg(not(feature = "typescript"))]
 #[test]
 fn default_worker_exposes_only_rust_and_rejects_typescript_before_starting() -> Result<()> {

@@ -1,4 +1,7 @@
-use crate::runner::subprocess;
+use crate::{
+    runner::subprocess_as,
+    watch::{Program, Role},
+};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::{
@@ -17,8 +20,8 @@ fn rejected(output: &Output, reason: &str) -> bool {
 pub(super) fn measure(binary: &Path) -> Result<Value> {
     let binary = binary.canonicalize()?;
     let dir = tempfile::tempdir()?;
-    let run = |args: &[OsString], stdin: Option<&[u8]>| {
-        subprocess(
+    let run = |args: &[OsString], stdin: Option<&[u8]>, role| {
+        subprocess_as(
             Command::new(&binary)
                 .env_clear()
                 .current_dir(dir.path())
@@ -26,6 +29,8 @@ pub(super) fn measure(binary: &Path) -> Result<Value> {
             stdin,
             10,
             64 * 1024,
+            Program::Target,
+            role,
         )
     };
     let inspect = [
@@ -36,7 +41,10 @@ pub(super) fn measure(binary: &Path) -> Result<Value> {
     ];
     let mut invalid_sha = inspect.clone();
     invalid_sha[1] = "HEAD".into();
-    ensure!(rejected(&run(&invalid_sha, None)?, "SHA\n"), "SHA_CONTROL");
+    ensure!(
+        rejected(&run(&invalid_sha, None, Role::Control)?, "SHA\n"),
+        "SHA_CONTROL"
+    );
     let mut controls = 1;
     let mut arguments = 0;
     for position in 1..inspect.len() {
@@ -45,7 +53,7 @@ pub(super) fn measure(binary: &Path) -> Result<Value> {
             sha[offset] = byte;
             let mut args = inspect.clone();
             args[position] = OsString::from_vec(sha);
-            arguments += usize::from(!rejected(&run(&args, None)?, "SHA\n"));
+            arguments += usize::from(!rejected(&run(&args, None, Role::Arguments)?, "SHA\n"));
         }
     }
 
@@ -58,7 +66,7 @@ pub(super) fn measure(binary: &Path) -> Result<Value> {
     ] {
         let args = [OsString::from(name)];
         let body = serde_json::to_string(data)?;
-        let valid = run(&args, Some(body.as_bytes()))?;
+        let valid = run(&args, Some(body.as_bytes()), Role::Control)?;
         ensure!(
             valid.status.success()
                 && valid.stderr.is_empty()
@@ -66,7 +74,7 @@ pub(super) fn measure(binary: &Path) -> Result<Value> {
             "{name} SUCCESS_CONTROL"
         );
         ensure!(
-            rejected(&run(&args, Some(b"{"))?, reason),
+            rejected(&run(&args, Some(b"{"), Role::Control)?, reason),
             "{name} ERROR_CONTROL"
         );
         controls += 2;
@@ -75,7 +83,7 @@ pub(super) fn measure(binary: &Path) -> Result<Value> {
         for (offset, byte) in [(0, 0xff), (inside, 0x80), (body.len(), 0xc2)] {
             let mut invalid = body.as_bytes().to_vec();
             invalid.insert(offset, byte);
-            input += usize::from(!rejected(&run(&args, Some(&invalid))?, reason));
+            input += usize::from(!rejected(&run(&args, Some(&invalid), Role::Input)?, reason));
         }
     }
     Ok(json!({"arguments":arguments,"input":input,"controls":controls}))

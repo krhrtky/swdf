@@ -1,6 +1,17 @@
 use super::*;
 
+use crate::{governance::number, watch::JobPhase};
 use anyhow::bail;
+use serde::Deserialize;
+
+fn record_job(job: &Value) {
+    if let (Ok(phase), Some(n)) = (
+        JobPhase::deserialize(&job["phase"]),
+        job["attempt"].as_u64(),
+    ) {
+        watch::committed(phase, n as usize, job["pending"].as_str());
+    }
+}
 
 pub(super) struct Run<'a> {
     pub dir: &'a Path,
@@ -35,36 +46,41 @@ impl Run<'_> {
     }
 
     fn issue(&self, job: &Value, kind: &str, event: &str) -> Result<Value> {
-        self.db.atomic(|| {
-            self.current(now()?)?;
-            let key = string(&job["id"])?;
-            let a = delegation::authorize(self.db, self.permit, key)?;
-            let proof = self.db.get("proof", string(&job["proofRef"])?)?;
-            ensure!(
-                self.db.get("approvedOrder", key)? == a["decision"]
-                    && job["order"] == a["decision"]["order"]
-                    && job["selectionRef"] == a["decision"]["selectionRef"]
-                    && proof["head"] == job["candidate"]["head"]
-                    && proof["tree"] == job["candidate"]["tree"]
-                    && proof["selectionRef"] == job["selectionRef"]
-                    && proof["baseline"] == job["order"]["criteria"][0]["given"]
-                    && proof["orderDigest"] == digest(&job["order"])
-                    && proof["measurement"] == digest(&job["measured"])
-                    && job["proofRef"] == digest(&proof)
-                    && job["pending"].is_null(),
-                "PROOF"
-            );
-            let phase = if kind == "merge" {
-                "ISSUED"
-            } else {
-                "PUBLISHING"
-            };
-            self.save(
-                job,
-                json!({"pending":kind,"phase":phase,"issuedAt":now()?,"polls":0}),
-                event,
-            )
-        })
+        self.db
+            .atomic(|| {
+                self.current(now()?)?;
+                let key = string(&job["id"])?;
+                let a = delegation::authorize(self.db, self.permit, key)?;
+                let proof = self.db.get("proof", string(&job["proofRef"])?)?;
+                ensure!(
+                    self.db.get("approvedOrder", key)? == a["decision"]
+                        && job["order"] == a["decision"]["order"]
+                        && job["selectionRef"] == a["decision"]["selectionRef"]
+                        && proof["head"] == job["candidate"]["head"]
+                        && proof["tree"] == job["candidate"]["tree"]
+                        && proof["selectionRef"] == job["selectionRef"]
+                        && proof["baseline"] == job["order"]["criteria"][0]["given"]
+                        && proof["orderDigest"] == digest(&job["order"])
+                        && proof["measurement"] == digest(&job["measured"])
+                        && job["proofRef"] == digest(&proof)
+                        && job["pending"].is_null(),
+                    "PROOF"
+                );
+                let phase = if kind == "merge" {
+                    "ISSUED"
+                } else {
+                    "PUBLISHING"
+                };
+                self.save(
+                    job,
+                    json!({"pending":kind,"phase":phase,"issuedAt":now()?,"polls":0}),
+                    event,
+                )
+            })
+            .inspect(|issued| {
+                record_job(issued);
+                watch::mark(Mark::Sending, None);
+            })
     }
 
     pub fn execute(mut self, selection: &Value, mut report: Value) -> Result<Value> {
@@ -129,7 +145,10 @@ impl Run<'_> {
                     let evidence = json!({"authority":"checkout","profile":p["profile"]});
                     db.atomic(|| db.save(&Value::Null, job, "ADMIT", now()?, evidence))
                 },
-                |job| product::drive(&mut self, job).map(|_| ()),
+                |job| {
+                    record_job(job);
+                    product::drive(&mut self, job).map(|_| ())
+                },
             )
         })();
         if let Err(error) = start {
@@ -140,7 +159,8 @@ impl Run<'_> {
                         &current,
                         json!({"phase":"HELD","reason":error.to_string()}),
                         "HELD",
-                    )?;
+                    )
+                    .inspect(record_job)?;
                 }
                 if current["pr"].is_null() {
                     delegation::finish(db, &scope, &key, "HELD", now()?, |_| Ok(()))?;
@@ -151,6 +171,7 @@ impl Run<'_> {
         let job = db.load(&key)?;
         let watch = self.db.last("watch", &scope)?;
         product::check_merge(&watch, &job)?;
+        watch::stage(Stage::Observe);
         let after = match self.replay(&job) {
             Ok(value) => value,
             Err(error) => {
@@ -293,6 +314,8 @@ impl product::Job for Run<'_> {
             ],
         )?;
         let job = self.save(job, reserve, "RESERVE")?;
+        record_job(&job);
+        watch::attempt(number(&job["attempt"]) as usize, Stage::Build);
         let (dir, base) = (self.dir, self.base);
         let file = string(&self.candidate["file"])?;
         let title = string(&self.candidate["title"])?;
@@ -322,9 +345,11 @@ impl product::Job for Run<'_> {
             json!({"phase":"VERIFY","candidate":candidate}),
             "IMPLEMENTED",
         )
+        .inspect(record_job)
     }
 
     fn verify(&mut self, job: &Value) -> Result<Value> {
+        watch::stage(Stage::Verify);
         let dir = self.dir;
         let (measured, next) = self.task.verify(dir, self.candidate, self.before)?;
         ensure!(
@@ -341,20 +366,26 @@ impl product::Job for Run<'_> {
             "head":job["candidate"]["head"],"tree":job["candidate"]["tree"],
             "baseline":digest(self.before),"measurement":digest(&measured)});
         let reference = digest(&proof);
-        self.db.atomic(|| {
-            self.db.put("proof", &reference, &proof)?;
-            self.save(
+        self.db
+            .atomic(|| {
+                self.db.put("proof", &reference, &proof)?;
+                self.save(
                 job,
                 json!({"phase":"PUBLISHING","proofRef":reference,"measured":measured,"next":next}),
                 "VERIFIED",
             )
-        })
+            })
+            .inspect(|verified| {
+                record_job(verified);
+                watch::mark(Mark::Verified, None);
+            })
     }
 
     fn publish(&mut self, job: &Value) -> Result<Value> {
         let (dir, base, target, branch) = (self.dir, self.base, self.target, &self.branch);
         let head = oid(&job["candidate"]["head"])?;
         if job["pushed"] != true {
+            watch::stage(Stage::Publish);
             let reference = format!("refs/heads/{branch}");
             github::preflight(target, base)?;
             record(self.log, "PUSH", &json!({"branch":branch,"head":head}))?;
@@ -369,9 +400,11 @@ impl product::Job for Run<'_> {
                 ],
             )?;
 
+            watch::mark(Mark::Sent, None);
             return Ok(issued);
         }
         if job["pr"].is_null() {
+            watch::stage(Stage::Publish);
             let file = string(&job["candidate"]["file"])?;
             let title = string(&job["candidate"]["title"])?;
             let description =
@@ -384,6 +417,7 @@ impl product::Job for Run<'_> {
             record(self.log, "OPEN_PR", &json!({"branch":branch}))?;
             let issued = self.issue(job, "createPR", "OPEN_PR")?;
             let pr = github::open(target, branch, head, title, &body)?;
+            watch::mark(Mark::Sent, None);
             return self.save(&issued, json!({"pr":pr}), "PR_RESPONSE");
         }
         let pr = job["pr"].as_u64().context("PR")?;
@@ -394,13 +428,19 @@ impl product::Job for Run<'_> {
                 "CI_PASSED",
                 &json!({"pr":pr,"preview":preview,"head":head,"run":ci,"job":check}),
             )?;
-            return self.save(
-                job,
-                json!({"phase":"PUBLISHED","preview":preview,"ci":ci,"check":check}),
-                "CI_PASSED",
-            );
+            return self
+                .save(
+                    job,
+                    json!({"phase":"PUBLISHED","preview":preview,"ci":ci,"check":check}),
+                    "CI_PASSED",
+                )
+                .inspect(|published| {
+                    record_job(published);
+                    watch::mark(Mark::Ci, None);
+                });
         }
         let preview = oid(&job["preview"])?;
+        watch::stage(Stage::Merge);
         ensure!(
             job["phase"] == "PUBLISHED" && job["ci"].is_u64() && job["check"].is_u64(),
             "CI"
@@ -412,11 +452,13 @@ impl product::Job for Run<'_> {
         )?;
         let issued = self.issue(job, "merge", "MERGE")?;
         let merge = github::merge(target, pr, head)?;
+        watch::mark(Mark::MergeReply, None);
         record(self.log, "MERGE_RESPONSE", &json!({"pr":pr,"merge":merge}))?;
         self.save(&issued, json!({"response":merge}), "MERGE_RESPONSE")
     }
 
     fn observe(&mut self, job: &Value) -> Result<Value> {
+        watch::stage(Stage::Confirm);
         let (dir, base, target) = (self.dir, self.base, self.target);
         let head = oid(&job["candidate"]["head"])?;
         match job["pending"].as_str() {
@@ -431,13 +473,23 @@ impl product::Job for Run<'_> {
                     ],
                 )?;
                 ensure!(revision(dir, "FETCH_HEAD")? == head, "REF_CHANGED");
-                return self.save(job, json!({"pending":null,"pushed":true}), "PUSHED");
+                return self
+                    .save(job, json!({"pending":null,"pushed":true}), "PUSHED")
+                    .inspect(|confirmed| {
+                        record_job(confirmed);
+                        watch::mark(Mark::Ref, None);
+                    });
             }
             Some("createPR") => {
                 let pr = job["pr"].as_u64().context("PR")?;
                 github::confirm_open(target, pr, &self.branch, base, head)?;
                 record(self.log, "PR_CREATED", &json!({"pr":pr,"head":head}))?;
-                return self.save(job, json!({"pending":null}), "PR_CREATED");
+                return self
+                    .save(job, json!({"pending":null}), "PR_CREATED")
+                    .inspect(|confirmed| {
+                        record_job(confirmed);
+                        watch::mark(Mark::Pr, Some(pr));
+                    });
             }
             Some("merge") => (),
             _ => bail!("PENDING"),
@@ -445,6 +497,8 @@ impl product::Job for Run<'_> {
         let pr = job["pr"].as_u64().context("PR")?;
         let merge = oid(&job["response"])?;
         let sent = Instant::now();
+        let timeout = Duration::from_secs(60);
+        let delay = Duration::from_secs(3);
         while !github::confirmed(target, pr, base, head, merge)?
             || !verify_merge(
                 dir,
@@ -455,11 +509,10 @@ impl product::Job for Run<'_> {
                 merge,
             )?
         {
-            ensure!(
-                sent.elapsed() < Duration::from_secs(60),
-                "MERGE_UNCONFIRMED"
-            );
-            sleep(Duration::from_secs(3));
+            ensure!(sent.elapsed() < timeout, "MERGE_UNCONFIRMED");
+            watch::wait(WaitFor::Confirm, Instant::now() + delay, sent + timeout);
+            sleep(delay);
+            watch::stage(Stage::Confirm);
         }
 
         let w = watch(job, merge, now()?)?;
@@ -471,6 +524,8 @@ impl product::Job for Run<'_> {
                 "MERGED",
             )
         })?;
+        record_job(&merged);
+        watch::mark(Mark::Merged, None);
         record(self.log, "MERGED", &json!({"merge":merge,"tree":w["tree"]}))?;
         Ok(merged)
     }

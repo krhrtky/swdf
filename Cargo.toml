@@ -31,6 +31,11 @@ syn = { version = "2", features = ["full"] }
 tempfile = "3"
 unicode-normalization = "0.1"
 
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+rustix = { version = "1", features = ["fs", "process", "termios", "event"] }
+unicode-width = "0.2"
+
 [workspace]
 members = ["spec", "test/mutants"]
 default-members = ["."]

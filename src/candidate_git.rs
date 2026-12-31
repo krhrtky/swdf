@@ -1,4 +1,8 @@
-use crate::{call, runner::subprocess};
+use crate::{
+    call,
+    runner::subprocess_as,
+    watch::{Program, Role},
+};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::{
@@ -46,9 +50,20 @@ thread_local! {
 }
 
 pub fn git_output(repo: &Path, args: &[&str], stdin: Option<&[u8]>) -> Result<Output> {
+    git_output_as(repo, args, stdin, Role::Execute)
+}
+
+fn git_output_as(repo: &Path, args: &[&str], stdin: Option<&[u8]>, role: Role) -> Result<Output> {
     #[cfg(test)]
     GIT_CALLS.set(GIT_CALLS.get() + 1);
-    subprocess(command(repo).args(args), stdin, 10, 16 * 1024 * 1024)
+    subprocess_as(
+        command(repo).args(args),
+        stdin,
+        10,
+        16 * 1024 * 1024,
+        Program::Git,
+        role,
+    )
 }
 
 fn checked(output: Output) -> Result<String> {
@@ -58,6 +73,14 @@ fn checked(output: Output) -> Result<String> {
 
 pub fn git(repo: &Path, args: &[&str], stdin: Option<&[u8]>) -> Result<String> {
     checked(git_output(repo, args, stdin)?)
+}
+
+fn read(repo: &Path, args: &[&str]) -> Result<String> {
+    checked(git_output_as(repo, args, None, Role::Read)?)
+}
+
+fn write(repo: &Path, args: &[&str], stdin: Option<&[u8]>) -> Result<String> {
+    checked(git_output_as(repo, args, stdin, Role::Write)?)
 }
 
 pub fn fetch_candidate(dir: &Path, source: &Path, reference: &str) -> Result<()> {
@@ -92,7 +115,14 @@ pub fn fetch_candidate(dir: &Path, source: &Path, reference: &str) -> Result<()>
         ])
         .arg(source)
         .arg(format!("{reference}:{reference}"));
-    checked(subprocess(&mut fetch, None, 10, 16 * 1024 * 1024)?)?;
+    checked(subprocess_as(
+        &mut fetch,
+        None,
+        10,
+        16 * 1024 * 1024,
+        Program::Git,
+        Role::Fetch,
+    )?)?;
     Ok(())
 }
 
@@ -104,7 +134,7 @@ fn oid(hash: &str) -> bool {
 }
 
 fn write_object(repo: &Path, args: &[&str], bytes: &[u8]) -> Result<String> {
-    let hash = git(repo, args, Some(bytes))?.trim().to_owned();
+    let hash = write(repo, args, Some(bytes))?.trim().to_owned();
     ensure!(oid(&hash), "REF");
     Ok(hash)
 }
@@ -119,7 +149,7 @@ struct Entry {
 fn entries(repo: &Path, commit: &str) -> Result<BTreeMap<String, Entry>> {
     ensure!(oid(commit), "REF");
     // Include tree nodes so that adding even an empty directory cannot evade the scope check.
-    let listing = git(repo, &["ls-tree", "-rzt", "--full-tree", commit], None)?;
+    let listing = read(repo, &["ls-tree", "-rzt", "--full-tree", commit])?;
     let mut names = BTreeSet::new();
     let mut files = BTreeMap::new();
     for row in listing.split_terminator('\0') {
@@ -150,7 +180,7 @@ fn read_blob(repo: &Path, entry: &Entry) -> Result<String> {
         entry.kind == "blob" && matches!(entry.mode.as_str(), "100644" | "100755"),
         "SCOPE"
     );
-    let content = git(repo, &["cat-file", "blob", &entry.hash], None)?;
+    let content = read(repo, &["cat-file", "blob", &entry.hash])?;
     ensure!(!content.contains('\0') && content.len() <= 65536, "SCOPE");
     Ok(content)
 }
@@ -167,7 +197,7 @@ pub fn sources(repo: &Path, commit: &str, paths: &Value) -> Result<Value> {
 
 pub fn inspect(repo: &Path, order: &Value, head: &str, attempt: u64) -> Result<Value> {
     ensure!(oid(head), "REF");
-    let commit = git(repo, &["cat-file", "commit", head], None)?;
+    let commit = read(repo, &["cat-file", "commit", head])?;
     let (headers, _) = commit.split_once("\n\n").context("REF")?;
     let parents: Vec<_> = headers
         .lines()
@@ -232,17 +262,16 @@ pub fn recovered_head(
     attempt: u64,
 ) -> Result<Option<String>> {
     let name = candidate_ref(digest, attempt);
-    let listing = git(
+    let listing = read(
         repo,
         &["for-each-ref", "--format=%(objectname) %(refname)", &name],
-        None,
     )?;
     if listing.is_empty() {
         return Ok(None);
     }
     let (head, found) = listing.trim_end().split_once(' ').context("BINDING")?;
     ensure!(oid(head) && found == name, "BINDING");
-    let commit = git(repo, &["cat-file", "commit", head], None)?;
+    let commit = read(repo, &["cat-file", "commit", head])?;
     let (_, body) = commit.split_once("\n\n").context("BINDING")?;
     ensure!(body == message(order, digest, attempt)?, "BINDING");
     Ok(Some(head.to_owned()))
@@ -263,7 +292,14 @@ pub fn freeze(
         command
             .args(args)
             .env("GIT_INDEX_FILE", dir.path().join("index"));
-        checked(subprocess(&mut command, None, 10, 16 * 1024 * 1024)?)
+        checked(subprocess_as(
+            &mut command,
+            None,
+            10,
+            16 * 1024 * 1024,
+            Program::Git,
+            Role::Write,
+        )?)
     };
     index(&["read-tree", base])?;
     let mut paths = BTreeSet::new();
@@ -290,7 +326,7 @@ pub fn freeze(
         message(order, digest, attempt)?.as_bytes(),
     )?;
     let candidate = inspect(repo, order, &head, attempt)?;
-    git(
+    write(
         repo,
         &["update-ref", &candidate_ref(digest, attempt), &head, ZERO],
         None,
@@ -301,11 +337,7 @@ pub fn freeze(
 pub fn init_fixture(repo: &Path, base: &Value) -> Result<String> {
     fs::create_dir_all(repo)?;
     if repo.join(".git").is_dir() {
-        let head = git(
-            repo,
-            &["rev-parse", "--verify", "refs/swdf/example/base"],
-            None,
-        )?;
+        let head = read(repo, &["rev-parse", "--verify", "refs/swdf/example/base"])?;
         let hash = head.trim();
         let paths = Value::Array(
             base.as_object()
@@ -319,7 +351,7 @@ pub fn init_fixture(repo: &Path, base: &Value) -> Result<String> {
         return Ok(hash.into());
     }
     ensure!(repo.read_dir()?.next().is_none(), "SCOPE");
-    git(
+    write(
         repo,
         &[
             "init",
@@ -335,7 +367,7 @@ pub fn init_fixture(repo: &Path, base: &Value) -> Result<String> {
             &["hash-object", "-w", "--stdin"],
             content.as_str().context("SCOPE")?.as_bytes(),
         )?;
-        git(
+        write(
             repo,
             &[
                 "update-index",
@@ -348,15 +380,15 @@ pub fn init_fixture(repo: &Path, base: &Value) -> Result<String> {
             None,
         )?;
     }
-    let tree = git(repo, &["write-tree"], None)?;
+    let tree = write(repo, &["write-tree"], None)?;
     let hash = write_object(
         repo,
         &["commit-tree", tree.trim()],
         b"Allow paged navigation\n",
     )?;
     for name in ["refs/heads/main", "refs/swdf/example/base"] {
-        git(repo, &["update-ref", name, &hash, ZERO], None)?;
+        write(repo, &["update-ref", name, &hash, ZERO], None)?;
     }
-    git(repo, &["checkout-index", "-a"], None)?;
+    write(repo, &["checkout-index", "-a"], None)?;
     Ok(hash)
 }

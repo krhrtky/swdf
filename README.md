@@ -57,6 +57,21 @@ cargo build --locked
 
 TypeScript のプロファイルは機能が無効なら `TYPESCRIPT_DISABLED` で停止する。`--apply` は Rust のプロファイル専用。`--self` は従来の CLI 診断用、`--plan` は個別の変更計画をローカルで検証する補助手順である。
 
+## 別の端末でワーカーを見る
+
+Unix では `--record` を先頭に付けると、ワーカーの実行を記録できる。例えばリポジトリのルートで次を実行する。
+
+```sh
+./target/debug/swdf --record worker --self
+```
+
+同じユーザー、同じ起動ディレクトリの別の端末で `./target/debug/swdf tui` を開く。実行中でも終了後でも閲覧できる。特定の記録を開くには `swdf tui <実行ID>` に小文字の16進数32桁を渡す。
+
+- `Tab` で領域を移動し、`↑` `↓` で選択する。`Enter` で実行を切り替えるか詳細を開く。`f` で末尾の追従に戻る。`q` または `Ctrl+C` で画面だけを閉じる。
+- `--self` では対照確認・引数検査・入力検査の結果を追える。`--record worker --profile examples/rust/swdf.json` では探索の工程や直接起動した子の PID・役割・終了結果を確認できる。委任時には CI 待ちとマージの確認も表示する。
+- 記録先は `$HOME/.local/state/swdf/watch/<起動ディレクトリのSHA-256>/<実行ID>.jsonl`。引数や環境変数、コマンドの入出力は保存しない。記録は1実行あたり最大16 MiB で、不要になった終了済みのファイルは手動で削除できる。
+- 保存先の権限に問題がある場合もワーカーは実行を続ける。記録が途切れたら、結果はワーカーの出力や台帳、GitHub で確認する。[観測範囲と制約](docs/adr/0008-worker-watch.md)を参照。
+
 ## Rust リポジトリを保守する
 
 `worker --profile` は、指定した Cargo パッケージの実行結果と Clippy の診断から一件を選ぶ。SWDF 自身も他の Rust プロジェクトと同じ手順で [JSON プロファイル](examples/rust/swdf.json)を渡す。

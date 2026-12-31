@@ -2,7 +2,8 @@ use super::{Worker, delegation, string};
 use crate::{
     candidate_git::git,
     github::{inspect_merge, now, oid},
-    runner::subprocess,
+    runner::subprocess_as,
+    watch::{self, Choice, Mark, Program, Role, Stage, WaitFor},
 };
 use crate::{digest, ledger::Ledger};
 use anyhow::{Context, Result, ensure};
@@ -56,9 +57,16 @@ fn select(measured: &Value) -> Result<Option<Issue>> {
     })
 }
 
-fn run(cmd: &mut Command, input: Option<&[u8]>, timeout: u64, stage: &str) -> Result<Vec<u8>> {
-    let result =
-        subprocess(cmd, input, timeout, 4 * 1024 * 1024).with_context(|| stage.to_owned())?;
+fn run(
+    cmd: &mut Command,
+    input: Option<&[u8]>,
+    timeout: u64,
+    stage: &str,
+    program: Program,
+    role: Role,
+) -> Result<Vec<u8>> {
+    let result = subprocess_as(cmd, input, timeout, 4 * 1024 * 1024, program, role)
+        .with_context(|| stage.to_owned())?;
     ensure!(result.status.success(), "{stage} {}", result.status);
     Ok(result.stdout)
 }
@@ -66,7 +74,14 @@ fn run(cmd: &mut Command, input: Option<&[u8]>, timeout: u64, stage: &str) -> Re
 fn gh(args: &[&str]) -> Result<Value> {
     let mut cmd = Command::new("gh");
     cmd.args(["api", "--hostname", "github.com"]).args(args);
-    Ok(serde_json::from_slice(&run(&mut cmd, None, 45, "GITHUB")?)?)
+    Ok(serde_json::from_slice(&run(
+        &mut cmd,
+        None,
+        45,
+        "GITHUB",
+        Program::Gh,
+        Role::Network,
+    )?)?)
 }
 
 fn transfer(dir: &Path, args: &[&str]) -> Result<()> {
@@ -82,7 +97,12 @@ fn transfer(dir: &Path, args: &[&str]) -> Result<()> {
             "credential.helper=!gh auth git-credential",
         ])
         .args(args);
-    run(&mut cmd, None, 120, "GIT_TRANSFER")?;
+    let role = match args.first().copied() {
+        Some("clone") => Role::Clone,
+        Some("fetch") => Role::Fetch,
+        _ => Role::Write,
+    };
+    run(&mut cmd, None, 120, "GIT_TRANSFER", Program::Git, role)?;
     Ok(())
 }
 
@@ -99,7 +119,12 @@ fn cargo_output(dir: &Path, args: &[&str]) -> Result<Vec<u8>> {
         )
         .env("CARGO_NET_OFFLINE", "true")
         .args(args);
-    run(&mut cmd, None, 600, "CARGO")
+    let role = match args.first().copied() {
+        Some("test") => Role::Test,
+        Some("clippy" | "check") => Role::Verify,
+        _ => Role::Execute,
+    };
+    run(&mut cmd, None, 600, "CARGO", Program::Cargo, role)
 }
 
 fn records(root: &Path) -> Result<PathBuf> {
@@ -179,8 +204,11 @@ fn wait_for_ci(
     head: &str,
 ) -> Result<(String, u64, u64)> {
     let start = Instant::now();
+    let timeout = Duration::from_secs(1800);
+    let delay = Duration::from_secs(20);
     loop {
-        ensure!(start.elapsed() < Duration::from_secs(1800), "CI_TIMEOUT");
+        watch::stage(Stage::Ci);
+        ensure!(start.elapsed() < timeout, "CI_TIMEOUT");
         if let Some(check) = github::ready(target, pr, branch, base, head)? {
             ensure!(
                 verify_merge(
@@ -198,7 +226,8 @@ fn wait_for_ci(
                 return Ok(check);
             }
         }
-        sleep(Duration::from_secs(20));
+        watch::wait(WaitFor::Ci, Instant::now() + delay, start + timeout);
+        sleep(delay);
     }
 }
 
@@ -219,8 +248,17 @@ trait Change {
 impl Worker {
     pub fn maintain_self(approved: Option<&str>) -> Result<Value> {
         ensure!(approved.is_none(), "SELF_APPLY_REMOVED");
+        watch::stage(Stage::Measure);
         let before = probes::measure(&env::current_exe()?)?;
+        watch::stage(Stage::Select);
         let selected = select(&before)?;
+        let choice = if selected.is_some() {
+            Choice::Select
+        } else {
+            Choice::Idle
+        };
+        watch::self_measurement(choice, &before);
+        watch::finish_cycle(choice.label());
         Ok(
             json!({"mode":"self","before":before,"selected":selected.map(Issue::key),
             "result":if selected.is_some(){"SELECT"}else{"IDLE"}}),
@@ -232,6 +270,7 @@ impl Worker {
     }
 
     fn develop(base: &str, bytes: &[u8], language: impl Language, execute: bool) -> Result<Value> {
+        watch::profile(Some(1), Stage::Checkout);
         let profile = digest(&serde_json::from_slice(bytes)?);
         let target = language.target();
         let name = language.name();
@@ -250,7 +289,9 @@ impl Worker {
         }
         let temp = tempfile::tempdir()?;
         let dir = clone_at(&root, temp.path(), base)?;
+        watch::stage(Stage::Measure);
         let (task, mut before) = language.discover(&dir)?;
+        watch::stage(Stage::Select);
         let scope = format!("{}/{}", target.id, target.branch);
         let at = now()?;
         let expires = at.checked_add(3600).context("TIME")?;
@@ -261,6 +302,7 @@ impl Worker {
                 "observation":{"kind":"replay","minimum":1}}}});
         let rows = before["candidates"].as_array().context("CANDIDATES")?;
         let ranked = product::ranked(rows)?;
+        let eligible = ranked.len() as u64;
         let mut candidates = rows.clone();
         let selected = ranked.first().map(|c| c["id"].clone());
         let ranking = ranked
@@ -297,9 +339,16 @@ impl Worker {
         let result = product::dispatch(
             &selection,
             || {
+                let choice = if selected.is_some() {
+                    Choice::Select
+                } else {
+                    Choice::Idle
+                };
+                watch::measurement(choice, Some(eligible));
                 if !execute || selected.is_none() {
                     return Ok(None);
                 }
+                watch::stage(Stage::Admit);
                 let logs = records(&root)?;
                 fs::create_dir_all(&logs)?;
                 let db = Ledger::open(&logs.join("ledger.sqlite"))?;
@@ -355,10 +404,17 @@ impl Worker {
                         } else {
                             "HELD"
                         };
+                        let reason = error.to_string();
+                        match stage {
+                            "RECONCILE" => watch::stop(Mark::Unknown, Some(&reason)),
+                            "HELD" => watch::stop(Mark::Held, Some(&reason)),
+                            _ => {}
+                        }
+                        watch::finish_cycle(stage);
                         record(
                             &mut log,
                             stage,
-                            &json!({"reason":error.to_string(),"key":key,
+                            &json!({"reason":reason,"key":key,
                         "phase":job["phase"],"pending":job["pending"],"merge":job["merge"]}),
                         )?;
                         Err(error)
@@ -366,6 +422,9 @@ impl Worker {
                 }
             },
         )?;
+        if let Some(decision) = result["result"].as_str() {
+            watch::finish_cycle(decision);
+        }
         if result["result"] == "IDLE" {
             let mut report = summary;
             report["result"] = json!("IDLE");

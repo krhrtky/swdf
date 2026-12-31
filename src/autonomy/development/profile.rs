@@ -1,5 +1,9 @@
 use super::RustProfile;
-use crate::{digest, runner::subprocess};
+use crate::{
+    digest,
+    runner::subprocess_as,
+    watch::{Program, Role},
+};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -121,11 +125,13 @@ pub(super) fn measure(dir: &Path, profile: &RustProfile, sites: &[(&str, &str)])
             .env_clear()
             .env("PATH", env::var_os("PATH").context("PATH")?)
             .args(&workload.args);
-        let output = subprocess(
+        let output = subprocess_as(
             &mut cmd,
             workload.stdin.as_deref().map(str::as_bytes),
             120,
             16 * 1024 * 1024,
+            Program::Target,
+            Role::Execute,
         )?;
         ensure!(output.status.success(), "PROFILE_WORKLOAD");
         controls.push(control(&output.stdout, &workload.fields)?);
