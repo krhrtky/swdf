@@ -18,8 +18,29 @@ fn reserve(worker: &Worker, p: &Value) -> Result<(String, Value)> {
 #[test]
 fn a39_two_real_git_merges_are_observed_before_idle() -> Result<()> {
     let log = run_local()?;
-    assert_eq!(log["cycles"][0]["attempt"], 2);
-    assert_eq!(log["cycles"][1]["attempt"], 2);
+    let cycles = &log["cycles"];
+    for (i, profile, impact) in [(0, "listing", 12), (1, "search", 5)] {
+        let cycle = &cycles[i];
+        let selected = &cycle["candidates"][0];
+        assert_eq!(selected["profile"], profile);
+        assert_eq!(selected["impact"], impact);
+        assert_eq!(selected["rank"], 1);
+        assert_eq!(selected["selected"], true);
+        assert_eq!(cycle["attempt"], 2);
+        let outcome = &log["observations"][i];
+        assert_eq!(outcome["merge"], cycle["merge"]);
+        assert!(number(&outcome["confirmedAt"]) <= number(&outcome["observedAt"]));
+        assert!(number(&outcome["observedAt"]) <= number(&outcome["receivedAt"]));
+        assert!(number(&outcome["receivedAt"]) < number(&outcome["deadline"]));
+    }
+    assert_eq!(cycles[0]["candidates"][1]["rank"], 2);
+    assert_eq!(cycles[1]["candidates"][1]["reason"], "PROCESSED");
+    assert_eq!(array(&cycles[2]["candidates"]).len(), 2);
+    for item in array(&cycles[2]["candidates"]) {
+        assert_eq!(item["reason"], "PROCESSED");
+        assert_eq!(item["selected"], false);
+        assert!(item["rank"].is_null());
+    }
     assert_eq!(log["usage"], json!({"count":2,"spent":40,"reserved":0}));
     Ok(())
 }
@@ -136,6 +157,85 @@ fn a46_only_a_matching_independent_signature_can_start_the_selected_order() -> R
     assert!(f.admit(&raw).is_err());
     assert_eq!(f.admit_as(&raw, true)?["job"]["phase"], "ADMITTED");
     assert!(f.admit_as(&raw, true)?["job"].is_null());
+    Ok(())
+}
+
+#[test]
+fn a46_authorizer_rejects_an_incomplete_or_changed_snapshot_at_signing() -> Result<()> {
+    let lab = Lab::new()?;
+    let (worker, p) = lab.setup()?;
+    worker.activate(&lab.sign(&p), &Value::Null)?;
+    let (_, a) = reserve(&worker, &p)?;
+    let authorize = || lab.authorize(&p, &a["selection"], &a["decision"]);
+    let original = lab.readings.borrow().clone();
+    let mut conflict = original["records"][0].clone();
+    conflict["ref"] = "metrics/other".into();
+    let mut records = original["records"].clone();
+    records.as_array_mut().unwrap().insert(0, conflict);
+    for (field, value) in [
+        ("complete", json!(false)),
+        ("terminal", json!(false)),
+        ("until", json!(number(&p["issuedAt"]) + 1)),
+        ("claimed", json!([null])),
+        ("ids", json!([])),
+        ("records", records),
+        ("claimed", json!(["listing"])),
+        ("claimed", json!(["search"])),
+    ] {
+        lab.readings.borrow_mut()[field] = value;
+        assert!(authorize().is_err(), "{field}");
+        *lab.readings.borrow_mut() = original.clone();
+    }
+    assert_eq!(authorize()?["data"], a["decision"]);
+    Ok(())
+}
+
+#[test]
+fn a47_reordered_and_repeated_readings_resume_the_same_order_once() -> Result<()> {
+    let lab = Lab::new()?;
+    let (worker, p) = lab.setup()?;
+    worker.activate(&lab.sign(&p), &Value::Null)?;
+    lab.readings.borrow_mut()["claimed"] = json!(["search", "other"]);
+    let (key, a) = reserve(&worker, &p)?;
+    drop(worker);
+
+    {
+        let mut readings = lab.readings.borrow_mut();
+        readings["claimed"] = json!(["other", "search", "search"]);
+        readings["ids"].as_array_mut().unwrap().reverse();
+        let records = readings["records"].as_array_mut().unwrap();
+        records.push(records[0].clone());
+        records.reverse();
+    }
+    let merged = lab.open()?.tick()?;
+    assert_eq!(merged["result"], "MERGED", "{merged}");
+    assert_eq!(merged["key"], key);
+    let worker = lab.open()?;
+    assert_eq!(worker.tick()?["result"], "IDLE");
+    assert_eq!(worker.tick()?["result"], "IDLE");
+    let db = &worker.primary().ledger;
+    let selection = db.last("intake", string(&p["scope"])?)?;
+    let listing = array(&selection["candidates"])
+        .iter()
+        .find(|c| c["profile"] == "listing")
+        .context("LISTING")?;
+    assert_eq!(listing["impact"], 12);
+    assert_eq!(listing["reason"], "PROCESSED");
+    let outcomes = db.history("follow", &key)?;
+    assert_eq!(array(&outcomes).len(), 1);
+    assert_eq!(outcomes[0]["action"], "OBSERVED");
+    assert_eq!(
+        db.history("usage", &digest(&p))?,
+        json!([
+            {"count":1,"spent":0,"reserved":p["reserve"],"key":key},
+            {"count":1,"spent":20,"reserved":0}
+        ])
+    );
+    assert_eq!(
+        lab.remote()?
+            .requests(string(&a["decision"]["order"]["workId"])?)?,
+        ["createRef", "createPR", "publishStatus", "merge"]
+    );
     Ok(())
 }
 

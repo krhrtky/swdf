@@ -12,7 +12,14 @@ fn standalone_binary_needs_only_git_for_both_local_workflows() -> Result<()> {
         .find(|path| path.is_file())
         .context("git")?;
     let program = temp.path().join("swdf");
-    fs::copy(env!("CARGO_BIN_EXE_swdf"), &program)?;
+    // With fs::copy a concurrent fork can inherit the writer and cause ETXTBSY on Linux.
+    assert!(
+        Command::new("cp")
+            .arg(env!("CARGO_BIN_EXE_swdf"))
+            .arg(&program)
+            .status()?
+            .success()
+    );
     symlink(git.canonicalize()?, temp.path().join("git"))?;
     for multi in [false, true] {
         let mut cmd = Command::new(&program);
@@ -99,5 +106,36 @@ fn inspect_merge_checks_the_candidate_parent_and_the_ordered_merge_tree() -> Res
         assert_eq!(String::from_utf8(output.stderr)?.trim(), reason);
     }
     assert_eq!(run(&["rev-parse", "HEAD"])?, base);
+    Ok(())
+}
+
+#[test]
+fn self_worker_selects_the_most_frequent_cli_failure_without_writing() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let output = Command::new(env!("CARGO_BIN_EXE_swdf"))
+        .current_dir(temp.path())
+        .env_clear()
+        .args(["worker", "--self"])
+        .output()?;
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report: Value = serde_json::from_slice(&output.stdout)?;
+    assert_eq!(report["mode"], "self");
+    let before = &report["before"];
+    assert_eq!(before["controls"], 5);
+    let arguments = before["arguments"].as_u64().context("arguments")?;
+    let input = before["input"].as_u64().context("input")?;
+    assert!(arguments <= 9 && input <= 6);
+    let (result, selected) = match (arguments, input) {
+        (0, 0) => ("IDLE", Value::Null),
+        (a, i) if a >= i => ("SELECT", json!("arguments")),
+        _ => ("SELECT", json!("input")),
+    };
+    assert_eq!(report["result"], result);
+    assert_eq!(report.get("selected"), Some(&selected));
+    assert!(fs::read_dir(temp.path())?.next().is_none());
     Ok(())
 }

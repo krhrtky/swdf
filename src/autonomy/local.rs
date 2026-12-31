@@ -159,26 +159,25 @@ impl Environment for Lab {
     }
 
     fn authorize(&self, p: &Value, s: &Value, request: &Value) -> Result<Value> {
-        let signed = self.snapshot(p)?;
-        let raw = &signed["data"];
-        let selected = super::intake::winner(array(&s["candidates"])).context("DENIED")?;
+        use super::intake::{claims, normalize, validate_snapshot, winner};
+
+        let selected = winner(array(&s["candidates"])).context("DENIED")?;
         let name = string(&selected["profile"])?;
         let site = &self.sites[name];
         let order = &request["order"];
         let profile = &p["profiles"][name];
         let original = authenticate(&site.keys, "source", "snapshot", &s["snapshot"])?;
+        let raw = authenticate(&site.keys, "source", "snapshot", &self.snapshot(p)?)?;
+        let now = site.now.get();
+        validate_snapshot(p, &original, now)?;
+        validate_snapshot(p, &raw, now)?;
+        let rows = normalize(&raw)?;
         ensure!(
-            [
-                "scope",
-                "source",
-                "base",
-                "ids",
-                "records",
-                "claimed",
-                "delegation"
-            ]
-            .iter()
-            .all(|k| original[k] == raw[k])
+            original["base"] == raw["base"]
+                && number(&original["until"]) <= number(&raw["until"])
+                && normalize(&original)? == rows
+                && rows.values().eq(array(&s["rows"]))
+                && claims(&original) == claims(&raw)
                 && raw["base"] == order["base"]
                 && request["delegation"] == digest(p)
                 && request["selectionRef"] == digest(s)
@@ -204,15 +203,14 @@ impl Environment for Lab {
         );
         let mut ranks = Vec::new();
         for (id, rule) in p["profiles"].as_object().context("PROFILES")? {
-            let events: BTreeMap<_, _> = array(&raw["records"])
-                .iter()
+            let events: Vec<_> = rows
+                .values()
                 .filter(|r| r["signal"] == rule["signal"])
-                .map(|r| (string(&r["id"]), r))
-                .map(|(id, r)| Ok((id?, r)))
-                .collect::<Result<_>>()?;
+                .collect();
             let cause = digest(&json!([p["scope"], rule["cause"]]));
-            let parent = ledger.last("unmet", &cause)?;
-            let feedback = !parent.is_null() && parent["profile"] != *id;
+            let goal = &p["goals"][string(&rule["goalId"])?];
+            let (parent, repeated) = super::intake::feedback(&ledger, &cause, id, rule, goal)?;
+            let feedback = !parent.is_null();
             if events.is_empty() && !feedback {
                 continue;
             }
@@ -223,23 +221,23 @@ impl Environment for Lab {
                 .context("DENIED")?;
             let impact = events.len() + usize::from(feedback);
             let first = events
-                .values()
+                .iter()
                 .map(|r| number(&r["at"]))
                 .chain(feedback.then(|| number(&parent["at"])))
                 .min()
                 .context("DENIED")?;
-            let priority = number(&p["goals"][string(&rule["goalId"])?]["priority"]);
+            let priority = number(&goal["priority"]);
+            let sources = events.iter().copied().chain(feedback.then_some(&parent));
             ensure!(
                 item["profile"] == *id
+                    && item["parent"] == parent
+                    && sources.eq(array(&item["sources"]))
                     && item["impact"] == impact
                     && item["priority"] == priority
                     && item["firstSeen"] == first,
                 "DENIED"
             );
             let history = ledger.last("candidate", &id_digest)?;
-            let repeated = feedback
-                && ledger.get("assignment", string(&parent["key"])?)?["decision"]["reason"]
-                    == rule["hypothesis"];
             if repeated
                 || !history.is_null() && history["retry"] != true
                 || array(&raw["claimed"]).contains(&rule["signal"])
@@ -321,6 +319,20 @@ pub fn run_local() -> Result<Value> {
     })?;
     let f = worker.primary();
     let scope = f.auth().scope();
+    for step in &mut steps {
+        let reference = step["selectionRef"]
+            .as_str()
+            .with_context(|| format!("A39 {step}"))?;
+        let candidates = worker.candidate_readiness(reference)?;
+        step["candidates"] = array(&candidates)
+            .iter()
+            .map(|r| {
+                json!({"profile":r["profile"],"rank":r["rank"],"selected":r["selected"],
+                "priority":r["priority"],"impact":r["impact"],"firstSeen":r["firstSeen"],
+                "reason":r["recommendation"]})
+            })
+            .collect();
+    }
     let mut outcomes = Vec::new();
     for w in array(&f.ledger.history("watch", &scope)?) {
         let key = string(&w["key"])?;
@@ -328,8 +340,8 @@ pub fn run_local() -> Result<Value> {
         let ops = lab.remote()?.requests(string(&job["order"]["workId"])?)?;
         let observation = f.ledger.last("follow", key)?;
         let receipt = f.ledger.get("outcome", string(&observation["evidence"])?)?;
-        let selection = f.ledger.get("assignment", key)?["selection"].take();
-        let ranking: Vec<_> = array(&selection["candidates"])
+        let step = steps.iter().find(|s| s["key"] == key).context("A39")?;
+        let ranking: Vec<_> = array(&step["candidates"])
             .iter()
             .map(|c| json!({"profile":c["profile"],"impact":c["impact"],"reason":c["reason"]}))
             .collect();
@@ -340,6 +352,8 @@ pub fn run_local() -> Result<Value> {
         );
         outcomes.push(
             json!({"key":key,"outcome":observation["action"],"operations":ops,"candidates":ranking,
+            "merge":job["merge"],"confirmedAt":w["tracking"]["confirmedAt"],"observedAt":receipt["data"]["at"],
+            "receivedAt":observation["at"],"deadline":w["tracking"]["deadline"],
             "samples":receipt["data"]["samples"],"failures":receipt["data"]["failures"],
             "tree":w["tree"],"proof":job["proofRef"],"audit":job["auditRef"]}),
         );
