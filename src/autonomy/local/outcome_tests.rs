@@ -129,6 +129,89 @@ fn a51_restart_waits_for_the_right_merge_and_counts_replays_once() -> Result<()>
 }
 
 #[test]
+fn a51_scheduled_poll_can_observe_before_a_short_deadline() -> Result<()> {
+    for within in [1, 10] {
+        let lab = Lab::new()?;
+        let (worker, mut p) = lab.setup()?;
+        p["interval"] = 30.into();
+        p["profiles"]["listing"]["observation"]["within"] = within.into();
+        lab.readings.borrow_mut()["claimed"] = json!(["search"]);
+        worker.activate(&lab.sign(&p), &Value::Null)?;
+        let first = worker.tick()?;
+        assert_eq!(first["result"], "MERGED", "{first}");
+        let key = string(&first["key"])?;
+        let db = &worker.primary().ledger;
+        let deadline = number(&db.last("watch", string(&p["scope"])?)?["tracking"]["deadline"]);
+        let next = number(&first["next"]);
+        assert!(next < deadline, "first poll {next}, deadline {deadline}");
+        for site in lab.sites.values() {
+            site.now.set(next);
+        }
+        if within == 10 {
+            lab.reports.borrow_mut().insert(key.into(), json!([]));
+            let waiting = lab.open()?.tick()?;
+            assert_eq!(waiting["result"], "WAIT");
+            let retry = number(&waiting["next"]);
+            assert!(next < retry && retry < deadline);
+            lab.reports.borrow_mut().remove(key);
+            for site in lab.sites.values() {
+                site.now.set(retry);
+            }
+        }
+        assert_eq!(lab.open()?.tick()?["result"], "IDLE");
+        assert_eq!(db.last("follow", key)?["action"], "OBSERVED");
+        assert_eq!(db.last("usage", &digest(&p))?["reserved"], 0);
+    }
+    Ok(())
+}
+
+#[test]
+fn a42_observing_a_merge_cannot_renew_an_expired_wake() -> Result<()> {
+    struct DelayedObserver(Rc<Lab>, u64);
+
+    impl Environment for DelayedObserver {
+        fn snapshot(&self, p: &Value) -> Result<Value> {
+            self.0.snapshot(p)
+        }
+
+        fn authorize(&self, p: &Value, s: &Value, request: &Value) -> Result<Value> {
+            self.0.authorize(p, s, request)
+        }
+
+        fn observe(&self, w: &Value, job: &Value) -> Result<Vec<Value>> {
+            for site in self.0.sites.values() {
+                site.now.set(self.1);
+            }
+            self.0.observe(w, job)
+        }
+
+        fn stopped(&self, job: &Value) -> Result<bool> {
+            self.0.stopped(job)
+        }
+    }
+
+    for at in ["deadline", "at"] {
+        let t = Merged::new(|_, p| p["maxDelay"] = 2.into())?;
+        let mut worker = t.lab.open()?;
+        let db = &worker.primary().ledger;
+        let wake = db.last("wake", string(&t.permit["scope"])?)?;
+        for site in t.lab.sites.values() {
+            site.now.set(number(&wake["next"]));
+        }
+        worker.env = Rc::new(DelayedObserver(t.lab.clone(), number(&wake[at])));
+        let event = worker.tick()?;
+        assert_eq!(event["result"], "HELD", "{at} {event}");
+        assert_eq!(t.lab.open()?.tick()?["result"], "HELD");
+        t.check(&["OBSERVED"], 1)?;
+        assert_eq!(
+            worker.primary().ledger.last("usage", &digest(&t.permit))?["reserved"],
+            0
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn a51_deadline_and_late_success_do_not_clear_an_unobserved_merge() -> Result<()> {
     for silent in [false, true] {
         let t = Merged::new(|_, _| {})?;
@@ -160,7 +243,10 @@ fn a51_deadline_and_late_success_do_not_clear_an_unobserved_merge() -> Result<()
 #[test]
 fn a51_conflicting_timely_reports_suspend_in_both_orders() -> Result<()> {
     for success_first in [false, true] {
-        let t = Merged::new(|_, _| {})?;
+        let t = Merged::new(|lab, p| {
+            only_listing(lab);
+            p["profiles"]["search"]["cause"] = p["profiles"]["listing"]["cause"].clone();
+        })?;
         let (reports, first) = if success_first {
             (json!([t.success, t.unmet()]), "OBSERVED")
         } else {
@@ -172,6 +258,9 @@ fn a51_conflicting_timely_reports_suspend_in_both_orders() -> Result<()> {
         let records = t.check(&[first, "SUSPENDED"], 1)?;
         assert_eq!(array(&records).len(), 2);
         assert!(array(&records).iter().all(|r| r["timing"] == "ON_TIME"));
+        let selection = t.lab.open()?.intake(&t.permit)?;
+        assert!(selection["selected"].is_null());
+        assert_eq!(array(&selection["candidates"]).len(), 1);
     }
     Ok(())
 }
@@ -219,6 +308,49 @@ fn a52_unmet_outcome_proposes_one_alternative_for_the_same_cause() -> Result<()>
         json!([parent])
     );
     assert_eq!(array(&t.check(&["REEVALUATE"], 2)?).len(), 1);
+    Ok(())
+}
+
+#[test]
+fn a52_unmet_outcome_cannot_supply_evidence_for_a_different_goal() -> Result<()> {
+    let t = Merged::new(|lab, p| {
+        only_listing(lab);
+        p["profiles"]["search"]["cause"] = p["profiles"]["listing"]["cause"].clone();
+        p["goals"]["other"] = p["goals"]["navigation"].clone();
+        p["goals"]["other"]["priority"] = 2.into();
+        p["profiles"]["search"]["goalId"] = "other".into();
+    })?;
+    let next = t.tick(t.deadline - 2, json!([t.unmet()]))?;
+    assert_eq!(next["result"], "IDLE", "{next}");
+    t.check(&["REEVALUATE"], 1)?;
+    let worker = t.lab.open()?;
+    let mut updated = t.permit.clone();
+    updated["version"] = 2.into();
+    updated["profiles"]["search"]["goalId"] = "navigation".into();
+    updated["goals"]["navigation"]["version"] = 2.into();
+    worker.activate(&t.lab.sign(&updated), &Value::Null)?;
+    assert_eq!(worker.tick()?["result"], "IDLE");
+    assert!(
+        worker
+            .primary()
+            .ledger
+            .last("usage", &digest(&updated))?
+            .is_null()
+    );
+    updated["version"] = 3.into();
+    updated["goals"] = json!({"renamed":t.permit["goals"]["navigation"]});
+    for profile in ["listing", "search"] {
+        updated["profiles"][profile]["goalId"] = "renamed".into();
+    }
+    worker.activate(&t.lab.sign(&updated), &Value::Null)?;
+    assert_eq!(worker.tick()?["result"], "IDLE");
+    assert!(
+        worker
+            .primary()
+            .ledger
+            .last("usage", &digest(&updated))?
+            .is_null()
+    );
     Ok(())
 }
 

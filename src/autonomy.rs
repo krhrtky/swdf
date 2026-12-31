@@ -26,6 +26,7 @@ fn current(auth: &Authority<'_>, expected: &Value, now: u64) -> Result<Value> {
     let permit = authenticate(auth.keys, "maintainer", "delegation", &envelope)?;
     let id = digest(&permit);
     let schedule = ledger.last("wake", &scope)?;
+    let started = ledger.last("started", &scope)?;
     ensure!(
         expected == &id
             && permit["scope"] == scope
@@ -37,6 +38,7 @@ fn current(auth: &Authority<'_>, expected: &Value, now: u64) -> Result<Value> {
             && number(&permit["issuedAt"]) <= now
             && now < number(&permit["expiresAt"])
             && now >= number(&schedule["at"])
+            && (started["version"] != permit["version"] || now >= number(&started["at"]))
             && now < number(&schedule["deadline"])
             && ledger.get("cancelled", &id)?.is_null()
             && ledger.last("emergency", "all")? != true,
@@ -114,6 +116,8 @@ use std::{collections::BTreeMap, path::Path, rc::Rc, time::Duration};
 
 mod execute;
 mod intake;
+#[cfg(unix)]
+mod maintenance;
 mod outcome;
 mod permit;
 
@@ -327,8 +331,10 @@ impl Worker {
             }
             if job["phase"] == "MERGED" {
                 let deadline = number(&f.auth().gov().get(&a["decision"])?["tracking"]["deadline"]);
-                if deadline > now {
-                    next = next.min(deadline)
+                if result["result"] == "MERGED" && next >= deadline {
+                    next = now;
+                } else if deadline > now {
+                    next = next.min((deadline - 1).max(now + 1));
                 }
             }
         }
@@ -354,9 +360,20 @@ impl Worker {
             if !keep_running(&result) {
                 return Ok(());
             }
-            let now = self.primary().services.now();
-            let pause = number(&result["next"]).saturating_sub(now).max(1);
-            std::thread::sleep(Duration::from_secs(pause))
+            let f = self.primary();
+            let now = f.services.now();
+            let pause =
+                if !time(now) || now < number(&f.ledger.last("wake", &f.auth().scope())?["at"]) {
+                    self.cancel("SCHEDULE")?;
+                    1
+                } else {
+                    result["next"]
+                        .as_u64()
+                        .map_or(1, |next| next.saturating_sub(now))
+                };
+            if pause > 0 {
+                std::thread::sleep(Duration::from_secs(pause));
+            }
         }
     }
 }

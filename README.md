@@ -8,7 +8,7 @@ SWDF は、承認された小さな変更を一件受け取り、Codex が隔離
 
 [本体](src/lib.rs) は外部連携を含めて Rust で実装している。ビルド、ローカルの模擬実行、通常の CI に Node.js と npm は不要。`qualification` と `auto` では [静的検査用イメージ](docs/candidate.md) に Node.js と TypeScript 5.9.3 を用意する。[調停者](src/factory.rs) が[受付](src/order.rs)、[合否と認定期限](src/gate.rs)、[状態遷移・予算・送信権](src/workflow.rs)、[要求の評価](src/requirements.rs)をまとめる。[SQLite 台帳](src/ledger.rs)、[署名](src/integrity.rs)、[独立検証](src/verifier.rs)、[Git](src/candidate_git.rs)、[Docker と Codex CLI](src/runner.rs)、[GitHub REST](src/github_rest.rs) も同じ Rust ライブラリから利用する。
 
-変更できるのは承認済みの既存 TypeScript ファイルにある、互いに独立した純粋な式。複数ファイルを許可するには、ファイルごとの署名・式の位置・検査・変異を含む[プロファイル](docs/candidate.md)を承認する。実際のモデル呼出しと GitHub への書き込みは[導入条件](docs/operation.md)を満たした環境でのみ使う。
+個別承認と事前委任で変更できるのは承認済みの既存 TypeScript ファイルにある、互いに独立した純粋な式。複数ファイルを許可するには、ファイルごとの署名・式の位置・検査・変異を含む[プロファイル](docs/candidate.md)を承認する。この経路での実際のモデル呼出しと GitHub への書き込みは[導入条件](docs/operation.md)を満たした環境でのみ使う。SWDF 自身の CLI には[専用の保守手順](#swdf-自身の-cli-を計測する)がある。
 
 ## 開発環境と変更中の検査
 
@@ -48,6 +48,22 @@ cargo build --locked
 
 仕様例の出力は `"ALLOW_INTENT"`。このコマンドは観測済みのスナップショットを評価するだけで、送信権の発行も通信も行わない。`cargo run --locked -- order` は標準入力に依頼単体の UTF-8 JSON を受け取り、受理できる形式なら整形した JSON を返す。
 
+## SWDF 自身の CLI を計測する
+
+Unix 環境で次を実行すると、不正な UTF-8 を引数や標準入力に渡したときの終了コードと出力を調べる。計測だけなら Codex の呼出しも GitHub への書き込みもない。
+
+```sh
+mise exec -- cargo run --locked -- worker --self
+```
+
+`arguments` は `inspect-merge` の9例、`input` は `order` と `gate` の計6例のうち、期待どおりに拒否できなかった件数。両方が0なら全15例で期待どおりに動作した。`controls` は正常入力や既知の形式エラーを使った対照の件数で、全件通過すると5になる。
+
+**実際の PR 公開とマージを許可する場合のみ**、[ADR 0007 の前提と停止時の対応](docs/adr/0007-self-maintenance.md)を確認して次を実行する。`krhrtky/swdf` の `main` と手元の `HEAD` が一致し、ほかの更新が入らないことが前提。対象は `src/main.rs` の引数解釈と標準入力エラーに関する保守 PR 一件に限る。マージ後に対象版を再ビルドして同じ計測を行う。
+
+```sh
+mise exec -- cargo run --locked -- worker --self --apply "$(git rev-parse HEAD)"
+```
+
 ## SWDF 自身の PR を検査する
 
 このリポジトリの PR では、CI がビルドした SWDF で GitHub の仮マージの親が基点・候補の順になっているかを調べる。候補が基点の直後の1コミットなら、ファイル内容とモードを含む Git ツリーも候補と照合する。同じ検査はローカルでも実行できる。
@@ -69,7 +85,8 @@ mise exec -- cargo run --locked -- worker --local
 | JSON の出力 | 正常時の確認点 |
 |---|---|
 | `cycles` | `listing`、`search` の順で `MERGED`、3巡目は `IDLE`。1件目の `merge` が2件目の `base` に一致 |
-| `observations` | 各件で `OBSERVED`、`failures` は0。ref・PR・status・merge の各操作が1回。選定時の影響件数と除外理由は `candidates` に記録 |
+| `cycles[].candidates` | 1巡目は影響12件の一覧が1位、5件の検索が2位。2巡目は一覧が処理済みで検索が1位。3巡目は両方が `PROCESSED` で `rank` は null。選んだ候補だけ `selected` が true |
+| `observations` | 各件で `OBSERVED`、`failures` は0。ref・PR・status・merge の各操作が1回。各 `merge` で `confirmedAt ≤ observedAt ≤ receivedAt < deadline` が成立 |
 | `usage` | 2件着手、費用40、予約残額0。費用は試験用の単位 |
 
 試験は3巡で終了し、一時リポジトリと台帳を削除する。実運用のスケジュール登録や資格発行は行わない。継続実行と接続先の責務は [運用手順](docs/operation.md#事前委任での起動と停止) に記す。

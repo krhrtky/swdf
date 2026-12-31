@@ -92,7 +92,13 @@ impl Worker {
         }
         self.finish(key, action)?;
         let p = self.permit()?;
-        self.schedule(&p, now, now)
+        if current(&auth, &json!(digest(&p)), now).is_err() {
+            return self.disarm(&p, "SCHEDULE");
+        }
+        if now < number(&db.last("wake", &auth.scope())?["next"]) {
+            self.schedule(&p, now, now)?;
+        }
+        Ok(())
     }
 
     pub(super) fn observe(&self) -> Result<()> {

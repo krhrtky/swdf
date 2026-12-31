@@ -577,7 +577,8 @@ fn a20_running_verifier_cannot_attest_a_replacement_binary() -> Result<()> {
     }
     let dir = tempfile::tempdir()?;
     let copy = dir.path().canonicalize()?.join("review");
-    fs::copy(&exe, &copy)?;
+    // With fs::copy a concurrent fork can inherit the writer and cause ETXTBSY on Linux.
+    assert!(Command::new("cp").arg(&exe).arg(&copy).status()?.success());
     fs::write(copy.with_extension("updated"), "deployment changed")?;
     let test = "demo::validity::a20_running_verifier_cannot_attest_a_replacement_binary";
     let child = Command::new(&copy)

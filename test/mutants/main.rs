@@ -35,8 +35,8 @@ fn inventory(log: &str) -> Result<()> {
         "unexpected exclusions: {ignored:?}"
     );
     ensure!(
-        passed.len() == 141,
-        "expected 141 runtime tests, found {}",
+        passed.len() == 151,
+        "expected 151 runtime tests, found {}",
         passed.len()
     );
     let coverage: HashSet<_> = passed

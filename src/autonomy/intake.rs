@@ -53,9 +53,14 @@ fn describe(mut assessment: Value, id: &str, version: u64, order: &Value) -> Val
 
 fn assessments(p: &Value, selection: &Value, reference: &str) -> Result<Value> {
     let guidance = call("advise", &[json!(principles(p)), json!(false)])?;
-    let rows = array(&selection["candidates"])
-        .iter()
-        .map(|item| {
+    let mut candidates: Vec<_> = array(&selection["candidates"]).iter().collect();
+    candidates.sort_by(|a, b| {
+        (a["reason"] != "PROPOSE", rank(a)).cmp(&(b["reason"] != "PROPOSE", rank(b)))
+    });
+    let rows = candidates
+        .into_iter()
+        .enumerate()
+        .map(|(index, item)| {
             let selected = item["id"] == selection["selected"];
             let issue = match item["reason"].as_str() {
                 Some("PROPOSE") if selected => None,
@@ -90,6 +95,10 @@ fn assessments(p: &Value, selection: &Value, reference: &str) -> Result<Value> {
             row["selectionRef"] = reference.into();
             row["selected"] = selected.into();
             row["recommendation"] = item["reason"].clone();
+            row["rank"] = json!((item["reason"] == "PROPOSE").then_some(index + 1));
+            for field in ["profile", "priority", "impact", "firstSeen"] {
+                row[field] = item[field].clone();
+            }
             Ok(row)
         })
         .collect::<Result<Vec<_>>>()?;
@@ -112,7 +121,30 @@ pub(super) fn winner(candidates: &[Value]) -> Option<&Value> {
         .min_by_key(|c| rank(c))
 }
 
-fn normalize(s: &Value) -> Result<BTreeMap<String, Value>> {
+pub(super) fn validate_snapshot(p: &Value, s: &Value, now: u64) -> Result<()> {
+    ensure!(
+        s["source"] == p["source"]
+            && s["scope"] == p["scope"]
+            && s["delegation"] == digest(p)
+            && s["from"] == p["issuedAt"]
+            && number(&s["from"]) <= number(&s["until"])
+            && number(&s["until"]) <= now
+            && now - number(&s["until"]) < number(&p["freshness"])
+            && s["claimed"].is_array()
+            && array(&s["claimed"]).iter().all(text),
+        "SOURCE"
+    );
+    Ok(())
+}
+
+pub(super) fn claims(s: &Value) -> BTreeSet<&str> {
+    array(&s["claimed"])
+        .iter()
+        .filter_map(Value::as_str)
+        .collect()
+}
+
+pub(super) fn normalize(s: &Value) -> Result<BTreeMap<String, Value>> {
     let expected = s["ids"].as_array().context("MANIFEST")?;
     let ids: BTreeSet<_> = expected.iter().map(string).collect::<Result<_>>()?;
     let mut rows = BTreeMap::new();
@@ -148,6 +180,42 @@ fn principles(p: &Value) -> Vec<Value> {
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_else(|| vec![p["principle"].clone()])
+}
+
+pub(super) fn feedback(
+    ledger: &crate::ledger::Ledger,
+    cause: &str,
+    profile: &str,
+    rule: &Value,
+    goal: &Value,
+) -> Result<(Value, bool)> {
+    let history = ledger.history("unmet", cause)?;
+    let mut parent = Value::Null;
+    for event in array(&history).iter().rev() {
+        let key = string(&event["key"])?;
+        if ledger.last("follow", key)? != *event {
+            continue;
+        }
+        let prior = ledger.get("assignment", key)?;
+        let selected = array(&prior["selection"]["candidates"])
+            .iter()
+            .find(|item| item["id"] == prior["decision"]["id"])
+            .context("SELECTION")?;
+        let dependency = array(&selected["experiment"]["proposal"]["dependencies"])
+            .iter()
+            .find(|item| item["kind"] == "goal")
+            .context("GOALS")?;
+        if dependency["id"] != rule["goalId"] || prior["goal"] != *goal {
+            continue;
+        }
+        if parent.is_null() && event["profile"] != profile {
+            parent = event.clone();
+        }
+        if prior["decision"]["reason"] == rule["hypothesis"] {
+            return Ok((parent, true));
+        }
+    }
+    Ok((parent, false))
 }
 
 fn proposal(spec: &Value, p: &Value, order: &Value, candidate: &Value, now: u64) -> Result<Value> {
@@ -206,18 +274,7 @@ impl Worker {
         let s = authenticate(&f.keys, "source", "snapshot", &signed)?;
         let now = f.services.now();
         let base = crate::github::oid(&s["base"])?;
-        ensure!(
-            s["source"] == p["source"]
-                && s["scope"] == p["scope"]
-                && s["delegation"] == digest(p)
-                && s["from"] == p["issuedAt"]
-                && number(&s["from"]) <= number(&s["until"])
-                && number(&s["until"]) <= now
-                && now - number(&s["until"]) < number(&p["freshness"])
-                && s["claimed"].is_array()
-                && array(&s["claimed"]).iter().all(text),
-            "SOURCE"
-        );
+        validate_snapshot(p, &s, now)?;
         let normalized = normalize(&s);
         if normalized.is_err() {
             let mut seen = BTreeSet::new();
@@ -264,14 +321,9 @@ impl Worker {
         let profiles = p["profiles"].as_object().context("PROFILES")?;
         for (name, spec) in profiles {
             let target = self.factory(name)?;
-            let links = f
-                .ledger
-                .last("unmet", &digest(&json!([scope, spec["cause"]])))?;
-            let parent = if links["profile"] != *name {
-                links
-            } else {
-                Value::Null
-            };
+            let goal = &p["goals"][string(&spec["goalId"])?];
+            let cause = digest(&json!([scope, spec["cause"]]));
+            let (parent, repeated) = feedback(&f.ledger, &cause, name, spec, goal)?;
             let mut sources: Vec<Value> = rows
                 .values()
                 .filter(|r| r["signal"] == spec["signal"])
@@ -298,12 +350,7 @@ impl Worker {
                 .map(|r| number(&r["at"]))
                 .min()
                 .context("OBSERVATION")?;
-            let goal = &p["goals"][string(&spec["goalId"])?];
-            let cause = digest(&json!([scope, spec["cause"]]));
             let mut proof = Value::Null;
-            let repeated = !parent.is_null()
-                && f.ledger.get("assignment", string(&parent["key"])?)?["decision"]["reason"]
-                    == spec["hypothesis"];
             let reason = if repeated || !history.is_null() && history["retry"] != true {
                 "PROCESSED"
             } else if array(&s["claimed"]).contains(&spec["signal"]) {
@@ -371,7 +418,7 @@ impl Worker {
                 && latest["selected"] == s["selected"]
                 && latest["rows"] == s["rows"]
                 && latest["candidates"] == s["candidates"]
-                && latest["snapshot"]["data"]["claimed"] == s["snapshot"]["data"]["claimed"],
+                && claims(&latest["snapshot"]["data"]) == claims(&s["snapshot"]["data"]),
             "STALE_SELECTION"
         );
         Ok(())
