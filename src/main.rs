@@ -27,6 +27,12 @@ fn run() -> Result<Value> {
         ["worker", "--self"] => swdf::autonomy::Worker::maintain_self(None),
         #[cfg(unix)]
         ["worker", "--self", "--apply", base] => swdf::autonomy::Worker::maintain_self(Some(base)),
+        #[cfg(unix)]
+        ["worker", "--profile", path] => swdf::autonomy::Worker::run_profile(Path::new(path), None),
+        #[cfg(unix)]
+        ["worker", "--profile", path, "--apply", base] => {
+            swdf::autonomy::Worker::run_profile(Path::new(path), Some(base))
+        }
         ["demo"] => swdf::demo::run(false),
         ["demo", "--multi"] => swdf::demo::run(true),
         ["demo", ..] => bail!("usage: swdf demo [--multi]"),
@@ -41,7 +47,7 @@ fn run() -> Result<Value> {
             swdf::candidate::static_check::run(&serde_json::from_str(&read_input()?)?)
         }
         _ => bail!(
-            "usage: swdf gate | order | execute | static-check | worker --local | worker --self [--apply BASE] | demo [--multi] | inspect-merge BASE HEAD MERGE"
+            "usage: swdf gate | order | execute | static-check | worker --local | worker --profile FILE [--apply BASE] | worker --self [--apply BASE] | demo [--multi] | inspect-merge BASE HEAD MERGE"
         ),
     }
 }

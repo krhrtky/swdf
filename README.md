@@ -8,7 +8,7 @@ SWDF は、承認された小さな変更を一件受け取り、Codex が隔離
 
 [本体](src/lib.rs) は外部連携を含めて Rust で実装している。ビルド、ローカルの模擬実行、通常の CI に Node.js と npm は不要。`qualification` と `auto` では [静的検査用イメージ](docs/candidate.md) に Node.js と TypeScript 5.9.3 を用意する。[調停者](src/factory.rs) が[受付](src/order.rs)、[合否と認定期限](src/gate.rs)、[状態遷移・予算・送信権](src/workflow.rs)、[要求の評価](src/requirements.rs)をまとめる。[SQLite 台帳](src/ledger.rs)、[署名](src/integrity.rs)、[独立検証](src/verifier.rs)、[Git](src/candidate_git.rs)、[Docker と Codex CLI](src/runner.rs)、[GitHub REST](src/github_rest.rs) も同じ Rust ライブラリから利用する。
 
-個別承認と事前委任で変更できるのは承認済みの既存 TypeScript ファイルにある、互いに独立した純粋な式。複数ファイルを許可するには、ファイルごとの署名・式の位置・検査・変異を含む[プロファイル](docs/candidate.md)を承認する。この経路での実際のモデル呼出しと GitHub への書き込みは[導入条件](docs/operation.md)を満たした環境でのみ使う。SWDF 自身の CLI には[専用の保守手順](#swdf-自身の-cli-を計測する)がある。
+個別承認と事前委任で変更できるのは承認済みの既存 TypeScript ファイルにある、互いに独立した純粋な式。複数ファイルを許可するには、ファイルごとの署名・式の位置・検査・変異を含む[プロファイル](docs/candidate.md)を承認する。この経路での実際のモデル呼出しと GitHub への書き込みは[導入条件](docs/operation.md)を満たした環境でのみ使う。[Rust リポジトリの保守](#rust-リポジトリを保守する)には、対象と計測方法を明示した別のプロファイルを使う。SWDF 自身も同じ手順で保守する。
 
 ## 開発環境と変更中の検査
 
@@ -48,17 +48,66 @@ cargo build --locked
 
 仕様例の出力は `"ALLOW_INTENT"`。このコマンドは観測済みのスナップショットを評価するだけで、送信権の発行も通信も行わない。`cargo run --locked -- order` は標準入力に依頼単体の UTF-8 JSON を受け取り、受理できる形式なら整形した JSON を返す。
 
-## SWDF 自身の CLI を計測する
+## Rust リポジトリを保守する
 
-Unix 環境で次を実行すると、不正な UTF-8 を引数や標準入力に渡したときの終了コードと出力を調べる。計測だけなら Codex の呼出しも GitHub への書き込みもない。
+`worker --profile` は、指定した Cargo パッケージを Clippy で調べ、実行結果を保ちながら改善できる一か所を選ぶ。SWDF 自身を対象にするときも、他の Rust リポジトリと同じワーカーに [JSON プロファイル](examples/rust/swdf.json)を渡す。
+
+**信頼できる基点とプロファイルを選ぶ。** 探索だけでも対象の Rust コードをホスト上でビルド・実行する。Unix 環境で Git、Clippy とオフラインでビルドできる依存一式を用意し、変更のない作業ツリーのルートから実行する。
+
+### 改善箇所を探す
+
+SWDF での実行例を示す。ローカルの `HEAD` を一時ディレクトリにクローンし、Cargo をオフラインで使う。探索時は Codex を呼び出さず、GitHub に書き込まない。
+
+```sh
+mise exec -- cargo run --locked --offline -- worker --profile examples/rust/swdf.json
+```
+
+[探索処理](src/autonomy/maintenance/repository.rs)はパッケージのライブラリとバイナリを調べ、許可ファイル内の一か所を置換できる診断を抽出する。SWDF の設定では `lazyJsonLookups` を有効にし、`demo` と `demo --multi` を各1回実行して JSON の参照を[計測する](src/autonomy/maintenance/profile.rs)。例えば `unwrap_or(&data["key"])` は値がある場合も既定値を参照する。`unwrap_or_else(|| &data["key"])` にすると、値がない場合だけ参照する。
+
+| 出力 | 読み方 |
+|---|---|
+| `result` | `SELECT` なら `selected` が今回の候補。適格な候補がなければ `IDLE`。計測できなければエラーで停止 |
+| `base`、`profile` | 探索したコミット SHA と、読み込んだプロファイルのダイジェスト |
+| `before.sites`、`before.profile.counters` | 同じ順序で参照箇所と実測値を記録。`some` は既に値があった回数、`fallback` は既定値を評価した回数 |
+| `before.ranking` | 省ける評価回数 `avoidable` が多い順。同数ならファイル名、位置、lint 名で決まる識別子の昇順。省ける回数が0の参照は除外し、ほかの適格な修正案は0として扱う |
+
+### 他の Rust リポジトリで使う
+
+ビルド済みの `swdf` を使い、対象リポジトリのルートで `swdf worker --profile <プロファイルのパス>` を実行する。[設定例](examples/rust/swdf.json)の各項目を対象に合わせる。[設定の検査](src/autonomy/maintenance/config.rs)も参照。
+
+| 項目 | 指定内容 |
+|---|---|
+| `package`、`binary` | Cargo のパッケージ名と、計測時に実行するバイナリ名 |
+| `files` | 変更を許可する `src/` 配下の既存 `.rs` ファイルをリポジトリ相対パスで一つずつ列挙。重複、シンボリックリンク、`tests/` 配下、`tests.rs`、`*_tests.rs` は許可しない |
+| `workloads` | 実行例を1〜16件。各例に引数配列 `args` と比較対象の JSON Pointer 配列 `fields` を指定。ワーカーは各例で `binary` を実行 |
+| `lazyJsonLookups` | 省略時は `false`。`true` にすると、型が `serde_json::Value` と確認できる既定値の参照を遅延させる修正も候補に加える |
+| `github` | `repo` に `owner/repository`、`id` に数値のリポジトリ ID、`branch` に既定ブランチ、`workflow` に数値のワークフロー ID、`path` に `.github/workflows/` 配下のファイルのパス、`job` に検査ジョブ名を指定 |
+
+`fields` が空なら、空でない標準出力全体をバイト単位で比較する。指定した場合、標準出力の JSON からすべての項目を取得でき、どの値も `null` でないことが必要になる。各実行例は正常終了し、計測用の出力を除き標準エラーが空でなければならない。SWDF の例は `/phase`、`/attempt`、`/events`、`/key`、`/reports`、`/mutations` を比較し、実行ごとに変わるコミット SHA などを除いている。
+
+### 保守 PR 一件の公開とマージを許可する
+
+**`--apply` を指定すると実際に GitHub へ書き込む。** [ADR 0007 の前提と停止時の対応](docs/adr/0007-self-maintenance.md)を確認し、手元の `HEAD` と対象ブランチの先端が一致し、並行更新がない状態で実行する。SWDF の例では `krhrtky/swdf` の `main` が対象になる。
+
+```sh
+mise exec -- cargo run --locked --offline -- worker --profile examples/rust/swdf.json --apply "$(git rev-parse HEAD)"
+```
+
+指定した基点で再び探索し、一位の候補を一件だけ修正する。`MachineApplicable` の候補には Clippy の提案を直接適用する。`clippy::or_fun_call` は副作用のない JSON 参照の遅延に限り、Codex が返す置換内容と Clippy の提案の一致を求める。
+
+候補を再計測し、対象パッケージで `cargo clippy --all-targets` と `cargo test` を通過したら PR を公開する。候補ブランチの `push` と `pull_request` の両方で CI の成功を確認する。仮マージと実際のマージの親・ツリーをそれぞれ照合し、反映版の再計測が候補と一致すると `OBSERVED` を返す。`next` は残った候補の一位で、候補がなければ `null`。一回の適用で次の PR は作成しない。処理の記録は `target/swdf-worker/<base>.jsonl` に残る。
+
+### SWDF 自身の CLI を計測する
+
+従来の `worker --self` は、SWDF の CLI に不正な UTF-8 を渡す固定例との互換性のために残している。`worker --profile` の選定や計測にはこの固定例を使わない。
 
 ```sh
 mise exec -- cargo run --locked -- worker --self
 ```
 
-`arguments` は `inspect-merge` の9例、`input` は `order` と `gate` の計6例のうち、期待どおりに拒否できなかった件数。両方が0なら全15例で期待どおりに動作した。`controls` は正常入力や既知の形式エラーを使った対照の件数で、全件通過すると5になる。
+`before.arguments` は `inspect-merge` の9例、`before.input` は `order` と `gate` の計6例のうち、期待どおりに拒否できなかった件数。`before.controls` は対照5件の成功数。失敗件数が多い方を選び、同数で1件以上なら `arguments` を優先する。両方が0なら `IDLE` を返す。
 
-**実際の PR 公開とマージを許可する場合のみ**、[ADR 0007 の前提と停止時の対応](docs/adr/0007-self-maintenance.md)を確認して次を実行する。`krhrtky/swdf` の `main` と手元の `HEAD` が一致し、ほかの更新が入らないことが前提。対象は `src/main.rs` の引数解釈と標準入力エラーに関する保守 PR 一件に限る。マージ後に対象版を再ビルドして同じ計測を行う。
+この固定例に対して `src/main.rs` の修正と実際の PR 公開・マージを許可する場合だけ、従来の適用コマンドを使う。
 
 ```sh
 mise exec -- cargo run --locked -- worker --self --apply "$(git rev-parse HEAD)"
