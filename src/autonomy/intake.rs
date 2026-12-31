@@ -404,7 +404,7 @@ impl Worker {
             items.push(c);
         }
         items.sort_by_key(|c| c["id"].as_str().unwrap_or_default().to_owned());
-        let selected = winner(&items).map(|c| &c["id"]);
+        let selected = product::ranked(&items)?.first().map(|c| &c["id"]);
         Ok(
             json!({"delegation":digest(p),"base":base,"until":s["until"],"snapshot":signed,
             "rows":rows.into_values().collect::<Vec<_>>(),"candidates":items,"selected":selected}),

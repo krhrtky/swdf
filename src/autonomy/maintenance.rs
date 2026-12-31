@@ -17,6 +17,8 @@ use std::{
 };
 
 mod config;
+mod execution;
+use super::product;
 use config::{RustProfile, Target};
 mod github;
 mod plan;
@@ -219,172 +221,24 @@ impl Work {
         }
     }
 
-    fn measure(&self, dir: &Path, config: &RustProfile, before: &Value) -> Result<Value> {
+    fn replay(&self, dir: &Path, config: &RustProfile, before: &Value) -> Result<Value> {
+        match self {
+            Self::Cli(_) => build(dir),
+            Self::Repository(survey) => survey.replay(dir, config, before),
+        }
+    }
+
+    fn measure(&self, dir: &Path, config: &RustProfile, before: &Value) -> Result<(Value, Value)> {
         match self {
             Self::Cli(issue) => {
                 let measured = build(dir)?;
                 fixed(*issue, before, &measured)?;
-                Ok(measured)
+                let next = json!(select(&measured)?.map(Issue::key));
+                Ok((measured, next))
             }
             Self::Repository(survey) => survey.measure(dir, config, before),
         }
     }
-}
-
-fn apply(
-    dir: &Path,
-    base: &str,
-    config: &RustProfile,
-    work: &Work,
-    before: &Value,
-    log: &mut File,
-) -> Result<Value> {
-    let target = &config.github;
-    let (file, title) = match work {
-        Work::Cli(issue) => (SOURCE, issue.title().to_owned()),
-        Work::Repository(survey) => (survey.file(), survey.title()),
-    };
-    cargo(dir, &["fmt", "--package", &config.package, "--", "--check"])?;
-    let source = dir.join(file);
-    let original = fs::read_to_string(&source)?;
-    let candidate = match work {
-        Work::Cli(issue) => repair::implement(&original, *issue)?,
-        Work::Repository(survey) => survey.implement(&original)?,
-    };
-    fs::write(&source, candidate)?;
-    cargo(dir, &["fmt", "--package", &config.package])?;
-    ensure!(
-        git(dir, &["diff", "--name-only", base], None)? == format!("{file}\n"),
-        "SCOPE"
-    );
-    git(dir, &["add", "--", file], None)?;
-    ensure!(
-        git(dir, &["diff", "--cached", "--name-status", base], None)? == format!("M\t{file}\n")
-            && git(dir, &["diff", "--cached", "--summary", base], None)?.is_empty(),
-        "SCOPE"
-    );
-    git(dir, &["commit", "-m", &title], None)?;
-    let head = revision(dir, "HEAD")?;
-    let tree = revision(dir, "HEAD^{tree}")?;
-    ensure!(
-        git(dir, &["show", "-s", "--format=%P", &head], None)?.trim() == base,
-        "PARENT"
-    );
-    record(
-        log,
-        "IMPLEMENTED",
-        &json!({"head":head,"tree":tree,"file":file}),
-    )?;
-    let measured = work.measure(dir, config, before)?;
-    cargo(
-        dir,
-        &[
-            "clippy",
-            "--locked",
-            "-p",
-            &config.package,
-            "--all-targets",
-            "--",
-            "-D",
-            "warnings",
-        ],
-    )?;
-    cargo(
-        dir,
-        &[
-            "test",
-            "--locked",
-            "-p",
-            &config.package,
-            "--",
-            "--test-threads=4",
-        ],
-    )?;
-    ensure!(
-        git(dir, &["status", "--porcelain"], None)?.is_empty(),
-        "DIRTY_CANDIDATE"
-    );
-    record(log, "VERIFIED", &measured)?;
-
-    let mode = match work {
-        Work::Cli(_) => "self",
-        Work::Repository(_) => "worker",
-    };
-    let branch = format!("swdf/{mode}-{base}");
-    let reference = format!("refs/heads/{branch}");
-    github::preflight(target, base)?;
-    record(log, "PUSH", &json!({"branch":branch,"head":head}))?;
-    transfer(
-        dir,
-        &[
-            "push",
-            &format!("--force-with-lease={reference}:"),
-            &target.remote(),
-            &format!("{head}:{reference}"),
-        ],
-    )?;
-    let description = match work {
-        Work::Cli(issue) => format!(
-            "SWDF の自己保守ワーカーが CLI の不正な UTF-8 入力を計測し、失敗件数が最も多い `{}` を選定しました。\n\n| 条件 | 修正前の失敗 | 候補の失敗 |\n|---|---:|---:|\n| 引数（9例） | {} | {} |\n| 標準入力（6例） | {} | {} |",
-            issue.key(),
-            before["arguments"],
-            measured["arguments"],
-            before["input"],
-            measured["input"]
-        ),
-        Work::Repository(survey) => survey.description(before, &measured),
-    };
-    let body = format!(
-        "{description}\n\n変更対象は `{file}` のみです。\n\n基点 `{base}`\n\n候補 `{head}`\n\nPR と push の CI に合格し、仮マージを照合した後にマージし、反映されたコミットを再計測します。"
-    );
-    record(log, "OPEN_PR", &json!({"branch":branch}))?;
-    let pr = github::open(target, &branch, &head, &title, &body)?;
-    record(log, "PR_CREATED", &json!({"pr":pr,"head":head}))?;
-    let (preview, ci, job) = wait_for_ci(dir, target, pr, &branch, base, &head)?;
-    record(
-        log,
-        "CI_PASSED",
-        &json!({"pr":pr,"preview":preview,"head":head,"run":ci,"job":job}),
-    )?;
-    record(
-        log,
-        "MERGE",
-        &json!({"pr":pr,"preview":preview,"head":head}),
-    )?;
-    let merge = github::merge(target, pr, &head)?;
-    record(log, "MERGE_RESPONSE", &json!({"pr":pr,"merge":merge}))?;
-    let sent = Instant::now();
-    while !github::confirmed(target, pr, base, &head, &merge)?
-        || !verify_merge(
-            dir,
-            target,
-            &format!("refs/heads/{}", target.branch),
-            base,
-            &head,
-            &merge,
-        )?
-    {
-        ensure!(
-            sent.elapsed() < Duration::from_secs(60),
-            "MERGE_UNCONFIRMED"
-        );
-        sleep(Duration::from_secs(3));
-    }
-    record(log, "MERGED", &json!({"merge":merge,"tree":tree}))?;
-    checkout(dir, &merge)?;
-    cargo(dir, &["clean", "-p", &config.package])?;
-    let after = work.measure(dir, config, before)?;
-    record(log, "MEASURED", &after)?;
-    ensure!(after == measured, "POST_MERGE_REGRESSION");
-    let next = match work {
-        Work::Cli(_) => json!(select(&after)?.map(Issue::key)),
-        Work::Repository(_) => after["next"].clone(),
-    };
-    Ok(
-        json!({"mode":mode,"repo":target.repo,"result":"OBSERVED","selected":work.name(),"base":base,
-        "head":head,"tree":tree,"pr":pr,"ci":ci,"merge":merge,"before":before,"after":after,
-        "next":next}),
-    )
 }
 
 impl Worker {
@@ -397,26 +251,21 @@ impl Worker {
                 "result":if selected.is_some() {"SELECT"} else {"IDLE"}}),
             );
         };
-        Self::maintain(
-            base,
-            include_bytes!("../../examples/rust/swdf.json"),
-            true,
-            true,
-        )
+        let bytes = include_bytes!("../../examples/rust/swdf.json");
+        Self::maintain(base, bytes, RustProfile::parse(bytes)?, true, true)
     }
 
     pub fn run_profile(path: &Path, approved: Option<&str>) -> Result<Value> {
-        let head = revision(&env::current_dir()?, "HEAD")?;
-        Self::maintain(
-            approved.unwrap_or(&head),
-            &fs::read(path)?,
-            false,
-            approved.is_some(),
-        )
+        config::route(None, path, approved)
     }
 
-    fn maintain(base: &str, bytes: &[u8], legacy: bool, execute: bool) -> Result<Value> {
-        let config = RustProfile::parse(bytes)?;
+    fn maintain(
+        base: &str,
+        bytes: &[u8],
+        config: RustProfile,
+        legacy: bool,
+        execute: bool,
+    ) -> Result<Value> {
         let profile = crate::digest(&serde_json::from_slice(bytes)?);
         let target = &config.github;
         let mode = if legacy { "self" } else { "worker" };
@@ -442,29 +291,88 @@ impl Worker {
             let (survey, before) = repository::Survey::discover(&dir, &config)?;
             (survey.map(Work::Repository), before)
         };
-        let Some(work) = work else {
-            return Ok(
-                json!({"mode":mode,"repo":target.repo,"profile":profile,"result":"IDLE","before":before,"base":base}),
-            );
+        let selection = if legacy {
+            let candidates = work.iter().map(|w| {
+                let id = w.name();
+                json!({"id":id,"issue":id,"priority":1,"impact":before[&id],"firstSeen":0,"reason":"PROPOSE"})
+            }).collect::<Vec<_>>();
+            json!({"base":base,"profile":profile,"candidates":candidates,"selected":work.as_ref().map(Work::name)})
+        } else {
+            json!({"base":base,"profile":profile,"candidates":before["candidates"],"selected":before["selected"],"measurement":crate::digest(&before)})
         };
-        let selection = json!({"mode":mode,"repo":target.repo,"profile":profile,"result":"SELECT","selected":work.name(),"before":before,"base":base});
-        if !execute {
-            return Ok(selection);
+        let mut report =
+            json!({"mode":mode,"repo":target.repo,"profile":profile,"before":before,"base":base});
+        let result = product::dispatch(
+            &selection,
+            || {
+                if !execute || work.is_none() {
+                    return Ok(None);
+                }
+                let logs = PathBuf::from(format!("target/swdf-{mode}"));
+                fs::create_dir_all(&logs)?;
+                let db = crate::ledger::Ledger::open(&logs.join("ledger.sqlite"))?;
+                let scope = format!("{}/{}", target.id, target.branch);
+                let log = db.atomic(|| {
+                    execution::ensure_observed(&db, &scope, now()?)?;
+                    ensure!(db.active(&scope)?.is_null(), "BUSY");
+                    db.append("intake", &scope, &selection)?;
+                    File::create_new(logs.join(format!("{base}.jsonl"))).context("RUN_EXISTS")
+                })?;
+                Ok(Some((db, log)))
+            },
+            |candidate, reference, intake| {
+                let work = work.as_ref().context("SELECTION")?;
+                ensure!(candidate["issue"] == work.name(), "SELECTION");
+                report["selected"] = json!(work.name());
+                report["selectionRef"] = json!(reference);
+                report["result"] = json!("SELECT");
+                let Some((db, mut log)) = intake else {
+                    return Ok(report.clone());
+                };
+                record(&mut log, "SELECT", &report)?;
+                let run = execution::Run {
+                    dir: &dir,
+                    config: &config,
+                    work,
+                    before: &before,
+                    log: &mut log,
+                    db: &db,
+                    base,
+                    branch: format!("swdf/{mode}-{base}"),
+                };
+                match run.execute(&selection, report.clone()) {
+                    Ok(value) => {
+                        record(&mut log, "OBSERVED", &value)?;
+                        Ok(value)
+                    }
+                    Err(error) => {
+                        let key = format!("{}/{reference}", target.id);
+                        let job = db.load(&key)?;
+                        let follow = db.last("follow", &key)?;
+                        let stage = if !job["pending"].is_null() {
+                            "RECONCILE"
+                        } else if job["phase"] == "MERGED" {
+                            follow["action"].as_str().unwrap_or("UNVERIFIED")
+                        } else {
+                            "HELD"
+                        };
+                        record(
+                            &mut log,
+                            stage,
+                            &json!({"reason":error.to_string(),"key":key,
+                            "phase":job["phase"],"pending":job["pending"],"merge":job["merge"]}),
+                        )?;
+                        Err(error)
+                    }
+                }
+            },
+        )?;
+        if result["result"] == "IDLE" {
+            report["result"] = json!("IDLE");
+            report["selectionRef"] = result["selectionRef"].clone();
+            return Ok(report);
         }
-        let logs = PathBuf::from(format!("target/swdf-{mode}"));
-        fs::create_dir_all(&logs)?;
-        let mut log = File::create_new(logs.join(format!("{base}.jsonl"))).context("RUN_EXISTS")?;
-        record(&mut log, "SELECT", &selection)?;
-        match apply(&dir, base, &config, &work, &before, &mut log) {
-            Ok(report) => {
-                record(&mut log, "OBSERVED", &report)?;
-                Ok(report)
-            }
-            Err(error) => {
-                record(&mut log, "HELD", &json!({"reason":error.to_string()}))?;
-                Err(error)
-            }
-        }
+        Ok(result)
     }
 }
 

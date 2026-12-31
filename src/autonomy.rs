@@ -120,6 +120,7 @@ mod intake;
 mod maintenance;
 mod outcome;
 mod permit;
+pub(crate) mod product;
 
 /// Protected host interfaces. The signing service independently checks the source,
 /// policy, selected order and plan before returning either signed decision.
@@ -240,7 +241,7 @@ impl Worker {
     }
 
     pub fn tick(&self) -> Result<Value> {
-        self.tick_scoped(true)
+        self.tick_scoped(true, None)
     }
 
     pub fn tick_with_individual(
@@ -262,7 +263,7 @@ impl Worker {
         let poll = || individual.poll_individual(interval, expires_at, stopped);
         let (individual, delegated) = if f.ledger.last("slot", &scope)?["key"].is_null() {
             let individual = poll();
-            let delegated = self.tick_scoped(individual.is_ok());
+            let delegated = self.tick_scoped(individual.is_ok(), None);
             (individual?, delegated?)
         } else {
             let delegated = self.tick();
@@ -277,7 +278,7 @@ impl Worker {
         Ok(json!({"individual":individual,"delegation":delegated,"next":next}))
     }
 
-    fn tick_scoped(&self, allow_selection: bool) -> Result<Value> {
+    fn tick_scoped(&self, allow_selection: bool, expected: Option<&str>) -> Result<Value> {
         let f = self.primary();
         // A separate database holds the process lock so network calls never block a revocation.
         let vault = Path::new(string(&f.config["runtime"]["vault"])?);
@@ -292,6 +293,9 @@ impl Worker {
             return Err(e.into());
         }
         let p = self.permit()?;
+        if let Some(id) = expected {
+            ensure!(digest(&p) == id, "STALE_DELEGATION");
+        }
         let scope = f.auth().scope();
         let start = f.services.now();
         let scheduled = f.ledger.atomic(|| {

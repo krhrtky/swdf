@@ -1,40 +1,5 @@
 use super::*;
 
-fn classify(w: &Value, r: &Value) -> Result<Option<Value>> {
-    if r["key"] != w["key"] || r["merge"] != w["tracking"]["merge"] {
-        return Ok(None);
-    }
-    let mut row = r.clone();
-    if r["missed"] == true || r["guardViolation"] == true || r["unauthorized"] == true {
-        row["missed"] = true.into();
-        return Ok(Some(row));
-    }
-    let obs = &w["observation"];
-    let goal = &w["goal"];
-    if r["tree"] != w["tree"]
-        || r["plan"] != digest(w)
-        || r["metric"] != goal["metric"]
-        || r["unit"] != goal["unit"]
-        || r["denominator"] != goal["denominator"]
-        || r["period"] != goal["period"]
-        || r["missed"] != false
-        || r["guardViolation"] != false
-        || r["unauthorized"] != false
-        || !text(&r["evidence"])
-        || !positive(&r["at"])
-        || !positive(&r["samples"])
-        || number(&r["samples"]) < number(&obs["minimum"])
-        || r["failures"]
-            .as_u64()
-            .is_none_or(|n| n > number(&r["samples"]))
-        || (obs["kind"] == "usage" && (r["deployed"] != r["merge"] || !text(&r["usageEvidence"])))
-    {
-        return Ok(None);
-    }
-    row["met"] = (r["failures"] == 0).into();
-    Ok(Some(row))
-}
-
 impl Worker {
     fn record_result(&self, w: &Value, envelope: &Value) -> Result<()> {
         let key = string(&w["key"])?;
@@ -45,7 +10,7 @@ impl Worker {
             ..f.auth()
         };
         let r = authenticate(&f.keys, "observer", "outcome", envelope)?;
-        let Some(row) = classify(w, &r)? else {
+        let Some(row) = product::classify(w, &r)? else {
             return db.append("rejectedObservation", key, envelope);
         };
         let id = digest(&json!([key, r["id"]]));
@@ -55,18 +20,7 @@ impl Worker {
         }
         let now = f.services.now();
         let old = db.last("follow", key)?;
-        let mut action = if row["missed"] == true || !prior.is_null() || !text(&r["id"]) {
-            "SUSPENDED"
-        } else if now >= number(&w["tracking"]["deadline"])
-            || number(&row["at"]) > now
-            || number(&row["at"]) < number(&w["tracking"]["confirmedAt"])
-        {
-            "UNVERIFIED"
-        } else if row["met"] == true {
-            "OBSERVED"
-        } else {
-            "REEVALUATE"
-        };
+        let mut action = product::outcome(w, &row, !prior.is_null(), now);
         if prior.is_null() {
             db.put("outcome", &id, envelope)?;
         } else {
@@ -107,12 +61,7 @@ impl Worker {
         for w in array(&f.ledger.history("watch", &f.auth().scope())?) {
             let key = string(&w["key"])?;
             let job = f.ledger.load(key)?;
-            ensure!(
-                job["phase"] == "MERGED"
-                    && job["merge"] == w["tracking"]["merge"]
-                    && job["candidate"]["tree"] == w["tree"],
-                "MERGE"
-            );
+            product::check_merge(w, &job)?;
             match self.env.observe(w, &job) {
                 Ok(reports) => {
                     for report in reports {

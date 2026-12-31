@@ -1,5 +1,6 @@
 use crate::{
     authority::{Authority, contradiction},
+    autonomy::product,
     call,
     candidate::Candidate,
     digest,
@@ -112,6 +113,28 @@ fn extend(value: &Value, fields: Value) -> Value {
         .expect("internal record")
         .extend(fields.as_object().expect("internal fields").clone());
     data
+}
+
+impl product::Job for &Factory {
+    fn ledger(&self) -> &Ledger {
+        &self.ledger
+    }
+
+    fn build(&mut self, job: &Value) -> Result<Value> {
+        Factory::build(self, job, &json!([]), &json!({}))
+    }
+
+    fn verify(&mut self, job: &Value) -> Result<Value> {
+        Factory::verify(self, job)
+    }
+
+    fn publish(&mut self, job: &Value) -> Result<Value> {
+        Factory::publish(self, job)
+    }
+
+    fn observe(&mut self, job: &Value) -> Result<Value> {
+        Factory::observe(self, job, false)
+    }
 }
 
 impl Factory {
@@ -908,23 +931,8 @@ impl Factory {
     }
 
     pub fn drive(&self, start: &Value) -> Result<Value> {
-        let mut job = start.clone();
-        while self.ledger.current(&job)? {
-            let step = call("workflow.step", std::slice::from_ref(&job))?;
-            let next = match step.as_str() {
-                Some("OBSERVE") => self.observe(&job, false)?,
-                Some("BUILD") => self.build(&job, &json!([]), &json!({}))?,
-                Some("VERIFY") => self.verify(&job)?,
-                Some("PUBLISH") => self.publish(&job)?,
-                Some("WAIT" | "STOP") => return Ok(result(&job)),
-                _ => bail!("STATE"),
-            };
-            if next.is_null() {
-                break;
-            }
-            job = next;
-        }
-        Ok(result(&self.ledger.load(id(start)?)?))
+        let mut factory = self;
+        Ok(result(&product::drive(&mut factory, start)?))
     }
 
     pub fn reconcile(&self, key: &str, mut sleep: impl FnMut(u64)) -> Result<Value> {

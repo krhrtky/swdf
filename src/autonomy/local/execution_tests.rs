@@ -17,6 +17,15 @@ fn reserve(worker: &Worker, p: &Value) -> Result<(String, Value)> {
 
 #[test]
 fn a39_two_real_git_merges_are_observed_before_idle() -> Result<()> {
+    #[cfg(unix)]
+    let log = Worker::run_profile(
+        std::path::Path::new(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/examples/typescript/local.json"
+        )),
+        None,
+    )?;
+    #[cfg(not(unix))]
     let log = run_local()?;
     let cycles = &log["cycles"];
     for (i, profile, impact) in [(0, "listing", 12), (1, "search", 5)] {
@@ -42,6 +51,49 @@ fn a39_two_real_git_merges_are_observed_before_idle() -> Result<()> {
         assert!(item["rank"].is_null());
     }
     assert_eq!(log["usage"], json!({"count":2,"spent":40,"reserved":0}));
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn delegated_profile_only_starts_the_current_signed_permission() -> Result<()> {
+    let lab = Lab::new()?;
+    let (worker, mut permit) = lab.setup()?;
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("worker.json");
+    for profile in [
+        include_str!("../../../examples/typescript/local.json"),
+        include_str!("../../../examples/rust/swdf.json"),
+    ] {
+        std::fs::write(&path, profile)?;
+        assert_eq!(
+            worker.tick_profile(&path).unwrap_err().to_string(),
+            "HOST_PROFILE"
+        );
+    }
+
+    let write_profile = |p: &Value| -> Result<()> {
+        let profile = json!({"kind":"typescript","mode":"delegated","delegation":digest(p)});
+        std::fs::write(&path, serde_json::to_vec(&profile)?)?;
+        Ok(())
+    };
+    worker.activate(&lab.sign(&permit), &Value::Null)?;
+    write_profile(&permit)?;
+    permit["version"] = 2.into();
+    worker.activate(&lab.sign(&permit), &Value::Null)?;
+    assert_eq!(
+        worker.tick_profile(&path).unwrap_err().to_string(),
+        "STALE_DELEGATION"
+    );
+    let ledger = &worker.primary().ledger;
+    assert!(ledger.last("started", string(&permit["scope"])?)?.is_null());
+    assert!(ledger.last("usage", &digest(&permit))?.is_null());
+
+    write_profile(&permit)?;
+    let tick = worker.tick_profile(&path)?;
+    assert_eq!(tick["result"], "MERGED", "{tick}");
+    assert_eq!(tick["profile"], "listing");
+    assert_eq!(ledger.last("usage", &digest(&permit))?["count"], 1);
     Ok(())
 }
 

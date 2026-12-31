@@ -69,6 +69,22 @@ fn check_pull(target: &Target, pull: &Value, branch: &str, head: &str) -> Result
     Ok(())
 }
 
+pub(super) fn confirm_open(
+    target: &Target,
+    pr: u64,
+    branch: &str,
+    base: &str,
+    head: &str,
+) -> Result<()> {
+    let pull = get(target, &format!("/pulls/{pr}"))?;
+    check_pull(target, &pull, branch, head)?;
+    ensure!(
+        pull["number"] == pr && pull["base"]["sha"] == base && pull["merged"] == false,
+        "WORKER_PR_TARGET"
+    );
+    Ok(())
+}
+
 pub(super) fn open(
     target: &Target,
     branch: &str,
