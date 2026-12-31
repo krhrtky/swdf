@@ -226,7 +226,7 @@ fn input(row: &Value) -> Value {
 fn file_of<'a>(profile: &'a Value, row: &'a Value) -> Result<&'a str> {
     let file = row.get("file");
     ensure!(file.is_some() == profile.get("modules").is_some(), "PLAN");
-    text(file.unwrap_or(&profile["file"])).context("PLAN")
+    text(file.unwrap_or_else(|| &profile["file"])).context("PLAN")
 }
 
 fn witness<'a>(profile: &'a Value, target: &'a Value) -> Result<Case<'a>> {
