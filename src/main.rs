@@ -13,7 +13,10 @@ fn read_input() -> Result<String> {
 }
 
 fn run() -> Result<Value> {
-    let args: Vec<_> = std::env::args().skip(1).collect();
+    let args: Vec<_> = std::env::args_os()
+        .skip(1)
+        .map(|arg| arg.into_string().unwrap_or_default())
+        .collect();
     let args: Vec<_> = args.iter().map(String::as_str).collect();
     match args.as_slice() {
         ["inspect-merge", base, head, merge] => {
