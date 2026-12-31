@@ -191,3 +191,251 @@ fn ordinary_worker_explores_an_unrelated_rust_package_without_remote_access() ->
     assert!(git(&repo, &["status", "--porcelain"], None)?.is_empty());
     Ok(())
 }
+
+fn plan_fixture() -> Result<(tempfile::TempDir, String)> {
+    let dir = tempfile::tempdir()?;
+    let git = env::split_paths(&env::var_os("PATH").context("PATH")?)
+        .map(|dir| dir.join("git"))
+        .find(|path| path.is_file())
+        .context("git")?;
+    symlink(git.canonicalize()?, dir.path().join("git"))?;
+    let base = swdf::candidate_git::init_fixture(
+        &dir.path().join("repo"),
+        &json!({"src/candidate.rs":"fn candidate() {}\n","tests/candidate.rs":"fn example() {}\n"}),
+    )?;
+    fs::write(
+        dir.path().join("plan.md"),
+        r#"# Candidate
+```swdf-plan
+{"id":"candidate-type-v1","files":["src/candidate.rs","tests/candidate.rs"]}
+```
+"#,
+    )?;
+    Ok((dir, base))
+}
+
+fn run_plan(dir: &tempfile::TempDir, args: &[&str], error: Option<&str>) -> Result<Value> {
+    use swdf::candidate_git::git;
+    let repo = dir.path().join("repo");
+    let refs = git(&repo, &["show-ref"], None)?;
+    let before = git(&repo, &["status", "--porcelain"], None)?;
+    let output = Command::new(env!("CARGO_BIN_EXE_swdf"))
+        .current_dir(&repo)
+        .env_clear()
+        .env("PATH", dir.path())
+        .args(["worker", "--plan", "../plan.md"])
+        .args(args)
+        .output()?;
+    assert_eq!(git(&repo, &["show-ref"], None)?, refs);
+    assert_eq!(git(&repo, &["status", "--porcelain"], None)?, before);
+    assert!(!repo.join("target").exists());
+    let stderr = String::from_utf8(output.stderr)?;
+    assert_eq!(output.status.success(), error.is_none(), "{stderr}");
+    if let Some(reason) = error {
+        assert!(stderr.contains(reason), "{stderr}");
+        assert!(output.stdout.is_empty());
+        return Ok(Value::Null);
+    }
+    Ok(serde_json::from_slice(&output.stdout)?)
+}
+
+#[test]
+fn plan_preview_selects_only_the_declared_task_on_a_clean_base() -> Result<()> {
+    let (dir, base) = plan_fixture()?;
+    let report = run_plan(&dir, &[], None)?;
+    assert_eq!(report["result"], "SELECT");
+    assert_eq!(report["base"], base);
+    assert_eq!(
+        report["files"],
+        json!(["src/candidate.rs", "tests/candidate.rs"])
+    );
+    run_plan(&dir, &["--apply", &base], Some("PLAN_ARGUMENTS"))?;
+    run_plan(&dir, &["--base", &"a".repeat(40)], Some("CHECKOUT"))?;
+    let plan = dir.path().join("plan.md");
+    let approved = fs::read_to_string(&plan)?;
+    fs::write(&plan, approved.replace("src/candidate.rs", "src/main.rs"))?;
+    run_plan(&dir, &[], Some("PLAN_SCOPE"))?;
+    fs::write(plan, approved)?;
+    let source = dir.path().join("repo/src/candidate.rs");
+    fs::write(&source, "local changes")?;
+    run_plan(&dir, &[], Some("CHECKOUT"))?;
+    assert_eq!(fs::read_to_string(source)?, "local changes");
+    Ok(())
+}
+
+#[test]
+fn prepared_plan_edits_reject_other_files_and_invalid_json_without_writing() -> Result<()> {
+    let (dir, base) = plan_fixture()?;
+    for (edits, reason) in [
+        (
+            r#"{"edits":[{"file":"src/main.rs","old":"a","new":"b"}]}"#,
+            "SCOPE",
+        ),
+        (r#"{"edits":"invalid"}"#, "CODEX_ANSWER"),
+        ("{", "at line"),
+    ] {
+        fs::write(dir.path().join("edits.json"), edits)?;
+        run_plan(
+            &dir,
+            &["--base", &base, "--edits", "../edits.json"],
+            Some(reason),
+        )?;
+    }
+    Ok(())
+}
+
+#[test]
+fn plan_proposals_need_an_unchanged_reviewed_patch_before_any_build_or_write() -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    use swdf::candidate_git::{git, init_fixture};
+
+    let (dir, _) = plan_fixture()?;
+    let repo = dir.path().join("review");
+    let src = r#"struct Module<'a> { result_type: &'a str }
+fn input() {
+    assert!(m.result_type == "boolean");
+    required_types[file] = m.result_type.into();
+    actual_types[file] = actual_type.into();
+}
+"#;
+    let typed = r#"enum ExprType { Boolean, Number, }
+struct Module { result_type: ExprType, }
+fn type_of() -> Result<ExprType> { Ok(ExprType::Boolean) }
+fn expression<'a>() -> Result<(&'a str, ExprType, usize)> {
+    assert!(kind == self.result_type);
+    Ok((s, ExprType::Number, 1))
+}
+fn input() {
+    assert!(m.result_type == ExprType::Boolean);
+    required_types[file] = m.result_type.as_str().into();
+    actual_types[file] = actual_type.as_str().into();
+}
+"#;
+    let anchor = "    assert!(true);\n";
+    let test = format!("#[test]\nfn sample() {{\n{anchor}}}\n");
+    init_fixture(
+        &repo,
+        &json!({"src/candidate.rs":src,"tests/candidate.rs":test,
+            "verify.sh":"#!/bin/sh\nset -e\n/usr/bin/grep -q 'enum ExprType' src/candidate.rs\n/usr/bin/grep -q returnType tests/candidate.rs\necho '1 runtime tests passed, A01-A66 represented locally'\n"}),
+    )?;
+    fs::set_permissions(repo.join("verify.sh"), fs::Permissions::from_mode(0o755))?;
+    git(&repo, &["add", "verify.sh"], None)?;
+    git(
+        &repo,
+        &["commit", "-m", "Enable the verification fixture"],
+        None,
+    )?;
+    let base = git(&repo, &["rev-parse", "HEAD"], None)?.trim().to_owned();
+    let extra = r#"    assert_eq!(a["static"]["type"]["expected"], b["actual"]);
+    assert_eq!(a["returnType"], "boolean");
+    assert_eq!(b["returnType"], "number");
+    assert_eq!(reason, "SCOPE");
+"#;
+    let proposal = json!({"edits":[
+        {"file":"src/candidate.rs","old":src,"new":typed},
+        {"file":"tests/candidate.rs","old":anchor,"new":format!("{anchor}{extra}")},
+    ]});
+    fs::write(dir.path().join("edits.json"), proposal.to_string())?;
+    let codex = dir.path().join("codex");
+    fs::write(
+        &codex,
+        r#"#!/bin/sh
+case " $* " in *" --sandbox read-only "*) ;; *) exit 1 ;; esac
+/usr/bin/grep -q 'candidate-type-v1' || exit 1
+/bin/cat "$HOME/edits.json" > answer.json
+"#,
+    )?;
+    fs::set_permissions(&codex, fs::Permissions::from_mode(0o700))?;
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_swdf"))
+            .current_dir(&repo)
+            .env_clear()
+            .env("HOME", dir.path())
+            .env("PATH", dir.path())
+            .args(["worker", "--plan", "../plan.md", "--base", &base])
+            .args(args)
+            .output()
+    };
+    let output = run(&[])?;
+    fs::remove_file(codex)?;
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report: Value = serde_json::from_slice(&output.stdout)?;
+    assert_eq!(report["result"], "PROPOSED");
+    let review = report["review"].as_str().context("review")?;
+    let patch = report["patch"].as_str().context("patch")?;
+    git(&repo, &["apply", "--check", patch], None)?;
+    let diff = fs::read_to_string(patch)?;
+    let plan = dir.path().join("plan.md");
+    let original = fs::read_to_string(&plan)?;
+    for change in ["plan", "patch"] {
+        if change == "plan" {
+            fs::write(&plan, format!("{original}changed"))?;
+        } else {
+            fs::write(&plan, &original)?;
+            fs::write(patch, "changed")?;
+        }
+        let failed = run(&["--verify", review, "--write"])?;
+        assert!(!failed.status.success());
+        assert!(String::from_utf8(failed.stderr)?.contains("REVIEW_CHANGED"));
+        assert!(git(&repo, &["diff", &base], None)?.is_empty());
+    }
+    fs::write(patch, &diff)?;
+    let cargo = dir.path().join("cargo");
+    fs::write(&cargo, "#!/bin/sh\nexit 1\n")?;
+    fs::set_permissions(&cargo, fs::Permissions::from_mode(0o700))?;
+    let failed = run(&["--verify", review, "--write"])?;
+    assert!(!failed.status.success());
+    assert!(String::from_utf8(failed.stderr)?.contains("BASELINE"));
+    assert!(git(&repo, &["diff", &base], None)?.is_empty());
+    fs::write(
+        &cargo,
+        "#!/bin/sh\necho 'test result: ok. 1 passed; 0 failed; 0 ignored;'\n",
+    )?;
+    for (args, expected) in [
+        (vec!["--verify", review], "REVIEW_READY"),
+        (vec!["--verify", review, "--write"], "WRITTEN"),
+    ] {
+        let checked = run(&args)?;
+        assert!(
+            checked.status.success(),
+            "{}",
+            String::from_utf8_lossy(&checked.stderr)
+        );
+        assert_eq!(
+            serde_json::from_slice::<Value>(&checked.stdout)?["result"],
+            expected
+        );
+        let changes = git(&repo, &["diff", "--full-index", &base], None)?;
+        assert_eq!(changes, if expected == "WRITTEN" { &diff } else { "" });
+    }
+    assert!(git(&repo, &["diff", "--cached", &base], None)?.is_empty());
+    git(
+        &repo,
+        &["commit", "-am", "Record the verified refactoring"],
+        None,
+    )?;
+    let migrated = git(&repo, &["rev-parse", "HEAD"], None)?;
+    for args in [vec![], vec!["--base", migrated.trim()]] {
+        let output = Command::new(env!("CARGO_BIN_EXE_swdf"))
+            .current_dir(&repo)
+            .env_clear()
+            .env("PATH", dir.path())
+            .args(["worker", "--plan", "../plan.md"])
+            .args(args)
+            .output()?;
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            serde_json::from_slice::<Value>(&output.stdout)?["result"],
+            "IDLE"
+        );
+    }
+    Ok(())
+}

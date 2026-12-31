@@ -42,12 +42,35 @@ fn strings(values: &[Value]) -> impl Iterator<Item = &str> {
     values.iter().filter_map(Value::as_str)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ExprType {
+    Boolean,
+    Number,
+}
+
+impl ExprType {
+    fn parse(name: &str) -> Result<Self> {
+        match name {
+            "boolean" => Ok(Self::Boolean),
+            "number" => Ok(Self::Number),
+            _ => bail!("SCOPE"),
+        }
+    }
+
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Boolean => "boolean",
+            Self::Number => "number",
+        }
+    }
+}
+
 struct Module<'a> {
     method: Option<&'a str>,
     parameters: Vec<&'a str>,
     prefix: &'a str,
     suffix: &'a str,
-    result_type: &'a str,
+    result_type: ExprType,
     reference: &'a str,
 }
 
@@ -105,17 +128,14 @@ fn modules<'a>(order: &Value, profile: &'a Value) -> Result<Modules<'a>> {
             None
         };
         let result_type = if let Some(name) = method {
-            let kind = text(&m["returnType"]).context("SCOPE")?;
-            ensure!(
-                IDENTIFIER.is_match(name) && matches!(kind, "boolean" | "number"),
-                "SCOPE"
-            );
+            let kind = ExprType::parse(text(&m["returnType"]).context("SCOPE")?)?;
+            ensure!(IDENTIFIER.is_match(name), "SCOPE");
             let args = names
                 .iter()
                 .map(|s| format!("{s}: number"))
                 .collect::<Vec<_>>()
                 .join(", ");
-            let declaration = format!("export function {name}({args}): {kind} {{");
+            let declaration = format!("export function {name}({args}): {} {{", kind.as_str());
             let body = prefix.strip_prefix(&declaration).context("SCOPE")?;
             ensure!(
                 !body.contains(['{', '}']) && !IMPORT.is_match(prefix) && !IMPORT.is_match(suffix),
@@ -123,7 +143,7 @@ fn modules<'a>(order: &Value, profile: &'a Value) -> Result<Modules<'a>> {
             );
             kind
         } else {
-            "boolean"
+            ExprType::Boolean
         };
         ensure!(END.is_match(prefix) && suffix.starts_with(';'), "SCOPE");
         let module = Module {
@@ -140,36 +160,36 @@ fn modules<'a>(order: &Value, profile: &'a Value) -> Result<Modules<'a>> {
     Ok(modules)
 }
 
-fn type_of(node: &Expression<'_>, parameters: &[&str]) -> Result<&'static str> {
+fn type_of(node: &Expression<'_>, parameters: &[&str]) -> Result<ExprType> {
     use Expression::*;
     match node {
-        Identifier(id) if parameters.contains(&id.name.as_str()) => Ok("number"),
+        Identifier(id) if parameters.contains(&id.name.as_str()) => Ok(ExprType::Number),
         NumericLiteral(lit)
             if lit.value.fract() == 0.0 && lit.value.abs() < (1_u64 << 53) as f64 =>
         {
-            Ok("number")
+            Ok(ExprType::Number)
         }
-        BooleanLiteral(_) => Ok("boolean"),
+        BooleanLiteral(_) => Ok(ExprType::Boolean),
         ParenthesizedExpression(p) => type_of(&p.expression, parameters),
         UnaryExpression(unary)
             if unary.operator.as_str() == "!"
-                && type_of(&unary.argument, parameters)? == "boolean" =>
+                && type_of(&unary.argument, parameters)? == ExprType::Boolean =>
         {
-            Ok("boolean")
+            Ok(ExprType::Boolean)
         }
         LogicalExpression(op)
             if matches!(op.operator.as_str(), "&&" | "||")
-                && type_of(&op.left, parameters)? == "boolean"
-                && type_of(&op.right, parameters)? == "boolean" =>
+                && type_of(&op.left, parameters)? == ExprType::Boolean
+                && type_of(&op.right, parameters)? == ExprType::Boolean =>
         {
-            Ok("boolean")
+            Ok(ExprType::Boolean)
         }
         BinaryExpression(op) => {
             let kind = type_of(&op.left, parameters)?;
             ensure!(kind == type_of(&op.right, parameters)?, "SCOPE");
             match (kind, op.operator.as_str()) {
-                ("number", "+" | "-") => Ok("number"),
-                ("number", "<" | ">" | "<=" | ">=") => Ok("boolean"),
+                (ExprType::Number, "+" | "-") => Ok(ExprType::Number),
+                (ExprType::Number, "<" | ">" | "<=" | ">=") => Ok(ExprType::Boolean),
                 (_, "===" | "!==") => {
                     match (
                         op.left.without_parentheses(),
@@ -183,7 +203,7 @@ fn type_of(node: &Expression<'_>, parameters: &[&str]) -> Result<&'static str> {
                         }
                         _ => {}
                     }
-                    Ok("boolean")
+                    Ok(ExprType::Boolean)
                 }
                 _ => bail!("SCOPE"),
             }
@@ -193,7 +213,7 @@ fn type_of(node: &Expression<'_>, parameters: &[&str]) -> Result<&'static str> {
 }
 
 impl Module<'_> {
-    fn expression<'a>(&self, source: &'a str) -> Result<(&'a str, &'static str, usize)> {
+    fn expression<'a>(&self, source: &'a str) -> Result<(&'a str, ExprType, usize)> {
         let expression = source
             .strip_prefix(self.prefix)
             .and_then(|s| s.strip_suffix(self.suffix))
@@ -294,7 +314,7 @@ pub(crate) fn validate_profile(order: &Value, plan: &Value, profile: &Value) -> 
             if m.method == Some(method) {
                 ensure!(
                     args.len() == m.parameters.len()
-                        && expected.is_boolean() == (m.result_type == "boolean"),
+                        && expected.is_boolean() == (m.result_type == ExprType::Boolean),
                     "PLAN"
                 );
                 covered.insert((file, suite.split('-').next().context("PLAN")?));
@@ -890,8 +910,8 @@ impl Candidate {
             }
             let (_, actual_type, statements) =
                 m.expression(text(&content[file]).context("SCOPE")?)?;
-            required_types[file] = m.result_type.into();
-            actual_types[file] = actual_type.into();
+            required_types[file] = m.result_type.as_str().into();
+            actual_types[file] = actual_type.as_str().into();
             expected_syntax[file] = json!(["ExpressionStatement"]);
             actual_syntax[file] = json!(vec!["ExpressionStatement"; statements]);
             sources[file] = digest(&content[file]).into();

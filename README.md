@@ -97,6 +97,38 @@ mise exec -- cargo run --locked --offline -- worker --profile examples/rust/swdf
 
 候補を再計測し、対象パッケージで `cargo clippy --all-targets` と `cargo test` を通過したら PR を公開する。候補ブランチの `push` と `pull_request` の両方で CI の成功を確認する。仮マージと実際のマージの親・ツリーをそれぞれ照合し、反映版の再計測が候補と一致すると `OBSERVED` を返す。`next` は残った候補の一位で、候補がなければ `null`。一回の適用で次の PR は作成しない。処理の記録は `target/swdf-worker/<base>.jsonl` に残る。
 
+### 計画を指定して候補の型判定を修正する
+
+Unix のリポジトリ直下で [型判定の計画](docs/candidate-type-plan.md) を `--plan` に渡す。現在扱えるのは `candidate-type-v1` の1件で、対象は `src/candidate.rs` と `tests/candidate.rs`。既存の `--profile` と `--self` の動作は変わらない。計画モードから GitHub への書き込みは行わない。
+
+```sh
+plan=docs/candidate-type-plan.md
+base=$(git rev-parse HEAD)
+mise exec -- cargo build --locked --offline
+mise exec -- ./target/debug/swdf worker --plan "$plan"
+```
+
+`SELECT` で基点、対象、計画のダイジェストを確認する。この段階ではモデルを呼ばない。型の移行と検査の追加を確認できる基点では `IDLE` を返し、`--base` を指定してもモデルを呼ばない。
+
+`SELECT` の場合、次のコマンドは読み取り専用の `codex exec` に計画本文と基点の2ファイルを渡し、置換案を1回取得する。ログイン済みの Codex CLI が必要で、モデルの利用料が発生し得る。
+
+```sh
+mise exec -- ./target/debug/swdf worker --plan "$plan" --base "$base"
+```
+
+用意済みの置換案を使う場合は同じコマンドの末尾に `--edits FILE` を付ける。モデル呼び出しを省き、JSON `{"edits":[{"file":"対象パス","old":"元の文字列","new":"置換後の文字列"}]}` を読み込む。各 `old` は基点で一意かつ互いに重ならないこと。テストは既存の関数内への行の挿入だけを扱う。
+
+`PROPOSED` の `patch` にある差分を読み、信頼できる基点・変更内容であることを確認する。検証は一時クローンで行うが、ビルドとテストはホストの権限で動く。確認後、返された `review` の64桁を指定する。
+
+```sh
+review='<確認した review の値>'
+mise exec -- ./target/debug/swdf worker --plan "$plan" --base "$base" --verify "$review"
+```
+
+基点とテスト追加後の `cargo test --test candidate`、全変更後の `./verify.sh` が通ると `REVIEW_READY` を返す。実行には開発用ツールとオフラインで使える Cargo 依存が必要。結果と差分は `target/swdf-plan/<review>/report.json` と `candidate.patch` に保存する。
+
+**作業ツリーへ反映する場合**は検証コマンドの末尾に `--write` を付ける。検証をすべて実行し、成功後に2ファイルを更新して `WRITTEN` を返す。ステージングとコミットは行わない。基点・計画・差分が変わった場合や対象にローカル変更がある場合は停止する。対象外の未コミット変更は検証に含まれない。[判断の背景と制約](docs/adr/0009-candidate-type-plan.md)
+
 ### SWDF 自身の CLI を計測する
 
 従来の `worker --self` は、SWDF の CLI に不正な UTF-8 を渡す固定例との互換性のために残している。`worker --profile` の選定や計測にはこの固定例を使わない。

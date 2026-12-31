@@ -19,6 +19,7 @@ use std::{
 mod config;
 use config::{RustProfile, Target};
 mod github;
+mod plan;
 mod probes;
 mod profile;
 mod repair;
@@ -127,6 +128,24 @@ fn checkout(dir: &Path, commit: &str) -> Result<()> {
     git(dir, &["checkout", "--detach", commit], None)?;
     ensure!(revision(dir, "HEAD")? == commit, "HEAD_MISMATCH");
     Ok(())
+}
+
+fn clone_at(root: &Path, temp: &Path, base: &str) -> Result<PathBuf> {
+    let dir = temp.join("project");
+    transfer(
+        temp,
+        &[
+            "clone",
+            "--no-tags",
+            "--no-hardlinks",
+            "--no-checkout",
+            "--",
+            root.to_str().context("PATH")?,
+            "project",
+        ],
+    )?;
+    checkout(&dir, base)?;
+    Ok(dir)
 }
 
 fn record(log: &mut File, stage: &str, data: &Value) -> Result<()> {
@@ -415,20 +434,7 @@ impl Worker {
             github::preflight(target, base)?;
         }
         let temp = tempfile::tempdir()?;
-        let dir = temp.path().join("project");
-        transfer(
-            temp.path(),
-            &[
-                "clone",
-                "--no-tags",
-                "--no-hardlinks",
-                "--no-checkout",
-                "--",
-                root.to_str().context("PATH")?,
-                "project",
-            ],
-        )?;
-        checkout(&dir, base)?;
+        let dir = clone_at(&root, temp.path(), base)?;
         let (work, before) = if legacy {
             let cli = build(&dir)?;
             (select(&cli)?.map(Work::Cli), cli)
