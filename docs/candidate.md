@@ -1,6 +1,8 @@
 # 実装候補を固定して検証する
 
-[Candidate](../src/candidate.rs) は [R02〜R04、R13、R17](../spec/factory.md) に従い、既存の TypeScript ファイルの指定した関数を変更する。Oxc で構文木を読み、対象関数の戻り式の型と許可範囲を調べる。実行検査には Rust 実行ファイルに組み込んだ QuickJS を使う。`qualification` と `auto` では独立検証者が隔離環境で TypeScript の静的検査も実行する。
+> コミット `dcd3093` 時点の旧実装の記録。本文のソースパスと実行手順は当時の構成に対応する。新しい工場の実装範囲は[再構築の設計](design.md)に従う。
+
+Candidate（`src/candidate.rs`）は [R02〜R04、R13、R17](../spec/factory.md) に従い、既存の TypeScript ファイルの指定した関数を変更する。Oxc で構文木を読み、対象関数の戻り式の型と許可範囲を調べる。実行検査には Rust 実行ファイルに組み込んだ QuickJS を使う。`qualification` と `auto` では独立検証者が隔離環境で TypeScript の静的検査も実行する。
 
 ## 変更できる範囲
 
@@ -28,7 +30,7 @@ cargo run --locked -- demo --multi
 
 1. 承認前に `validate_plan` で各 AC の根拠、決定者、境界例、反例、検査一覧とプロファイルの対応を確認する。ファイル、メソッド名、引数が同じ入力を公開例と非公開例の両方に登録すると、別の AC やケース名でも `PRIVATE_OVERLAP` で停止する。同じ入力に異なる期待値がある場合は `CONTRADICTION` とする。
 2. `preflight` は計画を再検査し、基点 B で既存の回帰検査と指定した失敗・実測値の再現を確認する。独立した既知正常例で境界例、反例、回帰・実行・公開・非公開ケースをすべて実行する。期待値に合わなければ `BASIS` で停止し、モデルの費用を予約しない。
-3. `build` は B の対象ファイル、公開例、前候補、失敗した要件 ID などをモデルに渡す。回答には AC ごとの実装方針と検査方法、変更するファイルの全文、未解決点を求める。差分は毎回 B から再構成し、[専用の Git インデックス](../src/candidate_git.rs) で親が B だけのコミット H を1件作る。`refs/swdf/candidates/<D>/<a>` を新規作成し、再開時は `recover` で保存した H と依頼の対応を照合する。
+3. `build` は B の対象ファイル、公開例、前候補、失敗した要件 ID などをモデルに渡す。回答には AC ごとの実装方針と検査方法、変更するファイルの全文、未解決点を求める。差分は毎回 B から再構成し、専用の Git インデックス（`src/candidate_git.rs`）で親が B だけのコミット H を1件作る。`refs/swdf/candidates/<D>/<a>` を新規作成し、再開時は `recover` で保存した H と依頼の対応を照合する。
 4. `inspect` は保存した Git オブジェクトを再読し、親、ツリー全体のパス、モード、種別、変更内容を照合する。独立した検証者は対象の ref と親をローカルの一時 bare リポジトリへ取得し、候補を復元する。
 5. `verify` は `preflight` をやり直し、H から復元したファイルを使う。検査側にはソース、メソッドと引数、実行上限を渡し、実測値は外側で期待値と比較する。通常検査に失敗した場合は再現性を確認し、一致した候補の失敗だけを修正対象にする。成功後に R13 の正常対照として既知正常例で改めて全ケースを実行する。変異ごとの隔離コピーでも他のファイルを含む全ケースを実行し、指定された検査・ケース・誤った実測値まで一致した変異だけを `KILLED` とする。受領証の署名は独立した検証者が担う。
 
@@ -36,7 +38,7 @@ cargo run --locked -- demo --multi
 
 全モードで候補の作成時と再読時に Oxc が許可式を検査する。`===` と `!==` の左右が異なる値の数値リテラル同士または真偽値リテラル同士なら、括弧の有無を問わず `SCOPE` で停止する。例えば `p < n || (1 === 2)` はページ送りの全入力で期待値を返すが、2回目の修正でこの式を出した場合も `HELD` となり、公開操作は0件となる。
 
-`qualification` と `auto` は `profile.staticImage` を必須とする。[静的検査器](../src/candidate/static_check.rs) に H のツリーから復元した登録対象の全ソースを渡す。正常対照と各変異も個別の隔離環境で同じ検査を行う。実行対象は依存のない登録モジュール群に限定し、リポジトリの設定ファイル、パッケージのスクリプト、追加の依存は読み込まない。検査器はファイル名を連番の `module0.ts` などに置き換え、参照指示 `///` と診断抑制を含む `@ts-` を拒否する。
+`qualification` と `auto` は `profile.staticImage` を必須とする。静的検査器（`src/candidate/static_check.rs`）に H のツリーから復元した登録対象の全ソースを渡す。正常対照と各変異も個別の隔離環境で同じ検査を行う。実行対象は依存のない登録モジュール群に限定し、リポジトリの設定ファイル、パッケージのスクリプト、追加の依存は読み込まない。検査器はファイル名を連番の `module0.ts` などに置き換え、参照指示 `///` と診断抑制を含む `@ts-` を拒否する。
 
 | 工程 | TypeScript 5.9.3 の実行条件 |
 |---|---|
@@ -45,13 +47,13 @@ cargo run --locked -- demo --multi
 | lint | `--noEmit --noUnusedLocals --noUnusedParameters --noImplicitReturns --noFallthroughCasesInSwitch --allowUnreachableCode false` |
 | ビルド | `--noEmitOnError --outDir build`。全ソースについて空でない JavaScript が生成されることを確認する |
 
-検査器が見つからない、版が違う、いずれかの工程で終了値が0以外、診断出力がある、成果物が欠ける場合は検査を通さない。検証者は `static`、`control`、各変異の証拠に `toolchain` としてイメージ、コンパイラの版、全引数、終了値、各入力と生成物のダイジェストを記録する。[受領時](../src/evidence.rs) に対象のソース、固定した検査条件、各工程の成功、全ファイルの出力記録を再照合する。候補の H と T は `static` に記録し、全証拠を同じ E に結び付ける。
+検査器が見つからない、版が違う、いずれかの工程で終了値が0以外、診断出力がある、成果物が欠ける場合は検査を通さない。検証者は `static`、`control`、各変異の証拠に `toolchain` としてイメージ、コンパイラの版、全引数、終了値、各入力と生成物のダイジェストを記録する。受領時（`src/evidence.rs`）に対象のソース、固定した検査条件、各工程の成功、全ファイルの出力記録を再照合する。候補の H と T は `static` に記録し、全証拠を同じ E に結び付ける。
 
 `local` で `staticImage` を指定しない場合は、登録された署名と変更式の型、構文木、QuickJS での全ケース実行を使って検査を模擬する。この結果は実環境の静的検査証拠として受理しない。単体配布のデモに Node.js や TypeScript は不要。
 
 ## 隔離と接続の条件
 
-`Candidate::fixture` は信頼済みのローカル例専用で、固定回答と同一プロセス内の QuickJS を使う。実運用では `Candidate::new` が[実行アダプタ](../src/runner.rs) を通じて次の3種類の使い捨てコンテナを起動する。
+`Candidate::fixture` は信頼済みのローカル例専用で、固定回答と同一プロセス内の QuickJS を使う。実運用では `Candidate::new` が実行アダプタ（`src/runner.rs`）を通じて次の3種類の使い捨てコンテナを起動する。
 
 | 実行対象 | イメージの要件 | 通信 |
 |---|---|---|
@@ -67,13 +69,13 @@ Codex の接続先を `http://swdf-model:8080/v1` に固定し、プロバイダ
 
 ## 隔離と Codex CLI の接続試験
 
-[専用スクリプト](../test/docker.sh)は [Docker の試験](../src/demo/docker.rs) だけを `--ignored --exact` で起動する。通常の `cargo test` と `./verify.sh` ではこの試験は `ignored` になる。テストバイナリを一時ディレクトリにコピーして実行するため、並行ビルドで検証中の実行ファイルが置き換わらない。
+専用スクリプト（`test/docker.sh`）は Docker の試験（`src/demo/docker.rs`）だけを `--ignored --exact` で起動する。通常の `cargo test` と `./verify.sh` ではこの試験は `ignored` になる。テストバイナリを一時ディレクトリにコピーして実行するため、並行ビルドで検証中の実行ファイルが置き換わらない。
 
 ホスト側には Cargo、Git、Docker、Python 3 と、オフラインでビルドできる Cargo 依存が必要。Docker に次の3つのイメージを用意する。試験用の `swdf-model` というコンテナ名が使用中なら試験は開始しない。
 
 - 検査用に同じソースから Linux 用にビルドした `swdf` を置く。
 - エージェント用に Linux ネイティブの Codex CLI を置く。
-- [固定プロキシ](../test/docker/proxy.py)用にはローカルの `python:3.11-slim` を使う。`SWDF_PROXY_IMAGE` で別の Python 3 イメージも指定できる。
+- 固定プロキシ（`test/docker/proxy.py`）用にはローカルの `python:3.11-slim` を使う。`SWDF_PROXY_IMAGE` で別の Python 3 イメージも指定できる。
 
 Linux arm64 では静的リンクした `swdf` と Codex CLI 0.180.0 をそれぞれ `FROM scratch` のイメージへコピーして確認した。前者には `COPY swdf /usr/local/bin/swdf`、後者には `COPY codex /usr/local/bin/codex` を使う。試験専用イメージを使い、各イメージの `docker image inspect` にある `RepoDigests` から完全な参照名を設定して、リポジトリのルートで実行する。
 

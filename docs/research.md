@@ -104,3 +104,16 @@ Lauren Tan 氏の [プロジェクトに関する投稿](https://x.com/poteto/st
 | B5 の操作識別・再照会、B6 の経験とルール採用の分離 | R34〜R36。再起動で既発操作を繰り返さない。結果を次の選定に利用し、権限と検査基準の変更は人の審査に戻す | A41・A47〜A48・A50・A53 |
 
 署名済みの委任、独立した案件別認可、観測が確定するまで同一対象の次の一件を待つ制約は、[SWDF の設計判断](adr/0005-delegated-autonomy.md) である。参考事例だけで導入条件を満たしたとは判断せず、[二巡の実証](../spec/acceptance.md#委任による自律運転) を求める。
+
+## 9. Noodle から採る検査
+
+[poteto/noodle](https://github.com/poteto/noodle) の [`82d2921`](https://github.com/poteto/noodle/blob/82d2921c52370f23f29086de81ccfb600939c037/README.md#L1-L3) に固定して、公開の設計・実装・試験を照合した。Noodle はスキルを使ってエージェントの作業を調整する Go 製の基盤。第2節の講演や第7節の投稿と同じ環境で動いたとは仮定しない。下表はコードと文書から確認した範囲で、稼働実績や障害率の評価は含まない。
+
+| 出典で確認できたこと | SWDF での判断と検査 |
+|---|---|
+| N1　[指示の読込み](https://github.com/poteto/noodle/blob/82d2921c52370f23f29086de81ccfb600939c037/dispatcher/skill_bundle.go#L19-L98)にはスキルの解決結果が `ErrNotFound` なら警告を返す分岐と、Codex 用の容量を超える参照ファイルを省き、その旨を追記する分岐がある | 指示と資料を一緒に扱う。承認条件を含む資料の欠落は実行結果を変え得るので、[I01〜I05](../spec/codex-execution.md#指示と参照資料の固定) では列の完全性、上限、起動直前の同一性を検査する。上限値は使用先で定める |
+| N2　[中断試験](https://github.com/poteto/noodle/blob/82d2921c52370f23f29086de81ccfb600939c037/internal/integration/resilience_test.go#L60-L195)は、中断なしの結果と、台帳確定前・外部成功後・表示更新中からの復旧結果を比較する。外部成功の例では特定の操作を成功済みとして扱っている | [D08・D09](design.md#中断なしの対照と比較する) では送信先の記録と工場から読める証拠を分ける。照合できる場合だけ対照と同じ確定結果を要求し、照合不能なら消費済み・再送0を要求する。[TLA+ の対照試験](../spec/Dispatch.model/Dispatch.md#応答を失った経路と対照の比較)で到達可能性も検査する |
+| N3　[表示の版の試験](https://github.com/poteto/noodle/blob/82d2921c52370f23f29086de81ccfb600939c037/internal/projection/projection_test.go#L468-L492)は同一、次版、欠落、逆行の4例で再取得の要否を区別する | [D10](design.md#中断なしの対照と比較する) で同じ4例を R38・R40 に適用する。通知から許可を復元しない。画面更新の専用ストレージは導入しない |
+| N4　[工程の選定](https://github.com/poteto/noodle/blob/82d2921c52370f23f29086de81ccfb600939c037/docs/concepts/scheduling.md#L3-L16)では現在の作業情報からエージェントが計画を提案し、実行側が検査する。[設計文書](https://github.com/poteto/noodle/blob/82d2921c52370f23f29086de81ccfb600939c037/brain/architecture.md#L100-L104)には工程ごとに main 経由で成果を渡す構成もある | 提案と認可の分離は [R33・R34](../spec/factory.md) にある。順位は固定し、別のスケジューラを追加しない。工程間の統合は R03〜R10 の独立検証・公開前提を崩すため、B から固定した H を一度だけ統合する |
+
+採否の理由と制約は [ADR 0012](adr/0012-factory-boundaries.md#選択) にまとめた。

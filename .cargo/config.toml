@@ -1,5 +1,0 @@
-[target.'cfg(target_os = "macos")']
-linker = "/usr/bin/cc"
-
-[env]
-CC_aarch64_apple_darwin = "/usr/bin/cc"

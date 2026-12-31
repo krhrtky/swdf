@@ -1,5 +1,7 @@
 # worker を別端末から観察する TUI
 
+> コミット `dcd3093` の旧実装を前提とした計画。本文のパスとコマンドは当時の構成に対応する。[再構築の対象](design.md)は別に定める。
+
 **設計案**　[要件と受入例 R41〜R46](../spec/worker-watch.md)・[ADR 0008](adr/0008-worker-watch.md)・[実装タスク](worker-watch-task.md)。以下は完成後の操作例。現行の CLI は `watch` と `--trace` を受け付けない。
 
 ## 1. 二つの端末で使う
@@ -13,7 +15,7 @@
 | 作業ツリーがクリーンな状態で探索を記録 | `swdf worker --trace --profile examples/rust/swdf.json` |
 | 最近の実行を選ぶ、または指定して開く | `swdf watch` または `swdf watch --run <実行ID>` |
 
-調査時の基点は `8ce7590`。`--trace` は `worker` の直後に 1 回だけ許す。残りの引数は表の 3 通りと、保守用の 2 通りに `--apply BASE` を付けた [計 5 通り](../src/main.rs) に限定する。記録用フラグを子に継承させない。`--profile` は [Rust 保守用の入力](adr/0007-self-maintenance.md)を受け取る。[実装タスクの計画](../spec/worker-watch-task.json)は対象外。
+調査時の基点は `8ce7590`。`--trace` は `worker` の直後に 1 回だけ許す。残りの引数は表の 3 通りと、保守用の 2 通りに `--apply BASE` を付けた 計 5 通り（`src/main.rs`）に限定する。記録用フラグを子に継承させない。`--profile` は [Rust 保守用の入力](adr/0007-self-maintenance.md)を受け取る。[実装タスクの計画](../spec/worker-watch-task.json)は対象外。
 
 **適用時の注意**　`--apply BASE` は記録の有無にかかわらず、実際の送信・マージを許可する。画面から適用を開始する機能は設けない。
 
@@ -86,20 +88,20 @@ flowchart LR
   R --> V["端末に描画"]
 ```
 
-[既存の保守記録](../src/autonomy/maintenance.rs) `target/swdf-self/<base>.jsonl` と `target/swdf-worker/<base>.jsonl` は適用対象の決定後に `create_new` で確保し、重複適用を防ぐ。閲覧のための事前作成、追記、削除、過去ログからの推定は禁止する。委任の SQLite 台帳も開かない。[ローカル試験](../src/autonomy/local.rs) は処理後に一時台帳を破棄する。
+既存の保守記録（`src/autonomy/maintenance.rs`） `target/swdf-self/<base>.jsonl` と `target/swdf-worker/<base>.jsonl` は適用対象の決定後に `create_new` で確保し、重複適用を防ぐ。閲覧のための事前作成、追記、削除、過去ログからの推定は禁止する。委任の SQLite 台帳も開かない。ローカル試験（`src/autonomy/local.rs`）は処理後に一時台帳を破棄する。
 
 ### 構成と観測点
 
 | 位置 | 最小の変更 |
 |---|---|
-| [main.rs](../src/main.rs)、[lib.rs](../src/lib.rs) | `watch` の起動を最終 JSON の出力経路から分ける。文法確認後、記録付き worker の呼出しだけを観測器で囲む。成功・早期エラーをともに終端へ変換し、元の結果をそのまま返す |
+| `src/main.rs`、`src/lib.rs` | `watch` の起動を最終 JSON の出力経路から分ける。文法確認後、記録付き worker の呼出しだけを観測器で囲む。成功・早期エラーをともに終端へ変換し、元の結果をそのまま返す |
 | `src/monitor.rs`、`src/monitor/record.rs`（新規） | 閉じたイベント型、現在の工程、連番、経過時計、書込先を保持。同期実行のスレッドに限ったスコープとし、終了時に解除する。通常呼出しは無効。OS の子や他のテストに伝播させない |
-| [autonomy.rs](../src/autonomy.rs) と [execute.rs](../src/autonomy/execute.rs) | `run` の各 `tick` を巡回で囲む。`select` で選定、枠の確定後に対象を関連付ける。結果は `tick` の戻り値から採る。排他失敗の `WAIT` に次回予定を捏造しない |
-| [factory.rs](../src/factory.rs) | `build` で予約確定後の試行番号、`verify`、`publish`、`observe` の呼出し境界を記録する。`drive` の開始時と非 null の戻り値を受けたとき、`build` が予約を確定したときに job を出す。検証から再実装する経路も対象。処理開始と確定結果を区別し、トランザクション内の未確定値を公開しない |
-| [local.rs](../src/autonomy/local.rs) | `run_local` が既に読み出す `observations` から確定した利用結果を記録する。元の案件キーに対応する巡回番号を引き、キー原文は保存しない。集計まで未確認と表示する |
-| [maintenance.rs](../src/autonomy/maintenance.rs)、[repository.rs](../src/autonomy/maintenance/repository.rs) | `--profile FILE` の設定読込と基点確認前から工程を発行。`build`、`Survey::discover`、`apply`、`wait_for_ci` と再計測を区別。`record` が成功した後に確定区分だけを写す。計測・探索のみの結果も戻り値から記録する |
-| [probes.rs](../src/autonomy/maintenance/probes.rs)、[profile.rs](../src/autonomy/maintenance/profile.rs) | 対照・引数・入力の別、プロファイルの workload 番号を呼出し元で設定する。子の stderr は既存の検査対象なので観測に使わない |
-| [runner.rs](../src/runner.rs) | `subprocess` で起動試行、`spawn` 成功時の PID、`try_wait` または `kill` 後の `wait`、出力検査までの結果を捕捉。既存の上限、待ち順序、エラー伝播を維持する |
+| `src/autonomy.rs` と `src/autonomy/execute.rs` | `run` の各 `tick` を巡回で囲む。`select` で選定、枠の確定後に対象を関連付ける。結果は `tick` の戻り値から採る。排他失敗の `WAIT` に次回予定を捏造しない |
+| `src/factory.rs` | `build` で予約確定後の試行番号、`verify`、`publish`、`observe` の呼出し境界を記録する。`drive` の開始時と非 null の戻り値を受けたとき、`build` が予約を確定したときに job を出す。検証から再実装する経路も対象。処理開始と確定結果を区別し、トランザクション内の未確定値を公開しない |
+| `src/autonomy/local.rs` | `run_local` が既に読み出す `observations` から確定した利用結果を記録する。元の案件キーに対応する巡回番号を引き、キー原文は保存しない。集計まで未確認と表示する |
+| `src/autonomy/maintenance.rs`、`src/autonomy/maintenance/repository.rs` | `--profile FILE` の設定読込と基点確認前から工程を発行。`build`、`Survey::discover`、`apply`、`wait_for_ci` と再計測を区別。`record` が成功した後に確定区分だけを写す。計測・探索のみの結果も戻り値から記録する |
+| `src/autonomy/maintenance/probes.rs`、`src/autonomy/maintenance/profile.rs` | 対照・引数・入力の別、プロファイルの workload 番号を呼出し元で設定する。子の stderr は既存の検査対象なので観測に使わない |
+| `src/runner.rs` | `subprocess` で起動試行、`spawn` 成功時の PID、`try_wait` または `kill` 後の `wait`、出力検査までの結果を捕捉。既存の上限、待ち順序、エラー伝播を維持する |
 | `src/monitor/view.rs`、`src/monitor/terminal.rs`（新規） | 追記の読取、イベント列からの状態復元、行への変換、端末 I/O を分ける。復元と行の計算は与えられた時刻・選択を使う純粋関数にする |
 
 各フックは処理の開始直前または既存結果の確定後に限定する。工程は呼出しスコープで一時的に上書きし、復帰時は元の工程を再提示する。子には開始時の工程を固定する。プロセスの役割を付けるために、コマンド全体を文字列化しない。
@@ -118,8 +120,8 @@ UTF-8 の JSON Lines。すべての行に `v=1`、`run`（乱数 128 bit の小�
 | `wait` | `for, nextMs, deadlineMs` | `CI / CONFIRM` の次の照会予定とループの上限。両方とも run 開始からの値。次の step で解除。上限後の適用結果は推定しない |
 | `mark` | `state, pr?, reason?` | 既存の保守記録確定後の区分。PR 番号は取得後だけ。確定済みの履歴を保持する |
 | `measurement` | `choice, arguments?, input?, controls?, candidates?` | self は各失敗数、対照成功数と `arguments / input / none`。profile は適格件数と `ranked / none` のみで、`ranked` は 1 位を示す |
-| `job` | `cycle, profile, attempt, phase, pending?` | ローカルの確定した案件状態。phase は [既存の列挙値](../src/workflow.rs)。予約前の attempt は 0。pending は照会対象の `createRef / createPR / publishStatus / merge` のみ |
-| `cycle` | `cycle, result, profile?, attempt?, reason?` | 巡回終了。結果は [案件の phase](../src/workflow.rs) または `WAIT / RECONCILE / IDLE` |
+| `job` | `cycle, profile, attempt, phase, pending?` | ローカルの確定した案件状態。phase は既存の列挙値（`src/workflow.rs`）。予約前の attempt は 0。pending は照会対象の `createRef / createPR / publishStatus / merge` のみ |
+| `cycle` | `cycle, result, profile?, attempt?, reason?` | 巡回終了。結果は 案件の phase（`src/workflow.rs`）または `WAIT / RECONCILE / IDLE` |
 | `outcome` | `cycle, result` | 対応する案件の利用結果。`OBSERVED / REEVALUATE / SUSPENDED / OVERDUE` |
 | `beat` | なし | 書込側の定期更新。工程の開始時刻は変えない |
 | `end` | `result, reason?` | worker の戻り。ローカル完走は `COMPLETED`、保守は `SELECT / IDLE / OBSERVED`、保留記録後は `HELD`、その他のエラーは `ERROR`。プロセス終了の OS 通知とは区別する |
@@ -129,7 +131,7 @@ UTF-8 の JSON Lines。すべての行に `v=1`、`run`（乱数 128 bit の小�
 
 - 工程は `SETUP / SELECT / BUILD / VERIFY / PUBLISH / OBSERVE / CHECKOUT / CLONE / COMPILE / PROBE / SCAN / PROFILE / IMPLEMENT / PUSH / OPEN_PR / CI / PREVIEW / MERGE / CONFIRM / REMEASURE / SUMMARIZE`。巡回の観測と適用直後の確認は対象と工程で区別する。
 - プログラムは `swdf / git / cargo / rustfmt / gh / codex / docker / target / other`。役割は上記工程名、または `CONTROL / ARGUMENT / INPUT / WORKLOAD / TEST / FORMAT`。プロファイルの実行対象は `target`、役割は `WORKLOAD`、workload は設定順の 1 起点の番号とする。固定の呼出し箇所から割り当て、未知の実行ファイル名を転記しない。
-- 保守の state は [record の呼出し](../src/autonomy/maintenance.rs)にある `SELECT / IMPLEMENTED / VERIFIED / PUSH / OPEN_PR / PR_CREATED / CI_PASSED / MERGE / MERGE_RESPONSE / MERGED / MEASURED / OBSERVED / HELD` に限定する。`PUSH / OPEN_PR / MERGE` は送信前、`MERGE_RESPONSE` は応答、`MERGED` は反映確認、`MEASURED` は比較前。直近の 1 値で履歴を上書きしない。
+- 保守の state は record の呼出し（`src/autonomy/maintenance.rs`）にある `SELECT / IMPLEMENTED / VERIFIED / PUSH / OPEN_PR / PR_CREATED / CI_PASSED / MERGE / MERGE_RESPONSE / MERGED / MEASURED / OBSERVED / HELD` に限定する。`PUSH / OPEN_PR / MERGE` は送信前、`MERGE_RESPONSE` は応答、`MERGED` は反映確認、`MEASURED` は比較前。直近の 1 値で履歴を上書きしない。
 - 理由は既知の `CHECKOUT / RUN_EXISTS / CONTROLS / CLIPPY / PROFILE_WORKLOAD / CI_FAILED / CI_TIMEOUT / MERGE_UNCONFIRMED / POST_MERGE_REGRESSION / QUALIFICATION / BUSY / LIMIT / INACTIVE` と exit の異常に限定し、ほかは `OTHER`。照合不能時は「理由不明」。保守の確認先は適用記録がある場合に保守記録と PR、事前失敗は実行元の CLI と示す。
 
 ### 短い記録例
@@ -143,7 +145,7 @@ UTF-8 の JSON Lines。すべての行に `v=1`、`run`（乱数 128 bit の小�
 {"v":1,"run":"91ce82fd000000000000000000000001","seq":4,"ms":23,"type":"exit","id":1,"code":1,"durationMs":21}
 ```
 
-この時点の表示は「CLI 検査中、子 #1 は対照確認、終了 1、所要 21 ms」。[検査側](../src/autonomy/maintenance/probes.rs)が期待した拒否かどうかを判断する。
+この時点の表示は「CLI 検査中、子 #1 は対照確認、終了 1、所要 21 ms」。検査側（`src/autonomy/maintenance/probes.rs`）が期待した拒否かどうかを判断する。
 
 ## 4. 記録が失われた場合の表示
 
@@ -152,10 +154,10 @@ UTF-8 の JSON Lines。すべての行に `v=1`、`run`（乱数 128 bit の小�
 3. 保存・書込不能なら記録だけを停止する。画面では「記録なし」または「更新途絶」とする。記録なしの案内に保存先の規則と権限の確認方法を添える。処理中の I/O 待ちは行わず、結果確定後の終了処理で書込完了を最大 100 ms 待つ。未完のまま打ち切った場合、終端が残らないことがある。書込失敗で既存の処理を再度呼ばない。
 4. 閲覧側は選択したファイルを先頭から検査し、以後 250 ms ごとに追記分だけを読む。実行一覧は 1 秒ごとに再走査。改行前の末尾は次回に持ち越す。run、seq、経過の単調性、工程参照、子の対応、終了の一意性を検査する。child に対応する exit が欠けた end（`STOP_UNKNOWN` の exit は有効）、終端後の行、上限超過、欠番、ファイルの縮小・同一性喪失、読取不能は不完全とし、その位置以降は反映しない。壊れた行や元のエラーは描画しない。
 5. 初回読込に終端があれば「終了」、なければ「生存未確認」。以後の新しい完全行で「追従中」、閲覧側の単調時計で最終受信から 3 秒以上なら「更新途絶」、有効な追記で復帰する。途絶中の子は「最終確認時に実行中」。終了・途絶・不完全では経過を最終記録で止め、待機のカウントダウンは消す。不完全を他の表示より優先する。
-6. CI の次回は [wait_for_ci](../src/autonomy/maintenance.rs) の sleep 開始から 20 秒、ループ上限は開始から 1,800 秒。反映確認は 3 秒間隔、応答後 60 秒が上限。照会自体の所要時間で超過し得るので予定と表示する。判定を画面でやり直さない。
+6. CI の次回は wait_for_ci（`src/autonomy/maintenance.rs`）の sleep 開始から 20 秒、ループ上限は開始から 1,800 秒。反映確認は 3 秒間隔、応答後 60 秒が上限。照会自体の所要時間で超過し得るので予定と表示する。判定を画面でやり直さない。
 
 保存先は保守者が管理し、観測記録を監査の代わりに使わない。初版では自動削除せず、保守者は終了済みの実行 ID に対応する観測ファイルだけを削除できる。保守原本のある `target/` とは連動しない。1 実行あたりの上限とは別に総容量は実行数に伴い増える。
 
 ## 5. 端末の扱い
 
-Unix で [Cargo.lock](../Cargo.lock) にある `rustix` の端末・イベント・ファイル操作と `unicode-width` を直接の依存として利用する案。依存の有効化とロック更新は[事前準備](worker-watch-task.md)で固定する。入力はポーリングで読み、代替画面・カーソル・端末属性をガードで管理する。通常終了、Ctrl+C、描画エラー、巻き戻し可能なパニックで復元する。強制終了は保証外。端末制御列は描画器の固定値のみとする。
+Unix で `Cargo.lock` にある `rustix` の端末・イベント・ファイル操作と `unicode-width` を直接の依存として利用する案。依存の有効化とロック更新は[事前準備](worker-watch-task.md)で固定する。入力はポーリングで読み、代替画面・カーソル・端末属性をガードで管理する。通常終了、Ctrl+C、描画エラー、巻き戻し可能なパニックで復元する。強制終了は保証外。端末制御列は描画器の固定値のみとする。

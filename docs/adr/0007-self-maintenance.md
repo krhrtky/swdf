@@ -1,6 +1,8 @@
 # ADR 0007　Rust の保守対象と計測方法をプロファイルで指定する
 
-**状態**　採用。[実行手順](../../README.md#rust-リポジトリを保守する)と [SWDF を対象にした設定例](../../examples/rust/swdf.json)を参照。
+> コミット `dcd3093` 時点の決定記録。実装・検査手順の参照先は同コミット内のパスを示す。[再構築の設計](../design.md)も参照。
+
+**状態**　採用。[実行手順](../legacy-runtime.md#rust-リポジトリを保守する)と [SWDF を対象にした設定例](../../examples/rust/swdf.json)を参照。
 
 ## 背景
 
@@ -22,10 +24,10 @@ Rust リポジトリの保守では、現在のソースから改善箇所を探
 
 `worker --profile FILE` は、変更のないローカルの `HEAD` を一時ディレクトリにクローンして探索する。Cargo はオフラインで実行し、探索中に Codex を呼び出したり GitHub に書き込んだりしない。`worker --profile FILE --apply BASE` も、指定された完全なコミット SHA を基点として同じ探索を行う。
 
-1. **対象を固定する。** [プロファイル](../../src/autonomy/maintenance/config.rs)の `package` と `binary` が Cargo パッケージと観測する実行ファイルを指定する。`files` に列挙した `src/` 配下の既存の通常ファイルだけを変更できる。プロジェクト名による処理の切替は行わない。
-2. **診断から候補を集める。** [探索処理](../../src/autonomy/maintenance/repository.rs)は `cargo clippy -p <package>` でライブラリとバイナリを調べ、診断をファイルと lint ごとに数える。同じファイルの一か所だけを置換する提案を扱い、マクロ展開に由来する置換や、置換前後のどちらかが512バイトを超える案を除く。`MachineApplicable` のうち `redundant_pub_crate`、`wildcard_imports`、`enum_glob_use` は対象外とする。
-3. **既定値の参照を測る。** `lazyJsonLookups` の既定値は `false`。`true` の場合だけ `clippy::or_fun_call` のうち、型を `serde_json::Value` と確認できる直接参照を対象に加える。`unwrap_or(&data["key"])` を `unwrap_or_else(|| &data["key"])` に変えると、値があるときは既定値を参照せずに済む。[計測処理](../../src/autonomy/maintenance/profile.rs)は `workloads` の各引数列で対象バイナリを実行し、参照箇所ごとに値があった回数と既定値を評価した回数を数える。計測用の変更はコミットしない。
-4. **一件を選ぶ。** [事前委任と共通の選定関数](../../src/autonomy/intake.rs)を使う。全候補の優先度と観測時刻をそろえ、影響件数には省ける評価回数を用いる。省ける回数が0の参照箇所を除外し、ほかの適格な診断は0件とする。影響件数の多い順、同数ならファイル名・位置・lint 名で決まる識別子の昇順に選ぶ。候補がなければ `IDLE`。計測が完了しなければ停止する。
+1. **対象を固定する。** プロファイル（`src/autonomy/maintenance/config.rs`）の `package` と `binary` が Cargo パッケージと観測する実行ファイルを指定する。`files` に列挙した `src/` 配下の既存の通常ファイルだけを変更できる。プロジェクト名による処理の切替は行わない。
+2. **診断から候補を集める。** 探索処理（`src/autonomy/maintenance/repository.rs`）は `cargo clippy -p <package>` でライブラリとバイナリを調べ、診断をファイルと lint ごとに数える。同じファイルの一か所だけを置換する提案を扱い、マクロ展開に由来する置換や、置換前後のどちらかが512バイトを超える案を除く。`MachineApplicable` のうち `redundant_pub_crate`、`wildcard_imports`、`enum_glob_use` は対象外とする。
+3. **既定値の参照を測る。** `lazyJsonLookups` の既定値は `false`。`true` の場合だけ `clippy::or_fun_call` のうち、型を `serde_json::Value` と確認できる直接参照を対象に加える。`unwrap_or(&data["key"])` を `unwrap_or_else(|| &data["key"])` に変えると、値があるときは既定値を参照せずに済む。計測処理（`src/autonomy/maintenance/profile.rs`）は `workloads` の各引数列で対象バイナリを実行し、参照箇所ごとに値があった回数と既定値を評価した回数を数える。計測用の変更はコミットしない。
+4. **一件を選ぶ。** 事前委任と共通の選定関数（`src/autonomy/intake.rs`）を使う。全候補の優先度と観測時刻をそろえ、影響件数には省ける評価回数を用いる。省ける回数が0の参照箇所を除外し、ほかの適格な診断は0件とする。影響件数の多い順、同数ならファイル名・位置・lint 名で決まる識別子の昇順に選ぶ。候補がなければ `IDLE`。計測が完了しなければ停止する。
 5. **選んだ箇所を修正する。** `MachineApplicable` には Clippy の置換案を直接適用する。既定値の参照を遅延させる場合は、読取専用の `codex exec` に置換内容を生成させる。前後の空白を除いて Clippy の提案と完全に一致する場合だけ採用する。
 6. **効果と回帰を検査する。** 候補とマージ後の両方で、選んだファイルの該当 lint が一件だけ減り、ほかの診断件数と指定した実行結果が変わらないことを求める。参照を遅延させた場合は、既定値の評価回数が選定時に見込んだ回数だけ減ることも照合する。評価回数の減少から実運用での処理時間の短縮は推定しない。
 
@@ -38,15 +40,15 @@ SWDF の例は `lazyJsonLookups` を有効にし、`demo` と `demo --multi` を
 ## 適用権限と GitHub での確認
 
 - `--apply BASE` は、選択したプロファイルの `github` に指定したリポジトリとブランチに対して、候補一件の作成、ブランチの送信、PR 公開、通常のマージ、事後計測を許可する。保守者は基点と設定を事前に確認する。対象ブランチの先端とローカルの `HEAD` が基点に一致し、並行更新がないことを前提とする。
-- 適用には Unix 環境で Git、Clippy、オフラインでビルド・テストできる依存一式、GitHub にログイン済みの `gh` を用意する。Codex が修正案を生成する場合は `codex` にもログインする。Git と GitHub の書き込みは起動時に固定した[保守ワーカー](../../src/autonomy/maintenance.rs)が行う。
+- 適用には Unix 環境で Git、Clippy、オフラインでビルド・テストできる依存一式、GitHub にログイン済みの `gh` を用意する。Codex が修正案を生成する場合は `codex` にもログインする。Git と GitHub の書き込みは起動時に固定した保守ワーカー（`src/autonomy/maintenance.rs`）が行う。
 - `origin` は `https://github.com/<owner>/<repository>.git` とし、フォークでないリポジトリの既定ブランチを対象にする。マージコミットの許可と push 権限を確認する。`swdf/worker-` または `swdf/self-` で始まるブランチの PR が開いている間は新しい保守 PR を作らない。
 - 基点ごとに `target/swdf-worker/<base>.jsonl` を新規作成し、同じ作業ツリーでの重複適用を防ぐ。選定時に基点、プロファイルのダイジェスト、全候補の順位と計測結果を記録する。候補の差分と計測結果を確かめ、対象パッケージの `cargo clippy --all-targets` と `cargo test` を実行する。合格後に `swdf/worker-<base>` を送信して PR を作る。
-- [GitHub との照合](../../src/autonomy/maintenance/github.rs)では、`repo`、`id`、`branch` で対象を識別し、`workflow`、`path`、`job` で検査を特定する。同じ候補ブランチ・候補 SHA に対し、`push` と `pull_request` の両方で最新のワークフロー実行と指定ジョブの成功を求める。PR の基点・候補 SHA と[仮マージの親とツリー](../github.md#swdf-自身の-pr-での照合)を再確認する。
+- GitHub との照合（`src/autonomy/maintenance/github.rs`）では、`repo`、`id`、`branch` で対象を識別し、`workflow`、`path`、`job` で検査を特定する。同じ候補ブランチ・候補 SHA に対し、`push` と `pull_request` の両方で最新のワークフロー実行と指定ジョブの成功を求める。PR の基点・候補 SHA と[仮マージの親とツリー](../github.md#swdf-自身の-pr-での照合)を再確認する。
 - マージ後は PR と対象ブランチの先端から反映を確かめ、実際のマージの親とツリーも照合する。反映版を再ビルドし、候補と同じ計測結果を確認した場合だけ `OBSERVED` を返す。
 
 ## 既存 CLI との互換性
 
-`worker --self` は SWDF の[固定した入力](../../src/autonomy/maintenance/probes.rs)で引数9例、標準入力6例、対照5例を検査する。`worker --self --apply BASE` は `krhrtky/swdf` の `main` に対し、`src/main.rs` の該当する一つの式だけを Codex に提案させ、[使用可能な識別子と式の形](../../src/autonomy/maintenance/repair.rs)を検査する。選んだ失敗件数が0になり、ほかの計測値が変わらないことを求める。従来の実行記録 `target/swdf-self/<base>.jsonl` とブランチ名 `swdf/self-<base>` を維持する。`worker --profile` はこの固定入力に依存しない。
+`worker --self` は SWDF の固定した入力（`src/autonomy/maintenance/probes.rs`）で引数9例、標準入力6例、対照5例を検査する。`worker --self --apply BASE` は `krhrtky/swdf` の `main` に対し、`src/main.rs` の該当する一つの式だけを Codex に提案させ、使用可能な識別子と式の形（`src/autonomy/maintenance/repair.rs`）を検査する。選んだ失敗件数が0になり、ほかの計測値が変わらないことを求める。従来の実行記録 `target/swdf-self/<base>.jsonl` とブランチ名 `swdf/self-<base>` を維持する。`worker --profile` はこの固定入力に依存しない。
 
 ## 限界と停止時の対応
 

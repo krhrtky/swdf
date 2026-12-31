@@ -1,6 +1,8 @@
 # 候補の式の型を Rust で扱う実装計画
 
-**担当**　`swdf worker --plan` が [src/candidate.rs](../src/candidate.rs) と [tests/candidate.rs](../tests/candidate.rs) の2ファイルを修正する。
+> コミット `dcd3093` の旧実装を前提とした計画。本文のパスとコマンドは当時の構成に対応する。[再構築の対象](design.md)は別に定める。
+
+**担当**　`swdf worker --plan` が `src/candidate.rs` と `tests/candidate.rs` の2ファイルを修正する。
 
 ```swdf-plan
 {"id":"candidate-type-v1","files":["src/candidate.rs","tests/candidate.rs"]}
@@ -10,7 +12,7 @@
 
 ## 見直す箇所
 
-SWDF 本体は Rust で実装されている。リポジトリに独立した `.ts` や `.d.ts` はない。[単一ファイル](../examples/pager/single.json)・[複数ファイル](../examples/pager/multi.json)・[検索](../src/autonomy/search.rs) の例にある TypeScript は、SWDF が検査する入力である。
+SWDF 本体は Rust で実装されている。リポジトリに独立した `.ts` や `.d.ts` はない。[単一ファイル](../examples/pager/single.json)・[複数ファイル](../examples/pager/multi.json)・検索（`src/autonomy/search.rs`）の例にある TypeScript は、SWDF が検査する入力である。
 
 | 箇所 | 現状 | 変更方針 |
 |---|---|---|
@@ -19,7 +21,7 @@ SWDF 本体は Rust で実装されている。リポジトリに独立した `.
 | `validate_profile` | 登録メソッドの期待値と型名を比較する | 真偽値と安全な整数の区別を維持し、登録メソッドの期待値を列挙型で検査する |
 | `Candidate::verify` | ローカルの静的検査で型名を証拠に記録する | 要求型と推論型をそれぞれ従来の小文字の型名に変換する。実際にコンパイラを使う場合は従来どおり終了コードを照合する |
 
-[ADR 0003](adr/0003-runtime.md) に従い、[Oxc による型注釈の除去と QuickJS による実行](../src/runner.rs)、[隔離環境での tsc 検査](../src/candidate/static_check.rs) は維持する。[Quint のバックエンド](../spec/check_model.py) はモデル検査用で、今回の変更対象外とする。
+[ADR 0003](adr/0003-runtime.md) に従い、Oxc による型注釈の除去と QuickJS による実行（`src/runner.rs`）、隔離環境での tsc 検査（`src/candidate/static_check.rs`）は維持する。Quint のバックエンド（`spec/check_model.py`）はモデル検査用で、今回の変更対象外とする。
 
 ## worker の作業順
 
@@ -37,9 +39,9 @@ SWDF 本体は Rust で実装されている。リポジトリに独立した `.
 | 複数ファイルのうち1件で `returnType` が欠落、未知、宣言と不一致のいずれか | `SCOPE` |
 | 複数ファイルで `remaining` の期待値を整数から `false` に変更 | `PLAN` |
 | 真偽式に `p + n`、数値式に `n < p`、または論理式に `p < n && 1` を指定 | `SCOPE`。不正な候補の ref を作成しない |
-| [2回目の修正案](../src/demo/tests.rs) に `p < n \|\| (1 === 2)` を指定 | 理由 `SCOPE` で `HELD`。公開操作は0件 |
+| 2回目の修正案（`src/demo/tests.rs`）に `p < n \|\| (1 === 2)` を指定 | 理由 `SCOPE` で `HELD`。公開操作は0件 |
 | ローカルの複数ファイル検査 | `proof.reports` の `static` から参照した証拠の `type` ケースで、`expected` と `actual` はともに `{"src/pager.ts":"boolean","src/remaining.ts":"number"}` |
-| [単体配布の試験](../tests/runtime.rs) | 両デモとも2回目で `MERGED`。単一は通常215件・変異2件、複数は通常221件・変異3件。変異はすべて `KILLED` |
+| 単体配布の試験（`tests/runtime.rs`） | 両デモとも2回目で `MERGED`。単一は通常215件・変異2件、複数は通常221件・変異3件。変異はすべて `KILLED` |
 
 ## 検証
 
@@ -53,4 +55,4 @@ mise run verify
 
 ## worker への引き渡し
 
-[計画の実行手順](../README.md#計画を指定して候補の型判定を修正する)に従い、この文書を `swdf worker --plan docs/candidate-type-plan.md` に渡す。[ADR 0007](adr/0007-self-maintenance.md) に沿って、SWDF 自身の修正は通常の保守 PR で扱う。この計画に PR 公開やマージの許可は含まれない。
+[計画の実行手順](legacy-runtime.md#計画を指定して候補の型判定を修正する)に従い、この文書を `swdf worker --plan docs/candidate-type-plan.md` に渡す。[ADR 0007](adr/0007-self-maintenance.md) に沿って、SWDF 自身の修正は通常の保守 PR で扱う。この計画に PR 公開やマージの許可は含まれない。
