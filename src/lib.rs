@@ -96,6 +96,7 @@ fn canonical(data: &Value, out: &mut String) {
     }
 }
 
+#[must_use]
 pub fn canonical_json(data: &Value) -> String {
     let mut bytes = String::new();
     canonical(data, &mut bytes);
