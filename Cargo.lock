@@ -1970,6 +1970,7 @@ dependencies = [
  "base64 0.22.1",
  "httpdate",
  "jsonschema",
+ "libc",
  "oxc_allocator",
  "oxc_ast",
  "oxc_parser",
@@ -1980,12 +1981,14 @@ dependencies = [
  "ring",
  "rquickjs",
  "rusqlite",
+ "rustix",
  "serde",
  "serde_json",
  "sha2",
  "syn 2.0.119",
  "tempfile",
  "unicode-normalization",
+ "unicode-width",
 ]
 
 [[package]]

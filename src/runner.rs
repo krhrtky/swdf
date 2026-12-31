@@ -1,6 +1,8 @@
 mod process;
 pub use process::subprocess;
+pub(crate) use process::subprocess_as;
 
+use crate::watch::{Program, Role};
 use anyhow::{Context, Result, bail, ensure};
 use oxc_allocator::Allocator;
 use oxc_ast::ast::{BindingPatternKind, Declaration, Statement, TSType};
@@ -262,15 +264,34 @@ pub(crate) fn sandbox(
     }
     command.args(["--entrypoint", entry, image]).args(args);
     let mut run = || -> Result<Value> {
-        let output = subprocess(&mut command, Some(stdin), timeout, MIB)?;
+        let role = if model.is_some() {
+            Role::Model
+        } else {
+            Role::Verify
+        };
+        let output = subprocess_as(
+            &mut command,
+            Some(stdin),
+            timeout,
+            MIB,
+            Program::Docker,
+            role,
+        )?;
         ensure!(output.status.success(), "EXECUTION");
         serde_json::from_slice(&output.stdout).context("OUTPUT")
     };
     match run() {
         Ok(result) => Ok(result),
         Err(error) => {
-            let cleanup = subprocess(docker().args(["rm", "-f", &name]), None, timeout, MIB)
-                .context("STOP_UNKNOWN")?;
+            let cleanup = subprocess_as(
+                docker().args(["rm", "-f", &name]),
+                None,
+                timeout,
+                MIB,
+                Program::Docker,
+                Role::Cleanup,
+            )
+            .context("STOP_UNKNOWN")?;
             ensure!(
                 cleanup.status.success()
                     || String::from_utf8_lossy(&cleanup.stderr).contains("No such container"),
@@ -311,11 +332,13 @@ pub(crate) fn codex(runtime: &Value, limits: &Value, job: &Value, budget: &Value
         .context("BUDGET")?;
     ensure!(runtime["cap"] == cap, "BUDGET");
     let network = runtime["network"].as_str().context("MODEL")?;
-    let inspected = subprocess(
+    let inspected = subprocess_as(
         docker().args(["network", "inspect", network]),
         None,
         limits["idle"].as_u64().context("LIMITS")?,
         MIB,
+        Program::Docker,
+        Role::Network,
     )
     .context("NETWORK")?;
     ensure!(inspected.status.success(), "NETWORK");

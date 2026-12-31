@@ -1,9 +1,12 @@
 use super::{
     Worker, clone_at, git, oid,
     repair::{self, Edit},
-    revision, subprocess,
+    revision, string, subprocess_as,
 };
-use crate::digest;
+use crate::{
+    digest,
+    watch::{self, Choice, Mark, Program, Role, Stage},
+};
 use anyhow::{Context, Result, bail, ensure};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -161,8 +164,13 @@ fn check(dir: &Path, label: &str, args: &[&str]) -> Result<String> {
         .current_dir(dir)
         .env("CARGO_NET_OFFLINE", "true")
         .env("CARGO_TARGET_DIR", dir.join("target"));
-    let output =
-        subprocess(&mut cmd, None, 1800, 16 * 1024 * 1024).with_context(|| label.to_owned())?;
+    let (program, role) = if args[0] == "cargo" {
+        (Program::Cargo, Role::Test)
+    } else {
+        (Program::Target, Role::Verify)
+    };
+    let output = subprocess_as(&mut cmd, None, 1800, 16 * 1024 * 1024, program, role)
+        .with_context(|| label.to_owned())?;
     if !output.status.success() {
         for bytes in [&output.stdout, &output.stderr] {
             eprintln!(
@@ -214,6 +222,7 @@ fn review_id(base: &str, plan: &str, diff: &str) -> String {
 
 impl Worker {
     pub fn run_plan(path: &Path, args: &[&str]) -> Result<Value> {
+        watch::stage(Stage::Checkout);
         let root = env::current_dir()?.canonicalize()?;
         let document = load_plan(path)?;
         let base = revision(&root, "HEAD")?;
@@ -234,6 +243,7 @@ impl Worker {
             _ => bail!("PLAN_ARGUMENTS"),
         };
         check_base(&root, &base)?;
+        watch::stage(Stage::Select);
         if review.is_none()
             && prepared.is_none()
             && scope::completed(
@@ -242,13 +252,19 @@ impl Worker {
             )
         {
             result["result"] = json!("IDLE");
+            watch::measurement(Choice::Idle, Some(0));
+            watch::finish_cycle("IDLE");
             return Ok(result);
         }
+        watch::measurement(Choice::Select, Some(1));
         if args.is_empty() {
+            watch::finish_cycle("SELECT");
             return Ok(result);
         }
+        watch::stage(Stage::Checkout);
         let temp = tempfile::tempdir()?;
         let dir = clone_at(&root, temp.path(), &base)?;
+        watch::stage(Stage::Build);
         let source = fs::read_to_string(dir.join(SOURCE))?;
         let tests = fs::read_to_string(dir.join(TEST))?;
         let input = match review {
@@ -279,6 +295,7 @@ impl Worker {
         check_base(&root, &base)?;
         ensure!(load_plan(path)? == document, "PLAN_CHANGED");
         if review.is_some() {
+            watch::stage(Stage::Verify);
             ensure!(read(&path_to_patch)? == diff.as_bytes(), "REVIEW_CHANGED");
             verify(&dir, &source, &tests, &extended, &changed)?;
             ensure!(
@@ -292,10 +309,13 @@ impl Worker {
             );
             result["checks"] = json!(["BASELINE", "COMPATIBILITY", "VERIFY"]);
             result["result"] = json!("REVIEW_READY");
+            watch::mark(Mark::Verified, None);
             if write {
+                watch::stage(Stage::Apply);
                 git(&root, &["apply", "--check", "-"], Some(diff.as_bytes()))?;
                 git(&root, &["apply", "-"], Some(diff.as_bytes()))?;
                 result["result"] = json!("WRITTEN");
+                watch::mark(Mark::Applied, None);
             }
         } else {
             save(&output, "edits.json", &serde_json::to_vec(&proposal)?)?;
@@ -303,6 +323,7 @@ impl Worker {
             result["result"] = json!("PROPOSED");
         }
         save(&output, "report.json", &serde_json::to_vec_pretty(&result)?)?;
+        watch::finish_cycle(string(&result["result"])?);
         Ok(result)
     }
 }

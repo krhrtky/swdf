@@ -1,5 +1,4 @@
 use anyhow::{Result, bail, ensure};
-use serde_json::Value;
 use std::{
     io::{self, Read},
     path::Path,
@@ -12,13 +11,41 @@ fn read_input() -> Result<String> {
     Ok(text)
 }
 
-fn run() -> Result<Value> {
+fn run() -> Result<ExitCode> {
     let args: Vec<_> = std::env::args_os()
         .skip(1)
         .map(|arg| arg.into_string().unwrap_or_default())
         .collect();
     let args: Vec<_> = args.iter().map(String::as_str).collect();
+    #[cfg(unix)]
     match args.as_slice() {
+        ["tui", rest @ ..] if rest.len() <= 1 => {
+            swdf::watch::tui(rest.first().copied())?;
+            return Ok(ExitCode::SUCCESS);
+        }
+        ["--record", "worker", rest @ ..] => {
+            use swdf::watch::{self, Mode};
+            let mode = match rest {
+                ["--self"] => Mode::SelfCheck,
+                ["--local"] => Mode::Local,
+                ["--plan", ..] => Mode::Plan,
+                ["--profile", ..] => Mode::Profile,
+                _ => Mode::Worker,
+            };
+            let apply = matches!(
+                rest,
+                ["--profile", _, "--apply", _]
+                    | ["--plan", _, "--base", _, "--verify", _, "--write"]
+            );
+            return watch::record(mode, apply, || dispatch(&args[1..]));
+        }
+        _ => {}
+    }
+    dispatch(&args)
+}
+
+fn dispatch(args: &[&str]) -> Result<ExitCode> {
+    let value = match args {
         ["inspect-merge", base, head, merge] => {
             swdf::github::inspect_merge(Path::new("."), base, head, merge)
         }
@@ -68,22 +95,21 @@ fn run() -> Result<Value> {
             swdf::candidate::static_check::run(&serde_json::from_str(&read_input()?)?)
         }
         _ => bail!(
-            "usage: swdf gate | order | worker --capabilities | worker --plan FILE [--base BASE [--edits FILE | --verify DIGEST [--write]]] | worker --profile FILE [--apply BASE] | worker --self | inspect-merge BASE HEAD MERGE{}",
+            "usage: swdf tui [RUN_ID] | swdf [--record] worker ... | swdf gate | order | worker --capabilities | worker --plan FILE [--base BASE [--edits FILE | --verify DIGEST [--write]]] | worker --profile FILE [--apply BASE] | worker --self | inspect-merge BASE HEAD MERGE{}",
             if cfg!(feature = "typescript") {
                 " | worker --local | demo [--multi] | execute | static-check"
             } else {
                 ""
             }
         ),
-    }
+    }?;
+    println!("{value}");
+    Ok(ExitCode::SUCCESS)
 }
 
 fn main() -> ExitCode {
     match run() {
-        Ok(value) => {
-            println!("{value}");
-            ExitCode::SUCCESS
-        }
+        Ok(code) => code,
         Err(error) => {
             eprintln!("{error}");
             ExitCode::FAILURE

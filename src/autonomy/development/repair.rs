@@ -1,4 +1,5 @@
 use super::run;
+use crate::watch::{Program, Role};
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -88,7 +89,14 @@ fn generate(prompt: &str, schema: &Value, timeout: u64) -> Result<Vec<u8>> {
             "answer.json",
             "-",
         ]);
-    run(&mut cmd, Some(prompt.as_bytes()), timeout, "CODEX")?;
+    run(
+        &mut cmd,
+        Some(prompt.as_bytes()),
+        timeout,
+        "CODEX",
+        Program::Codex,
+        Role::Model,
+    )?;
     let mut answer = Vec::new();
     fs::File::open(dir.join("answer.json"))?
         .take((MAX_ANSWER + 1) as u64)

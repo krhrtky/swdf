@@ -306,6 +306,10 @@ impl Environment for Lab {
 }
 
 pub fn run_local() -> Result<Value> {
+    #[cfg(unix)]
+    use crate::watch::{self, Stage};
+    #[cfg(unix)]
+    watch::stage(Stage::Simulation);
     let lab = Lab::new()?;
     let (worker, p) = lab.setup()?;
     worker.activate(&lab.sign(&p), &Value::Null)?;
@@ -315,7 +319,18 @@ pub fn run_local() -> Result<Value> {
         for s in lab.sites.values() {
             s.now.set(number(&event["next"]));
         }
-        steps.len() < 3 && event["result"] == "MERGED"
+        let again = steps.len() < 3 && event["result"] == "MERGED";
+        #[cfg(unix)]
+        {
+            if let Some(decision) = event["result"].as_str() {
+                watch::finish_cycle(decision);
+            }
+            if again {
+                watch::begin_cycle(steps.len() as u64 + 1);
+                watch::stage(Stage::Simulation);
+            }
+        }
+        again
     })?;
     let f = worker.primary();
     let scope = f.auth().scope();
@@ -340,7 +355,8 @@ pub fn run_local() -> Result<Value> {
         let ops = lab.remote()?.requests(string(&job["order"]["workId"])?)?;
         let observation = f.ledger.last("follow", key)?;
         let receipt = f.ledger.get("outcome", string(&observation["evidence"])?)?;
-        let step = steps.iter().find(|s| s["key"] == key).context("A39")?;
+        let index = steps.iter().position(|s| s["key"] == key).context("A39")?;
+        let step = &steps[index];
         let ranking: Vec<_> = array(&step["candidates"])
             .iter()
             .map(|c| json!({"profile":c["profile"],"impact":c["impact"],"reason":c["reason"]}))
@@ -350,6 +366,8 @@ pub fn run_local() -> Result<Value> {
                 && observation["action"] == "OBSERVED",
             "A39 {ops:?} {observation} {steps:?}"
         );
+        #[cfg(unix)]
+        watch::local_observed(index as u64 + 1);
         outcomes.push(
             json!({"key":key,"outcome":observation["action"],"operations":ops,"candidates":ranking,
             "merge":job["merge"],"confirmedAt":w["tracking"]["confirmedAt"],"observedAt":receipt["data"]["at"],

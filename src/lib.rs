@@ -32,6 +32,7 @@ mod requirements;
 pub mod runner;
 #[cfg(feature = "typescript")]
 pub mod verifier;
+pub mod watch;
 mod workflow;
 
 use serde_json::{Value, json};

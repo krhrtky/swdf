@@ -1,4 +1,5 @@
 use super::{Object, digest, object, runner, text};
+use crate::watch::{Program, Role};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::{fs, path::Path, process::Command};
@@ -70,7 +71,7 @@ fn compile(sources: &Value, tools: &Path) -> Result<Value> {
         inputs[file] = digest(source).into();
     }
     let invoke = |args: &[String]| {
-        runner::subprocess(
+        runner::subprocess_as(
             Command::new(tools.join("node"))
                 .arg(tools.join("tsc"))
                 .args(args)
@@ -79,6 +80,8 @@ fn compile(sources: &Value, tools: &Path) -> Result<Value> {
             None,
             30,
             1024 * 1024,
+            Program::Node,
+            Role::Verify,
         )
     };
     let version = invoke(&["--version".into()])?;

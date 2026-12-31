@@ -40,12 +40,15 @@ fn inventory(log: &str) -> Result<()> {
         "autonomy::development::execution::an_order_must_be_ready_before_admission_and_expiry_settles_only_once",
         "standalone_binary_needs_only_git_for_both_local_workflows",
         "typescript_profiles_reject_apply_and_require_a_host_for_delegation",
+        "watch::self_measurement_tracks_every_probe_and_preserves_expected_rejections",
+        "watch::recording_is_opt_in_and_preserves_worker_output_even_if_storage_is_unsafe",
+        "watch::tests::rejects_missing_exit_and_truncation_or_replacement",
     ] {
         ensure!(passed.contains(name), "missing runtime exercise {name}");
     }
     ensure!(
-        passed.len() == 173,
-        "expected 173 runtime tests, found {}",
+        passed.len() == 193,
+        "expected 193 runtime tests, found {}",
         passed.len()
     );
     let coverage: HashSet<_> = passed

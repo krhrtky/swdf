@@ -1,5 +1,8 @@
 use super::{RustProfile, cargo, repair};
-use crate::runner::subprocess;
+use crate::{
+    runner::subprocess_as,
+    watch::{Program, Role},
+};
 use anyhow::{Context, Result, bail, ensure};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -49,7 +52,14 @@ fn observe(dir: &Path, binary: &Path, goal: &Goal) -> Result<Value> {
         .env_clear()
         .env("PATH", env::var_os("PATH").context("PATH")?)
         .args(&goal.args);
-    let output = subprocess(&mut cmd, Some(goal.stdin.as_bytes()), 120, 4 * 1024 * 1024)?;
+    let output = subprocess_as(
+        &mut cmd,
+        Some(goal.stdin.as_bytes()),
+        120,
+        4 * 1024 * 1024,
+        Program::Target,
+        Role::Candidate,
+    )?;
     ensure!(
         output.status.success() && output.stderr.is_empty(),
         "GOAL_EXECUTION"
