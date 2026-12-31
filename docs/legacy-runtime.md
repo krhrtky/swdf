@@ -52,7 +52,7 @@ cargo build --locked
 
 ## Rust リポジトリを保守する
 
-`worker --profile` は、指定した Cargo パッケージを Clippy で調べ、実行結果を保ちながら改善できる一か所を選ぶ。SWDF 自身を対象にするときも、他の Rust リポジトリと同じワーカーに [JSON プロファイル](../examples/rust/swdf.json)を渡す。
+`worker --profile` は、指定した Cargo パッケージを Clippy で調べ、実行結果を保ちながら改善できる一か所を選ぶ。SWDF 自身を対象にするときも、他の Rust リポジトリと同じワーカーに JSON プロファイル（`examples/rust/swdf.json`）を渡す。
 
 **信頼できる基点とプロファイルを選ぶ。** 探索だけでも対象の Rust コードをホスト上でビルド・実行する。Unix 環境で Git、Clippy とオフラインでビルドできる依存一式を用意し、変更のない作業ツリーのルートから実行する。
 
@@ -75,7 +75,7 @@ mise exec -- cargo run --locked --offline -- worker --profile examples/rust/swdf
 
 ### 他の Rust リポジトリで使う
 
-ビルド済みの `swdf` を使い、対象リポジトリのルートで `swdf worker --profile <プロファイルのパス>` を実行する。[設定例](../examples/rust/swdf.json)の各項目を対象に合わせる。設定の検査（`src/autonomy/maintenance/config.rs`）も参照。
+ビルド済みの `swdf` を使い、対象リポジトリのルートで `swdf worker --profile <プロファイルのパス>` を実行する。設定例（`examples/rust/swdf.json`）の各項目を対象に合わせる。設定の検査（`src/autonomy/maintenance/config.rs`）も参照。
 
 | 項目 | 指定内容 |
 |---|---|

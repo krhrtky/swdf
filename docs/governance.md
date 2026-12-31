@@ -8,7 +8,7 @@
 
 ## 一件の要求を決める
 
-[ページ送りの入力](../examples/pager/single.json) を使う保存・失効の試験（`tests/governance.rs`）は、Authority（`src/authority.rs`）の `auth.gov()` から台帳を開き、`seed_proposal(&gov, &order, now)` で人の採用判断を模擬する。実際の運用では次の手順で審査する。時刻は UTC の Unix 秒とする。
+ページ送りの入力（`examples/pager/single.json`） を使う保存・失効の試験（`tests/governance.rs`）は、Authority（`src/authority.rs`）の `auth.gov()` から台帳を開き、`seed_proposal(&gov, &order, now)` で人の採用判断を模擬する。実際の運用では次の手順で審査する。時刻は UTC の Unix 秒とする。
 
 1. `gov.plan_experiment(&proposal, &plan)` で候補 ID・版ごとに仮説、現状、代替案、反証条件、測定版・対象・件数・単位・反復数、基準値、許容誤差、予算、停止条件を固定する。試行ごとに返されたダイジェスト、試行番号、費用、実測値、測定感度、回帰の有無、証拠参照を記録する。件数、測定版、ダイジェスト、観測値に不足・不一致があれば `INSUFFICIENT` になる。所要時間または失敗件数の減少幅が許容誤差を超え、全回で回帰がなければ `SUPPORTED` になる。
 2. `gov.submit(&proposal)` は元資料、取得時点、利用者、原則、上位目標と機能目標、比較結果、理由、再検討条件、利用後の観測計画を保存する。原則ごとの優先順位・禁止違反・同順位の衝突を判定する。依存を `roots` から `parents` へ辿れない場合は `ESCALATE` になる。提案の推奨判断は `gov.get(&proposal)?["recommendation"]` から取得できる。

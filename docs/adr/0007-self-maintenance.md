@@ -2,7 +2,7 @@
 
 > コミット `dcd3093` 時点の決定記録。実装・検査手順の参照先は同コミット内のパスを示す。[再構築の設計](../design.md)も参照。
 
-**状態**　採用。[実行手順](../legacy-runtime.md#rust-リポジトリを保守する)と [SWDF を対象にした設定例](../../examples/rust/swdf.json)を参照。
+**状態**　採用。[実行手順](../legacy-runtime.md#rust-リポジトリを保守する)と SWDF を対象にした設定例（`examples/rust/swdf.json`）を参照。
 
 ## 背景
 

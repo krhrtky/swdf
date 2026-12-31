@@ -38,7 +38,7 @@ cargo test --locked
 ```
 
 - `gate` は観測済みスナップショットを入力に判定する。仕様例の出力は `"ALLOW_INTENT"`。この結果に書き込み権限はない。`order` は依頼単体の UTF-8 JSON を検査する。
-- デモ（`src/demo.rs`）は [単一ファイル](../examples/pager/single.json) と [2ファイル](../examples/pager/multi.json) のプロファイルをビルド時に組み込む。時刻、承認者、監視者、モデル、GitHub は模擬する。実際に候補を Git に固定し、別の Git 保管領域へ復元して API を実行し、2つの SQLite 台帳と署名を照合する。利用者の作業ブランチは変更しない。
+- デモ（`src/demo.rs`）は 単一ファイル（`examples/pager/single.json`） と 2ファイル（`examples/pager/multi.json`） のプロファイルをビルド時に組み込む。時刻、承認者、監視者、モデル、GitHub は模擬する。実際に候補を Git に固定し、別の Git 保管領域へ復元して API を実行し、2つの SQLite 台帳と署名を照合する。利用者の作業ブランチは変更しない。
 - デモは1回目に非公開ケースで失敗し、2回目に合格する。`events` で4操作の発行と照会、`reports` と `mutations` で実測件数と結果を確認する。Git の日時により SHA と監査参照は変動する。終了時に一時台帳を削除する。
 - 単体配布の試験（`tests/runtime.rs`）は空のディレクトリへ `swdf` をコピーし、環境変数を消して Git へのリンクだけを PATH に置く。両方のデモで各操作が1回ずつ発行され、通常検査が215件と221件で、変異を全件検出して `MERGED` になることを検査する。
 

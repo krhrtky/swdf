@@ -34,4 +34,4 @@ SWDF は、署名で承認した一件の要求を Codex に渡し、独立し�
 
 ## 旧実装の参照
 
-[旧 CLI と検証手順](docs/legacy-runtime.md) および [設定例](examples) は履歴資料である。削除前のファイルは `git show dcd3093:src/lib.rs` のようにパスを指定して確認できる。旧実装の挙動を新しい要件の根拠にはしない。
+[旧 CLI と検証手順](docs/legacy-runtime.md) は履歴資料である。削除前の実装や設定例は `git show dcd3093:src/lib.rs` や `git show dcd3093:examples/pager/single.json` で確認できる。旧実装の挙動を新しい要件の根拠にはしない。

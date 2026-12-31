@@ -12,7 +12,7 @@
 
 ## 見直す箇所
 
-SWDF 本体は Rust で実装されている。リポジトリに独立した `.ts` や `.d.ts` はない。[単一ファイル](../examples/pager/single.json)・[複数ファイル](../examples/pager/multi.json)・検索（`src/autonomy/search.rs`）の例にある TypeScript は、SWDF が検査する入力である。
+SWDF 本体は Rust で実装されている。リポジトリに独立した `.ts` や `.d.ts` はない。単一ファイル（`examples/pager/single.json`）・複数ファイル（`examples/pager/multi.json`）・検索（`src/autonomy/search.rs`）の例にある TypeScript は、SWDF が検査する入力である。
 
 | 箇所 | 現状 | 変更方針 |
 |---|---|---|
