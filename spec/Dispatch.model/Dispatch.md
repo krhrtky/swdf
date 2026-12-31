@@ -1,6 +1,6 @@
 # 受付から効果判定までの有限モデル
 
-[Dispatch.tla](Dispatch.tla) が一件の状態遷移を、[DispatchSpec.tla](DispatchSpec.tla) が独立に要求する性質を定義する。設計上の操作を入力した結果であり、実装の実行記録は使っていない。
+[Dispatch.tla](Dispatch.tla) が一件の状態遷移を、[DispatchSpec.tla](DispatchSpec.tla) が独立に要求する性質を定義する。モデル単独の探索と、[実装の監査記録を使う再生](#履歴との接続)を分けて検査する。
 
 最初に [標準2設定の検査](#結合検査の再現) で性質違反がないことを確認する。次に [対照と応答喪失4経路の比較](#応答を失った経路と対照の比較) で、期待する結果に到達できることを確かめる。後者は到達を否定した命題に対する反例が必要になる。
 
@@ -78,6 +78,8 @@ java -cp "$TLA2TOOLS_JAR" tlc2.TLC -workers 1 -config Probe.cfg MCDispatch.tla
 | Observe で候補版を無視する、HANDED_OFF から直接記録する | 順に `INVARIANT Version`、`PROPERTY Order` | 2 |
 
 ## 履歴との接続
+
+[実装からの再生](../../tests/replay.rs) は [README の手順](../../README.md#tla-の結合検査と復旧の比較) で実行する。台帳の確定順から、受付前、受付、初回検査、修正待ち、再検査、引き渡し、マージ、観測の8状態を復元する。2回目の費用予約では前回の失敗記録を要求し、修正待ちと再検査を分ける。送信と確定の4操作は種別、本文ハッシュ、順序を模擬送信先の記録と照合する。TLC が末尾に到達でき、マージを除いた7状態では到達できないことを求める。以下は実装から独立に再現できる例。
 
 [Replay.tla](Replay.tla) は `Visible = <<phase, attempt, handoffs>>` への投影を照合する。初期状態を含め、同じ K の確定順に並べる。一時ディレクトリの `Recorded.tla` に次の合成例を置く。
 
@@ -185,7 +187,7 @@ TLC 2.19 の幅優先探索を使う。上のコマンドで実行するのは�
 
 [D08](../../docs/design.md#中断なしの対照と比較する) のうち、外部適用後、記録前に応答を失う例を検査する。[MCRelease](MCRelease.tla) の `Follow(cut)` は `Advance` に含まれる遷移に限定し、同じ一件が初回に合格し、全ての操作が適用され、照会可能で、失効しない場合を選ぶ。`cut=0` が対照、1〜4 が応答を失う操作の番号。試験側が結果を書き込む経路は設けない。
 
-リポジトリのルートから次を実行する。`NoExpectedResult` は「規定の結果には到達しない」という否定命題。各回でこの不変条件の違反だけを要求し、表示された保存先のログの状態列を下表と照合する。通常の安全性検査にはこの命題を加えない。
+リポジトリのルートから次を実行する。`NoExpectedResult` は「規定の結果には到達しない」という否定命題。通常の安全性検査には加えない。各回でこの命題の違反を確認し、TLC 2.19 のログから全状態の `stage`、`remote`、消費・送信・確定の操作列を `awk` で照合する。期待する中断位置は経路名の順で決める。終点が同じでも中断位置のずれや中断の省略は不合格になる。
 
 ```sh
 (
@@ -195,13 +197,46 @@ TLC 2.19 の幅優先探索を使う。上のコマンドで実行するのは�
   cp spec/Dispatch.model/*.tla spec/Dispatch.model/MCRelease.cfg "$work/"
   cd "$work"
   pwd
+  cut=0
   for scenario in Direct AfterRef AfterPR AfterStatus AfterMerge; do
     sed "s/^NEXT Advance$/NEXT $scenario/" MCRelease.cfg > "$scenario.cfg"
     echo 'INVARIANT NoExpectedResult' >> "$scenario.cfg"
     result=0
     java -XX:+UseParallelGC -cp "$jar" tlc2.TLC -workers 1 -config "$scenario.cfg" MCRelease.tla > "$scenario.log" 2>&1 || result=$?
     test "$result" -eq 12 || exit 1
-    grep -F 'Invariant NoExpectedResult is violated.' "$scenario.log" || exit 1
+    grep -Fxq 'Error: Invariant NoExpectedResult is violated.' "$scenario.log" || exit 1
+    awk -v cut="$cut" '
+      /^State [0-9]+:/ { ++n; if ($2 != n ":") bad = 1 }
+      /^\/\\ / {
+        if ($3 != "=" || (n,$2) in v) bad = 1
+        v[n,$2] = substr($0, index($0, " = ") + 3)
+      }
+      function check(s,r,a,b,c) {
+        ++t
+        if (v[t,"stage"] != "\"" s "\"" || v[t,"remote"] != "\"" r "\"" ||
+            v[t,"issued"] != seq[a] || v[t,"sent"] != seq[b] || v[t,"confirmed"] != seq[c]) {
+          print FILENAME, "unexpected state", t
+          exit 1
+        }
+      }
+      END {
+        split("createRef createPR publishStatus merge", op)
+        seq[0] = "<<>>"
+        for (i=1; i<=4; i++) check("IDLE","NONE",0,0,0)
+        for (i=1; i<=4; i++) {
+          names = names (i>1 ? ", " : "") "\"" op[i] "\""
+          seq[i] = "<<" names ">>"
+          check("PREPARED","NONE",i-1,i-1,i-1)
+          check("CLAIMED","NONE",i,i-1,i-1)
+          check("FLIGHT","PENDING",i,i,i-1)
+          check("FLIGHT","APPLIED",i,i,i-1)
+          if (i == cut) check("UNKNOWN","APPLIED",i,i,i-1)
+          check("IDLE","NONE",i,i,i)
+        }
+        if (bad || n != t) exit 1
+        print FILENAME, n, "states OK"
+      }' "$scenario.log" || exit 1
+    cut=$((cut+1))
   done
 )
 ```
@@ -215,6 +250,8 @@ TLC 2.19 の幅優先探索を使う。上のコマンドで実行するのは�
 | `AfterMerge` | 25 | 4・4・3 |
 
 各中断例で `UNKNOWN` は1回。直前は `FLIGHT`、外部は既に `APPLIED`。次の状態は `IDLE` で確定数だけが1増える。5経路とも最後の `Row` と `Network` は同じ規定値。内容1、試行1、完全な合格、内部引き渡し1、統合確認済み、観測前。消費・送信・確定は各々4操作の順序列と一致する。
+
+**経路の取り違え**　上の `cd "$work"` の直後に `sed 's/AfterPR == Follow(2)/AfterPR == Follow(0)/' MCRelease.tla > altered && mv altered MCRelease.tla` を加える。TLC は同じ否定命題に反例を返すが、照合は `AfterPR.log unexpected state 14` で失敗する。`Follow(1)` に置き換えた場合は PR より先に ref の応答を失うため、9状態目で失敗する。
 
 **見逃しの検査**　一時コピーで [Release](Release.tla) の `Record ==` 直下に `/\ ~(stage = "UNKNOWN" /\ Len(sent) = 2)` を1行加える。PR 作成の応答喪失時だけ記録不能になる。通常の `MCRelease.cfg` は依然9,097状態で違反なし。上のループは `AfterPR` で期待した反例がなく失敗する。各設定を個別に調べると `AfterPR` は14状態、残キュー0、終了値0で到達不能、残り4経路は表どおり。これにより、再送禁止を保ったまま照会後に進めなくなる欠陥を区別できる。
 

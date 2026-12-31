@@ -1,8 +1,86 @@
-# SWDF — Software Factory の設計と仕様
+# SWDF — Rust で動かす Software Factory
 
-SWDF は、署名で承認した要求を一件ずつ Codex に渡し、独立検証に合格した候補を GitHub の保護ブランチに統合する仕組みを目指す。**マージできたか**と**利用者の課題が解決したか**を別々に判定する。
+[改訂依頼 PAGER-17-R2](spec/pager-revision.json) の承認から候補の修正、独立検査、模擬マージ、利用結果の判定までをローカルで再現できる。**実案件は再承認待ち**。旧依頼の上限20を21に広げ、総数22や小数などの範囲外は従来の挙動を守る。[判断の根拠と比較例](docs/adr/0013-pager-revision.md)
 
-**設計確認待ち。** このリポジトリには設計文書、形式仕様、スキーマ、判定例を収めている。設計確認後に Rust で実装する。実モデルの起動や GitHub への書き込みには別途許可が必要になる。
+## 一件を動かす
+
+Rust 1.87.0、Git、Node.js 26 を使う。動作確認環境は macOS。作業先には自分が管理する空のローカルディレクトリを指定する。下記の `mktemp` はリポジトリ外で独立した試験環境を一つ作る。
+
+```sh
+cargo build --locked
+work=$(mktemp -d)
+target/debug/swdf demo "$work"
+target/debug/swdf inspect "$work"
+target/debug/swdf observe "$work" 100 0 true
+```
+
+- `demo` の初回候補は公開例に合うが、最終位置20件と実動1件で失敗する。2回目は動的検査4,360件と対照・変異を通過する。`mockSends` は `createRef, createPR, publishStatus, merge` が順に各1回。`phase=MERGED`、利用結果は `outcome=WAIT` となる。
+- `inspect` は保存した承認、受領証、検査原本と確定済みの操作を再照合する。同じディレクトリで `demo` を再実行しても完了済みの仕事は増えない。別の空ディレクトリは別の試験環境であり、二重実行の防止はディレクトリ内に限る。
+- `observe` は観測期限に、期限前に届いた修正版の集計を模擬する。引数は最終ページ表示数、無効遷移数、途中からの移動成功。`100 0 true` で `OBSERVED`、`99 0 true` だけなら `NO_EXPANSION`、`100 1 true` だけなら `REEVALUATE`。検査原本の欠落や観測対象のマージ先の不一致があれば、既存の統合記録を保って報告を拒否する。達成・未達の確定報告が衝突すれば `REVIEW`。最後が `false` なら `SUSPENDED` で既存の統合記録を保持する。
+
+ローカルでの判定と再開の流れを示す。各操作の厳密な遷移は [R11](spec/factory.md) に従う。
+
+```mermaid
+flowchart TD
+    A["改訂依頼・模擬署名を照合"] --> B["基点で不具合を再現"]
+    B --> C["試行を予約・入力を固定"]
+    C --> D["回答を検査し候補を Git に固定"]
+    D --> E{"独立検査と対照"}
+    E -->|"修正可能・残枠あり・同じ失敗の反復なし"| C
+    E -->|"範囲外を変更・不明・上限到達"| F["停止"]
+    E -->|"全件合格"| G["受領証と検査原本を照合"]
+    G --> H["次の操作の権利を消費し一度だけ送信"]
+    H --> I{"送信先で適用を確認"}
+    I -->|"未確定"| J["UNKNOWN・照会のみ"]
+    J -->|"照会結果"| I
+    I -->|"拒否・矛盾"| F
+    I -->|"適用済み・残りあり"| G
+    I -->|"マージを確認"| K["MERGED・効果は WAIT"]
+    K --> L["証拠と対象版を再照合し利用結果を判定"]
+```
+
+### 回答案を検査する
+
+`verify` は [許可した戻り式](spec/verification-cases.md#候補式の文法) を Rust で評価する。例として `target/debug/swdf verify 'p < n'` は有効域の231組を通過しても域外42組で失敗し、終了値1になる。式単独の検査では案件を作らない。同じ式を回答として `run` で試すと、`phase=HELD`、`reason=OUTSIDE_CHANGE`、模擬送信0件で基点を維持する。
+
+次は [回答形式](spec/codex-answer.schema.json) に従うファイルを扱う例。例示データの分割に jq を使う。`input` は初回の承認・受付と模擬費用の予約を行い、[標準入力](spec/codex-execution.md#ローカルで再現する改訂依頼)のバイト列を出力する。実モデルは起動しない。
+
+```sh
+sample=$(mktemp -d)
+target/debug/swdf input "$sample/job" > "$sample/prompt"
+target/debug/swdf answers | jq '.[0]' > "$sample/first.json"
+target/debug/swdf answers | jq '.[1]' > "$sample/second.json"
+target/debug/swdf run "$sample/job" "$sample/first.json" "$sample/second.json"
+git --git-dir="$sample/job/product.git" log --oneline --parents main
+```
+
+`run` には試行番号順に1〜3ファイルを渡す。修正可能な違反で次の回答がなければ `BUILD` で待つ。`input` で次の指摘を取得し、確定済みの回答を先頭に含めて再度 `run` する。確定分は台帳から復元する。`input` の後に `run` で担当を引き継ぐと、通し実行と比べて担当世代と監査番号が1ずつ増える。費用予約と送信は重複しない。未確定操作は4枠の自動照会後に `reconcile DIR` で同じ操作だけを照会できる。
+
+終了値は正常終了0、拒否・エラー・停止1、回答待ちなどの途中状態2、操作未確定3。効果の達否は `outcome` で確認する。
+
+## 確かめられる範囲
+
+| 境界 | ローカルで動くもの | 実運用に残る条件 |
+|---|---|---|
+| [入力と判定](src/contract.rs) | 厳密な JSON、署名・世代・期限、受付・公開の判定、[診断](src/readiness.rs) | 認証済みの実台帳、業務上の判断、専用の鍵と権限分離 |
+| [候補作成と検証](src/local.rs) | テスト鍵、模擬回答または指定ファイル、実際の Git オブジェクト、[Rust の式評価](src/pager.rs)と [Node.js の API 実行](src/local/checks.rs)の全件照合 | 実モデル、隔離 VM、課金の強制、製品用の型検査・ビルド、未開示例と独立した検証環境 |
+| [永続化](src/local/ledger.rs)・[公開](src/local/release.rs) | SQLite の監査履歴、検証原本、模擬 GitHub を別 DB に保存。模擬時計、送信権と照会、実 Git の親・ツリー・履歴 | 実 GitHub の HTTP 接続、保護と認証の強制、実際の利用結果・監視・障害復旧 |
+| [選定](src/assessment/selection.rs)と[観測](src/assessment/observation.rs) | 順位付け、除外・停止、重複・矛盾・期限の判定 | 自動収集、委任認可、複数案件を継続運転するホストと導入先での実証 |
+
+この CLI は一件専用のローカル試験器で、外部の資格を受け取らない。テスト鍵は公開情報から再現できる。実際の署名、秘密、製品リポジトリを置かない。試験用の資料はすべて開示済み。[導入条件](spec/acceptance.md#5-段階的な導入と解除) を満たした扱いにはできない。
+
+## Rust の試験
+
+書式と静的解析には Rust の `rustfmt` と `clippy` コンポーネントを使う。
+
+```sh
+cargo test --locked
+cargo test --locked --test mutations -- --ignored --nocapture
+cargo fmt --all -- --check
+cargo clippy --locked --all-targets -- -D warnings
+```
+
+通常試験は [G・Q の347入力](tests/decisions.rs)、Q04 の4,096通りを2順、選定の全120順列、[中断・競合・改ざんの例](src/local/tests.rs) を含む。時間のかかる [M01〜M42 の変異試験](tests/mutations.rs) は上記2行目、Java が必要な [監査履歴の再生](tests/replay.rs) は下記で明示実行する。変異試験は一時コピーで判定を1か所ずつ変更し、指定したテストだけが想定の値で失敗することを要求する。
 
 ## 設計を確認する
 
@@ -15,24 +93,25 @@ SWDF は、署名で承認した要求を一件ずつ Codex に渡し、独立�
 | 誰が承認し、Codex に何を渡すか | [署名と起動経路](spec/approval.md) ・ [Codex の入力と回答](spec/codex-execution.md) |
 | 正常な候補と不良を区別できるか | [候補の検査例](spec/verification-cases.md#正常例と不良例を区別できるか) ・ [判定データの読み方](spec/acceptance.md#2-一件の具体例) |
 | 応答を失っても二重に送信しないか | [再開時の判定](docs/design.md#再開時に照合する例) ・ [中断なしの対照との比較](docs/design.md#中断なしの対照と比較する) |
-| 何をどの順で実装し、どう確かめるか | [実装順](docs/design.md#6-設計確認後の実装順と受入条件) ・ [受入基準](spec/acceptance.md) |
+| 何をどの順で実装し、どう確かめるか | [実装順](docs/design.md#6-実装順と受入条件) ・ [受入基準](spec/acceptance.md) |
 | この設計を選んだ理由 | [ADR 0012](docs/adr/0012-factory-boundaries.md) ・ [調査資料と採否](docs/research.md) |
 
 ## 形式仕様を検査する
 
-工場の実装がなくても、次の検査はローカルで実行できる。実モデルの起動や GitHub への書き込みは発生しない。
+モデル単独の検査と実装の履歴再生を分ける。実モデルの起動や GitHub への書き込みは発生しない。
 
 ### Quint の型検査とシナリオ
 
-Quint 0.35.1 を用意し、リポジトリのルートで実行する。[5モデル](spec/Factory.model) の型検査が成功し、[10シナリオ](spec/Factory.model/Scenarios.qnt) が全て通れば合格。
+Quint 0.35.1 を用意し、リポジトリのルートで実行する。状態遷移5モデルと[改訂依頼の有限集合](spec/Factory.model/Pager.qnt)を型検査し、[状態遷移10件](spec/Factory.model/Scenarios.qnt)とページ送り5件を実行する。
 
 ```sh
 (
   set -eu
-  for model in MCFactory MCCertification MCReadiness MCAdmission MCAutonomy; do
+  for model in MCFactory MCCertification MCReadiness MCAdmission MCAutonomy Pager; do
     quint typecheck "spec/Factory.model/$model.qnt"
   done
   quint test spec/Factory.model/Scenarios.qnt --backend=typescript --seed=42
+  quint test spec/Factory.model/Pager.qnt --backend=typescript --seed=42
 )
 ```
 
@@ -40,4 +119,8 @@ Quint 0.35.1 を用意し、リポジトリのルートで実行する。[5モ�
 
 Java 21 と TLA+ tools 1.7.4 を用意する。[受付と公開の結合検査](spec/Dispatch.model/Dispatch.md#結合検査の再現) では性質違反がないことを確認する。[応答を失った4経路と対照の比較](spec/Dispatch.model/Dispatch.md#応答を失った経路と対照の比較) では、各経路が期待した結果に到達することを反例で確認する。
 
-有限モデルで確認できる範囲には限りがある。永続化や外部サービスの挙動は、[構築後の受入試験](spec/acceptance.md#4-構築後の受入試験) で確かめる。
+`TLA2TOOLS_JAR` に JAR の絶対パスを設定後、以下でローカルの SQLite 履歴を [Dispatch](spec/Dispatch.model/Dispatch.md#履歴との接続) に投影する。実行した一件は8状態目に到達し、統合確認を抜いた履歴は到達できないことを要求する。全実行経路について実装との同値性を示す検査ではない。
+
+```sh
+cargo test --locked --test replay -- --ignored
+```

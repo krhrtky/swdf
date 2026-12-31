@@ -1,0 +1,107 @@
+{
+  "supersedes": "101/PAGER-17",
+  "status": "REAPPROVAL_REQUIRED",
+  "order": {
+    "v": 1,
+    "repo": 101,
+    "workId": "PAGER-17-R2",
+    "target": "main",
+    "base": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "problem": "一覧の最終ページで「次へ」が有効。B の (2,2) と (21,21) で true を再現。",
+    "goal": "整数 1 ≤ page ≤ total ≤ 21 に対し、次ページが存在する時だけ canNext を有効にする。",
+    "nonGoals": "範囲外入力、ページ数の算出、表示文言、ルーティングは変更しない。",
+    "files": [
+      "src/pager.ts"
+    ],
+    "criteria": [
+      {
+        "id": "AC-1",
+        "given": "有効な最終ページ（総数1〜21の整数）",
+        "when": "canNext(page,total) を呼ぶ",
+        "then": "false を返す"
+      },
+      {
+        "id": "AC-2",
+        "given": "有効な最終ページより前のページ（ページ番号と総数は1〜21の整数）",
+        "when": "canNext(page,total) を呼ぶ",
+        "then": "true を返す"
+      }
+    ]
+  },
+  "plan": {
+    "domain": {
+      "min": 1,
+      "max": 21,
+      "integersOnly": true
+    },
+    "outside": "preserve-base",
+    "counts": {
+      "public-AC-1": 1,
+      "private-AC-1": 20,
+      "public-AC-2": 1,
+      "private-AC-2": 209,
+      "regression": 4127,
+      "runtime": 2,
+      "static": 4,
+      "control": 4
+    },
+    "publicCases": [
+      {
+        "id": "AC-1",
+        "caseId": "last-two",
+        "file": "src/pager.ts",
+        "method": "canNext",
+        "args": [
+          2,
+          2
+        ],
+        "expected": false
+      },
+      {
+        "id": "AC-2",
+        "caseId": "first-of-two",
+        "file": "src/pager.ts",
+        "method": "canNext",
+        "args": [
+          1,
+          2
+        ],
+        "expected": true
+      }
+    ],
+    "runtime": [
+      {
+        "id": "last-disabled",
+        "args": [
+          3,
+          3
+        ],
+        "expected": 3
+      },
+      {
+        "id": "forward-enabled",
+        "args": [
+          20,
+          21
+        ],
+        "expected": 21
+      }
+    ],
+    "mutations": {
+      "bad-boundary": {
+        "suite": "private-AC-1",
+        "caseId": "last-twenty-one"
+      },
+      "always-off": {
+        "suite": "private-AC-2",
+        "caseId": "penultimate"
+      }
+    },
+    "observation": {
+      "durationSeconds": 604800,
+      "minimumLastPageViews": 100,
+      "maxInvalidTransitions": 0,
+      "requiresForwardSuccess": true
+    }
+  }
+}

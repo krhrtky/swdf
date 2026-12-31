@@ -231,7 +231,9 @@ F01〜F48 は Gherkin 仕様と共通の参照番号。各行は左の条件を�
 
 ### ページ送りの不具合を一巡させる
 
-1〜4 は [教材の検査計画](../spec/verification-cases.md#検査計画の完全な内訳) による模擬試験、5〜6 は利用結果を追う例である。教材の受入範囲は整数 `1 ≤ page ≤ total ≤ 20`。[PAGER-17](../spec/example.json) はさらに[範囲外の互換性](../spec/verification-cases.md#範囲外の互換性と教材の区別)を求めるため、教材には別の依頼と承認を使う。
+総数21まで直す [PAGER-17-R2](../spec/pager-revision.json) は[別の期待値と再承認](adr/0013-pager-revision.md)を使う。[ローカル実行手順](../README.md#一件を動かす) はこの改訂依頼を対象とする。
+
+以下の1〜4 は [教材の検査計画](../spec/verification-cases.md#検査計画の完全な内訳) による模擬試験、5〜6 は利用結果を追う例である。教材の受入範囲は整数 `1 ≤ page ≤ total ≤ 20`。[PAGER-17](../spec/example.json) はさらに[範囲外の互換性](../spec/verification-cases.md#範囲外の互換性と教材の区別)を求めるため、教材には別の依頼と承認を使う。
 
 | 段階 | 与える条件と操作 | 期待する結果 |
 |---|---|---|

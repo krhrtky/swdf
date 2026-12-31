@@ -2297,12 +2297,12 @@
       },
       {
         "id": "Q11",
-        "patch": [{"op":"replace","path":"/1/completed","value":100},{"op":"replace","path":"/1/elapsed","value":null}],
+        "patch": [{"op":"replace","path":"/1/completed","value":100},{"op":"replace","path":"/1/elapsed","value":false}],
         "expected": "INSUFFICIENT"
       },
       {
         "id": "Q11",
-        "patch": [{"op":"replace","path":"/1/completed","value":100},{"op":"replace","path":"/1/elapsed","value":null}],
+        "patch": [{"op":"replace","path":"/1/completed","value":100},{"op":"replace","path":"/1/elapsed","value":[]}],
         "expected": "INSUFFICIENT"
       },
       {
