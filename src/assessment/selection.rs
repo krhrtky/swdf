@@ -56,7 +56,7 @@ pub struct Selection {
     pub excluded: BTreeMap<String, Eligibility>,
 }
 
-fn rank(candidates: &[Candidate]) -> Option<Selection> {
+pub(crate) fn rank(candidates: &[Candidate]) -> Option<Selection> {
     let mut priorities = BTreeMap::new();
     let mut goals = BTreeMap::new();
     let mut versions = BTreeMap::new();

@@ -2,6 +2,18 @@
 
 [改訂依頼 PAGER-17-R2](spec/pager-revision.json) の承認から候補の修正、独立検査、模擬マージ、利用結果の判定までをローカルで再現できる。**実案件は再承認待ち**。旧依頼の上限20を21に広げ、総数22や小数などの範囲外は従来の挙動を守る。[判断の根拠と比較例](docs/adr/0013-pager-revision.md)
 
+## 課題を自動で探す
+
+[課題の発見と定期巡回](spec/discovery.md#手元で再現する) では、GitHub Issues、監視値、障害報告、別の検証元の再現記録を読み、目標との差から審査用の課題を生成する。チケットがなくても実測に基づき推薦できる。[設定例](spec/discovery.example.json) と手順中の JSON でネットワークなしで試せる。
+
+| コマンド | 動作 |
+|---|---|
+| `swdf scan DIR CONFIG` | 全件を収集し、根拠・除外理由・順位・次の一件を表示 |
+| `swdf watch DIR CONFIG` | 起動後に自動巡回。中断した場合も元の期限と確定済みの記録を保持 |
+| `swdf patrol-status DIR` ・ `swdf monitor DIR` | 最新結果を確認、または別プロセスで未起動・停滞を監視 |
+
+推薦は `REVIEW_ONLY`。外部課題の登録、実装の起動、マージの権限は与えない。下記の一件用コマンドとは別の状態ディレクトリで動かす。
+
 ## 一件を動かす
 
 Rust 1.87.0、Git、Node.js 26 を使う。動作確認環境は macOS。作業先には自分が管理する空のローカルディレクトリを指定する。下記の `mktemp` はリポジトリ外で独立した試験環境を一つ作る。
@@ -64,10 +76,10 @@ git --git-dir="$sample/job/product.git" log --oneline --parents main
 |---|---|---|
 | [入力と判定](src/contract.rs) | 厳密な JSON、署名・世代・期限、受付・公開の判定、[診断](src/readiness.rs) | 認証済みの実台帳、業務上の判断、専用の鍵と権限分離 |
 | [候補作成と検証](src/local.rs) | テスト鍵、模擬回答または指定ファイル、実際の Git オブジェクト、[Rust の式評価](src/pager.rs)と [Node.js の API 実行](src/local/checks.rs)の全件照合 | 実モデル、隔離 VM、課金の強制、製品用の型検査・ビルド、未開示例と独立した検証環境 |
-| [永続化](src/local/ledger.rs)・[公開](src/local/release.rs) | SQLite の監査履歴、検証原本、模擬 GitHub を別 DB に保存。模擬時計、送信権と照会、実 Git の親・ツリー・履歴 | 実 GitHub の HTTP 接続、保護と認証の強制、実際の利用結果・監視・障害復旧 |
-| [選定](src/assessment/selection.rs)と[観測](src/assessment/observation.rs) | 順位付け、除外・停止、重複・矛盾・期限の判定 | 自動収集、委任認可、複数案件を継続運転するホストと導入先での実証 |
+| [永続化](src/local/ledger.rs)・[公開](src/local/release.rs) | SQLite の監査履歴、検証原本、模擬 GitHub を別 DB に保存。模擬時計、送信権と照会、実 Git の親・ツリー・履歴 | 実 GitHub への公開、保護と認証の強制、実際の利用結果・監視・障害復旧 |
+| [収集と課題化](src/discovery.rs)・[選定](src/assessment/selection.rs)・[観測](src/assessment/observation.rs) | 定期巡回、取得の完全性、目標との比較、順位付け、除外・停止、重複・矛盾・期限の判定 | 接続先での実証、署名済み委任の独立認可、複数案件の実装までをつなぐホスト |
 
-この CLI は一件専用のローカル試験器で、外部の資格を受け取らない。テスト鍵は公開情報から再現できる。実際の署名、秘密、製品リポジトリを置かない。試験用の資料はすべて開示済み。[導入条件](spec/acceptance.md#5-段階的な導入と解除) を満たした扱いにはできない。
+GitHub Issues の収集だけが [専用の読取資格](spec/discovery.md#github-issues) を使う。ページ送りの実装・統合は一件専用のローカル試験である。テスト鍵は公開情報から再現できる。実際の署名、秘密、製品リポジトリを置かない。試験用の資料はすべて開示済み。[導入条件](spec/acceptance.md#5-段階的な導入と解除) を満たした扱いにはできない。
 
 ## Rust の試験
 

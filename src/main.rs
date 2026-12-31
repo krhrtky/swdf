@@ -1,9 +1,9 @@
 use anyhow::{Context, Result, bail};
 use serde_json::json;
 use std::{env, fs, path::Path, process::ExitCode};
-use swdf::{contract, local, pager};
+use swdf::{contract, discovery, local, pager};
 
-const USAGE: &str = "swdf demo DIR | input DIR | run DIR ANSWER.json... | inspect DIR | reconcile DIR | observe DIR VIEWS INVALID FORWARD_BOOL | verify EXPR | answers";
+const USAGE: &str = "swdf demo DIR | input DIR | run DIR ANSWER.json... | inspect DIR | reconcile DIR | observe DIR VIEWS INVALID FORWARD_BOOL | verify EXPR | answers | scan DIR CONFIG | watch DIR CONFIG [COUNT] | patrol-status DIR | monitor DIR";
 
 fn main() -> Result<ExitCode> {
     let args: Vec<String> = env::args().skip(1).collect();
@@ -11,6 +11,25 @@ fn main() -> Result<ExitCode> {
         [op] if op == "--help" || op == "-h" => {
             println!("{USAGE}");
             return Ok(ExitCode::SUCCESS);
+        }
+        [op, dir, config] if op == "scan" => discovery::scan(Path::new(dir), Path::new(config))?,
+        [op, dir, config, rest @ ..] if op == "watch" && rest.len() <= 1 => {
+            let count = rest.first().map(|s| s.parse()).transpose()?;
+            let ok = discovery::watch(Path::new(dir), Path::new(config), count)?;
+            return Ok(if ok {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            });
+        }
+        [op, dir] if op == "patrol-status" => discovery::status(Path::new(dir))?,
+        [op, dir] if op == "monitor" => {
+            let ok = discovery::monitor(Path::new(dir))?;
+            return Ok(if ok {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            });
         }
         [op, dir] if op == "inspect" => local::inspect(Path::new(dir))?,
         [op, dir] if op == "demo" => local::run(Path::new(dir), &local::demo_answers())?,
@@ -41,6 +60,9 @@ fn main() -> Result<ExitCode> {
         _ => bail!("{USAGE}"),
     };
     println!("{}", serde_json::to_string_pretty(&result)?);
+    if result["status"] == "RUNNING" {
+        return Ok(ExitCode::from(2));
+    }
     if result["passed"] == false || !result["reason"].is_null() {
         return Ok(ExitCode::FAILURE);
     }

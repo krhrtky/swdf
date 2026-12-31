@@ -1,0 +1,28 @@
+{
+  "target": "example/product@main",
+  "base": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "intervalSeconds": 2,
+  "maxDelaySeconds": 30,
+  "timeoutSeconds": 20,
+  "maxAgeSeconds": 600,
+  "sources": [
+    {"id": "metrics", "role": "observation", "location": "metrics.json"},
+    {"id": "checks", "role": "probe", "location": "checks.json"}
+  ],
+  "rules": [
+    {
+      "id": "pager",
+      "goal": "navigation",
+      "version": 1,
+      "priority": 1,
+      "measure": "failures",
+      "minSamples": 100,
+      "limit": 0,
+      "audience": "一覧の閲覧者",
+      "expected": "最終ページからの無効遷移を0件にし、途中からの遷移を維持する",
+      "nonGoals": "ページ数の算出と表示文言を変更しない",
+      "hypothesis": "最終位置だけ次への操作を無効にすると無効遷移がなくなる",
+      "refute": "修正後にも無効遷移がある、または途中から進めない"
+    }
+  ]
+}
