@@ -83,6 +83,11 @@ fn a04_a07_private_cases_detect_a_public_only_fix_then_verify_the_exact_recovere
     let order = &f.order;
     let plan = f.plan()?;
     let profile = &f.config["profile"];
+    for kind in [Value::Null, json!("boolean")] {
+        let mut specified = profile.clone();
+        specified["returnType"] = kind;
+        rejected(validate_plan(order, &plan, &specified), "SCOPE");
+    }
     let before = service.preflight(order, &plan)?;
     assert_eq!(before["red"]["actual"], true);
     assert_eq!(before["red"]["expected"], false);
@@ -245,6 +250,21 @@ fn r03_r04_two_files_are_one_diff_from_base_and_all_221_checks_run_for_each_muta
             artifacts.clone(),
         ],
     )?;
+    let report = proof["reports"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == "static")
+        .unwrap();
+    let types = artifacts[report["artifact"].as_str().unwrap()]["cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == "type")
+        .unwrap();
+    let expected = json!({"src/pager.ts":"boolean","src/remaining.ts":"number"});
+    assert_eq!(types["expected"], expected);
+    assert_eq!(types["actual"], expected);
     let mutations = proof["mutations"].as_array().unwrap();
     assert_eq!(mutations.len(), 3);
     for mutation in mutations {
@@ -508,6 +528,17 @@ fn a18_a19_mutation_survival_bad_anchor_wrong_failure_and_unbuildable_expression
 #[test]
 fn r13_multi_file_plan_requires_per_file_cases_mutations_and_numeric_results() -> Result<()> {
     let f = Example::new(true)?;
+    let plan = f.plan()?;
+    let mut profile = f.config["profile"].clone();
+    profile["modules"]["src/remaining.ts"]
+        .as_object_mut()
+        .unwrap()
+        .remove("returnType");
+    rejected(validate_plan(&f.order, &plan, &profile), "SCOPE");
+    for kind in ["string", "boolean"] {
+        profile["modules"]["src/remaining.ts"]["returnType"] = kind.into();
+        rejected(validate_plan(&f.order, &plan, &profile), "SCOPE");
+    }
     for (pointer, value) in [
         ("/cases/runtime/count-display/file", Value::Null),
         (
