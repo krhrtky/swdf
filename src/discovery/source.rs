@@ -93,7 +93,7 @@ fn request(url: &str, github: Option<(&str, &Value)>, deadline: u64) -> Result<V
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Expected {
+pub(super) struct Expected {
     id: String,
     revision: u64,
 }
@@ -125,31 +125,11 @@ impl Feed {
             self.through > 0 && self.through <= now && now - self.through < age,
             "STALE_SOURCE"
         );
-        let mut expected = BTreeMap::new();
-        for entry in self.expected {
-            ensure!(
-                expected.insert(entry.id, entry.revision).is_none(),
-                "DUPLICATE_MANIFEST_ID"
-            );
-        }
-        let mut records = BTreeMap::new();
-        let mut duplicates = 0;
-        for record in self.records {
+        for record in &self.records {
             record.check(source, self.through)?;
-            ensure!(
-                expected.get(&record.id) == Some(&record.revision),
-                "UNEXPECTED_REVISION"
-            );
-            if let Some(prev) = records.insert(record.id.clone(), record.clone()) {
-                ensure!(json!(prev) == json!(record), "CONTENT_CONFLICT");
-                duplicates += 1;
-            }
         }
-        let missing = expected.len() - records.len();
-        ensure!(
-            missing == 0,
-            "INCOMPLETE_SOURCE missing={missing} duplicates={duplicates}"
-        );
+        let (records, duplicates) =
+            reconcile(self.expected, self.records, |r| (&r.id, r.revision))?;
         Ok(Batch {
             id: source.id.clone(),
             through: self.through,
@@ -157,6 +137,38 @@ impl Feed {
             duplicates,
         })
     }
+}
+
+pub(super) fn reconcile<T: PartialEq>(
+    manifest: Vec<Expected>,
+    received: Vec<T>,
+    identity: impl Fn(&T) -> (&str, u64),
+) -> Result<(BTreeMap<String, T>, usize)> {
+    let mut expected = BTreeMap::new();
+    for entry in manifest {
+        ensure!(
+            expected.insert(entry.id, entry.revision).is_none(),
+            "DUPLICATE_MANIFEST_ID"
+        );
+    }
+    let mut records = BTreeMap::new();
+    let mut duplicates = 0;
+    for record in received {
+        let (id, revision) = identity(&record);
+        ensure!(expected.get(id) == Some(&revision), "UNEXPECTED_REVISION");
+        if let Some(prev) = records.get(id) {
+            ensure!(prev == &record, "CONTENT_CONFLICT");
+            duplicates += 1;
+        } else {
+            records.insert(id.to_owned(), record);
+        }
+    }
+    let missing = expected.len() - records.len();
+    ensure!(
+        missing == 0,
+        "INCOMPLETE_SOURCE missing={missing} duplicates={duplicates}"
+    );
+    Ok((records, duplicates))
 }
 
 pub(super) fn read(

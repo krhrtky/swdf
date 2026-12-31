@@ -1,3 +1,4 @@
+pub mod delegated;
 mod host;
 mod source;
 
@@ -137,7 +138,7 @@ impl Policy {
     }
 }
 
-#[derive(Serialize, Deserialize, Clone)]
+#[derive(Serialize, Deserialize, Clone, PartialEq)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct Record {
     id: String,
@@ -148,7 +149,7 @@ struct Record {
     event: Event,
 }
 
-#[derive(Serialize, Deserialize, Clone)]
+#[derive(Serialize, Deserialize, Clone, PartialEq)]
 #[serde(
     deny_unknown_fields,
     tag = "type",
@@ -220,6 +221,29 @@ struct Draft {
 }
 
 type Evidence<'a> = (&'a str, &'a Record);
+
+fn assessment(
+    assigned: bool,
+    resolved: bool,
+    samples: u64,
+    min_samples: u64,
+    impact: u64,
+    limit: u64,
+) -> (&'static str, Eligibility, &'static str) {
+    if assigned {
+        return ("DEFER", Eligibility::AlreadyAssigned, "ALREADY_ASSIGNED");
+    }
+    if resolved {
+        return ("DECLINE", Eligibility::Resolved, "RESOLVED");
+    }
+    if samples < min_samples {
+        return ("DEFER", Eligibility::Defer, "INSUFFICIENT_SAMPLES");
+    }
+    if impact <= limit {
+        return ("DECLINE", Eligibility::Decline, "GOAL_MET");
+    }
+    ("PROPOSE", Eligibility::Eligible, "CONFIRMED_GAP")
+}
 
 fn proposals(policy: &Policy, rows: &[Evidence<'_>]) -> Result<(Vec<Draft>, Vec<Value>)> {
     let mut groups = BTreeMap::<&str, Vec<Evidence>>::new();
@@ -320,20 +344,20 @@ fn proposals(policy: &Policy, rows: &[Evidence<'_>]) -> Result<(Vec<Draft>, Vec<
         if first == u64::MAX {
             continue;
         }
+        let measured = assessment(
+            assigned,
+            reports > 0 && active == 0 && window.is_none(),
+            samples,
+            rule.min_samples,
+            impact,
+            rule.limit,
+        );
         let (recommendation, eligibility, reason) = if probes.len() > 1 {
             ("ESCALATE", Eligibility::Escalate, "CONFLICTING_PROBES")
-        } else if assigned {
-            ("DEFER", Eligibility::AlreadyAssigned, "ALREADY_ASSIGNED")
-        } else if reports > 0 && active == 0 && window.is_none() {
-            ("DECLINE", Eligibility::Resolved, "RESOLVED")
-        } else if samples < rule.min_samples {
-            ("DEFER", Eligibility::Defer, "INSUFFICIENT_SAMPLES")
-        } else if impact <= rule.limit {
-            ("DECLINE", Eligibility::Decline, "GOAL_MET")
-        } else if !probes.contains(&(true, true)) {
+        } else if measured.1 == Eligibility::Eligible && !probes.contains(&(true, true)) {
             ("DEFER", Eligibility::Defer, "REPRODUCTION_REQUIRED")
         } else {
-            ("PROPOSE", Eligibility::Eligible, "CONFIRMED_GAP")
+            measured
         };
         let candidate = Candidate {
             id: rule.id.clone(),

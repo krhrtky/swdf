@@ -62,6 +62,7 @@ pub struct Profile {
     pub request: Value,
     pub revision: Value,
     pub base: String,
+    pub permit: Option<super::autonomy::Permit>,
 }
 
 impl Profile {
@@ -101,6 +102,7 @@ impl Profile {
             request,
             revision,
             base: base.to_owned(),
+            permit: None,
         })
     }
 
@@ -109,6 +111,9 @@ impl Profile {
     }
 
     pub fn health(&self, now: u64) -> Value {
+        if let Some(permit) = &self.permit {
+            return permit.health(self, now);
+        }
         let config = &self.plan()["qualification"]["configDigest"];
         json!({"repo":101,"target":"main","generation":1,"changeClass":"navigation",
             "configDigest":config,"now":now,"trustedClock":true,"monitorAt":START,"state":"HEALTHY",
@@ -117,6 +122,16 @@ impl Profile {
     }
 
     pub fn input(&self, a: usize, previous: Value) -> Result<Vec<u8>> {
+        if let Some(permit) = &self.permit {
+            let mut payload = permit.api.input();
+            payload["order"] = self.request["order"].clone();
+            payload["attempt"] = json!(a);
+            payload["previous"] = previous;
+            return join(
+                &[permit.instruction().as_bytes(), &canonical(&payload)],
+                LIMIT,
+            );
+        }
         let payload = json!({
             "order":self.request["order"],"attempt":a,"base":{"src/pager.ts":checks::source(checks::ORIGINAL)},
             "edits":[{"file":"src/pager.ts","method":"canNext",
@@ -185,4 +200,88 @@ pub(super) fn validate_revision(revision: &Value) -> Result<()> {
         "OBSERVATION_PLAN"
     );
     Ok(())
+}
+
+impl Profile {
+    pub fn file(&self) -> &str {
+        self.request["order"]["files"][0].as_str().unwrap()
+    }
+    pub fn key(&self) -> String {
+        let order = &self.request["order"];
+        format!("{}/{}", order["repo"], order["workId"].as_str().unwrap())
+    }
+    pub fn feedback(&self) -> Result<Vec<(&'static str, String)>> {
+        let Some(permit) = &self.permit else {
+            return Ok(vec![
+                (
+                    "AC-1",
+                    "最終ページで canNext の期待は false、実測は true。".into(),
+                ),
+                (
+                    "AC-2",
+                    "途中のページで canNext の期待は true、実測は false。".into(),
+                ),
+            ]);
+        };
+        let public = permit.api.input();
+        let cases = public["publicCases"].as_array().context("MISSING_CASES")?;
+        ["AC-1", "AC-2"]
+            .into_iter()
+            .map(|id| {
+                let case = cases
+                    .iter()
+                    .find(|v| v["id"] == id)
+                    .context("MISSING_CASE")?;
+                let expected = case["expected"].as_bool().context("EXPECTED_BOOLEAN")?;
+                Ok((
+                    id,
+                    format!(
+                        "{} の期待は {expected}、実測は {}。",
+                        permit.api.method, !expected
+                    ),
+                ))
+            })
+            .collect()
+    }
+    pub fn signer(&self) -> &'static str {
+        if self.permit.is_some() {
+            "authorizer"
+        } else {
+            "maintainer"
+        }
+    }
+    pub fn pr(&self) -> u64 {
+        self.permit.as_ref().map_or(17, |p| p.number)
+    }
+    pub fn expression<'a>(&self, answer: &'a Value) -> Result<&'a str> {
+        match &self.permit {
+            Some(p) => p.api.expression(answer),
+            None => checks::expression(answer),
+        }
+    }
+    pub fn source(&self, expr: &str) -> Result<String> {
+        if let Some(p) = &self.permit {
+            return Ok(p.api.source(expr));
+        }
+        pager::verify(expr)?;
+        Ok(checks::source(expr))
+    }
+    pub fn preflight(&self, src: &str) -> Result<()> {
+        match &self.permit {
+            Some(p) => p.api.preflight(src),
+            None => checks::preflight(src),
+        }
+    }
+    pub fn verify_candidate(&self, src: &str) -> Result<checks::Verdict> {
+        match &self.permit {
+            Some(p) => p.api.verify(src, self.plan()),
+            None => checks::verify(src, self.plan()),
+        }
+    }
+    pub fn proof(&self, binding: &str, evidence: &Value) -> Result<Value> {
+        match &self.permit {
+            Some(p) => p.api.proof(self.plan(), binding, evidence),
+            None => checks::proof(self.plan(), binding, evidence),
+        }
+    }
 }

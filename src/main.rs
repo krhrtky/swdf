@@ -1,15 +1,40 @@
 use anyhow::{Context, Result, bail};
 use serde_json::json;
 use std::{env, fs, path::Path, process::ExitCode};
+use swdf::local::autonomy;
 use swdf::{contract, discovery, local, pager};
 
-const USAGE: &str = "swdf demo DIR | input DIR | run DIR ANSWER.json... | inspect DIR | reconcile DIR | observe DIR VIEWS INVALID FORWARD_BOOL | verify EXPR | answers | scan DIR CONFIG | watch DIR CONFIG [COUNT] | patrol-status DIR | monitor DIR";
+const USAGE: &str = "swdf demo DIR | input DIR | run DIR ANSWER.json... | inspect DIR | reconcile DIR | observe DIR VIEWS INVALID FORWARD_BOOL | verify EXPR | answers | scan DIR CONFIG | watch DIR CONFIG [COUNT] | patrol-status DIR | monitor DIR | auto-init DIR [CONFIG] | auto DIR [COUNT] | auto-status DIR | auto-monitor DIR [--watch] | auto-reconcile DIR | auto-stop DIR";
 
 fn main() -> Result<ExitCode> {
     let args: Vec<String> = env::args().skip(1).collect();
     let result = match args.as_slice() {
         [op] if op == "--help" || op == "-h" => {
             println!("{USAGE}");
+            return Ok(ExitCode::SUCCESS);
+        }
+        [op, dir, args @ ..] if op == "auto-init" && args.len() <= 1 => {
+            autonomy::init(Path::new(dir), args.first().map(Path::new))?
+        }
+        [op, dir, args @ ..] if op == "auto" && args.len() <= 1 => {
+            let count = args.first().map(|v| v.parse()).transpose()?;
+            return Ok(if autonomy::run_loop(Path::new(dir), count)? {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            });
+        }
+        [op, dir] if op == "auto-status" => autonomy::status(Path::new(dir))?,
+        [op, dir, watch] if op == "auto-monitor" && watch == "--watch" => {
+            autonomy::watchdog(Path::new(dir))?
+        }
+        [op, dir] if op == "auto-reconcile" => autonomy::reconcile(Path::new(dir))?,
+        [op, dir] if op == "auto-monitor" => autonomy::monitor(Path::new(dir))?,
+        [op, dir] if op == "auto-stop" => {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&autonomy::stop(Path::new(dir))?)?
+            );
             return Ok(ExitCode::SUCCESS);
         }
         [op, dir, config] if op == "scan" => discovery::scan(Path::new(dir), Path::new(config))?,

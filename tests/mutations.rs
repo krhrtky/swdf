@@ -159,6 +159,7 @@ fn sandbox(root: &Path) -> Result<tempfile::TempDir> {
         "spec/approval-vector.json",
         "spec/codex-answer.schema.json",
         "spec/pager-revision.json",
+        "spec/autonomy.example.json",
     ] {
         let source = root.join(path);
         ensure!(

@@ -1,3 +1,5 @@
+pub mod api;
+
 use crate::contract::{hash, valid_answer};
 use crate::pager::{self, PREFIX, SUFFIX};
 use anyhow::{Context, Result, ensure};
@@ -21,7 +23,7 @@ pub fn answer(expr: &str) -> Value {
        "unresolved":[]})
 }
 
-pub fn expression(answer: &Value) -> Result<&str> {
+fn answer_content<'a>(answer: &'a Value, file: &str) -> Result<&'a str> {
     ensure!(valid_answer(answer), "INVALID_ANSWER");
     ensure!(answer["unresolved"] == json!([]), "UNRESOLVED");
     let ids: Vec<_> = answer["criteria"]
@@ -35,12 +37,14 @@ pub fn expression(answer: &Value) -> Result<&str> {
         "CRITERIA"
     );
     let changes = answer["changes"].as_array().unwrap();
-    ensure!(
-        changes.len() == 1 && changes[0]["file"] == "src/pager.ts",
-        "SCOPE"
-    );
+    ensure!(changes.len() == 1 && changes[0]["file"] == file, "SCOPE");
     let content = changes[0]["content"].as_str().context("CONTENT")?;
     ensure!(content.len() <= 65536, "OUTPUT_LIMIT");
+    Ok(content)
+}
+
+pub fn expression(answer: &Value) -> Result<&str> {
+    let content = answer_content(answer, "src/pager.ts")?;
     let expr = content
         .strip_prefix(PREFIX)
         .and_then(|s| s.strip_suffix(SUFFIX))
@@ -138,7 +142,7 @@ pub struct Measurements {
     exit: i32,
 }
 
-fn measure(source: &str) -> Result<Measurements> {
+fn node_grid(source: &str, method: &str, extra_calls: &str) -> Result<(Vec<Value>, i32)> {
     let points = pager::representatives();
     let literals = points
         .iter()
@@ -147,9 +151,11 @@ fn measure(source: &str) -> Result<Measurements> {
         .join(",");
     let harness = format!(
         r#"
-const points = [{literals}];
-const grid = points.flatMap((p,i) => points.map((n,j) => [i,j,canNext(p,n)]));
-console.log(JSON.stringify([grid,[canNext(1,3),prev(2),next(3,3),next(20,21)]]));
+((evaluate) => {{
+  const points = [{literals}];
+  const grid = points.flatMap((p,i) => points.map((n,j) => [i,j,evaluate(p,n)]));
+  globalThis.console.log(globalThis.JSON.stringify([grid,[{extra_calls}]]));
+}})({method});
 "#
     );
     let mut child = Command::new("node")
@@ -168,8 +174,9 @@ console.log(JSON.stringify([grid,[canNext(1,3),prev(2),next(3,3),next(20,21)]]))
         .write_all(format!("{source}{harness}").as_bytes())?;
     let out = child.wait_with_output()?;
     ensure!(out.status.success(), "RUNTIME_ERROR");
-    let (grid, extra): (Vec<(usize, usize, Value)>, [Value; 4]) =
+    let (grid, extra): (Vec<(usize, usize, Value)>, Vec<Value>) =
         serde_json::from_slice(&out.stdout)?;
+    ensure!(grid.len() == points.len() * points.len(), "INCOMPLETE_GRID");
     let mut values = Vec::with_capacity(grid.len() + extra.len());
     for (index, (i, j, value)) in grid.into_iter().enumerate() {
         ensure!(
@@ -179,13 +186,22 @@ console.log(JSON.stringify([grid,[canNext(1,3),prev(2),next(3,3),next(20,21)]]))
         values.push(value);
     }
     values.extend(extra);
+    Ok((values, out.status.code().context("NODE_EXIT")?))
+}
+
+fn measure(source: &str) -> Result<Measurements> {
+    let (values, exit) = node_grid(
+        source,
+        "canNext",
+        "evaluate(1,3),prev(2),next(3,3),next(20,21)",
+    )?;
     let (failures, ran) = inspect(&values)?;
     Ok(Measurements {
         values,
         failures,
         ran,
         source: source.to_owned(),
-        exit: out.status.code().context("NODE_EXIT")?,
+        exit,
     })
 }
 

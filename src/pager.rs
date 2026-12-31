@@ -90,13 +90,20 @@ fn acceptance(p: f64, n: f64) -> Option<bool> {
     Some(pages.next().is_some())
 }
 
+fn guarded(expression: &Expression, p: f64, n: f64) -> bool {
+    if p < 1. || p > n {
+        return false;
+    }
+    expression.eval(p, n)
+}
+
+pub(crate) fn predicate(source: &str) -> Result<impl Fn(f64, f64) -> bool + use<>> {
+    let expression = Expression::parse(source)?;
+    Ok(move |p, n| guarded(&expression, p, n))
+}
+
 fn evaluate(expression: &Expression) -> (Failures, Vec<Value>) {
-    let can_next = |p: f64, n: f64| {
-        if p < 1. || p > n {
-            return false;
-        }
-        expression.eval(p, n)
-    };
+    let can_next = |p, n| guarded(expression, p, n);
     let next = |p: u8, n: u8| {
         if can_next(p.into(), n.into()) {
             p + 1

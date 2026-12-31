@@ -18,20 +18,20 @@ impl Factory {
         let c = job.candidate()?;
         let plan = self.profile.plan();
         let receipt = &job.receipt.as_ref().context("RECEIPT")?["data"]["receiptDigest"];
-        let reference = "refs/heads/swdf/101/PAGER-17-R2";
+        let reference = format!("refs/heads/swdf/{}", self.profile.key());
         let body = match i {
             0 => json!({"ref":reference,"sha":c.head}),
             1 => {
-                json!({"head":reference,"base":"main","workId":"PAGER-17-R2","digest":plan["orderDigest"],"receipt":receipt})
+                json!({"head":reference,"base":"main","workId":self.profile.request["order"]["workId"],"digest":plan["orderDigest"],"receipt":receipt})
             }
             2 => {
                 json!({"sha":c.head,"context":"swdf/verified-v1","state":"success","receipt":receipt})
             }
-            3 => json!({"number":17,"sha":c.head,"merge_method":"merge"}),
+            3 => json!({"number":self.profile.pr(),"sha":c.head,"merge_method":"merge"}),
             _ => anyhow::bail!("INVALID_OPERATION"),
         };
         Ok(
-            json!({"repo":101,"operation":OPS[i],"actor":(["publisher","publisher","verifier","merger"][i]),"body":body}),
+            json!({"repo":self.profile.request["order"]["repo"],"operation":OPS[i],"actor":(["publisher","publisher","verifier","merger"][i]),"body":body}),
         )
     }
 
@@ -39,10 +39,10 @@ impl Factory {
         let mut value = self.request(job, i)?;
         match i {
             1 => {
-                value["pr"] = json!(17);
+                value["pr"] = json!(self.profile.pr());
                 value["head"] = json!(job.candidate()?.head);
             }
-            2 => value["app"] = json!(42),
+            2 => value["app"] = self.profile.plan()["app"].clone(),
             3 => {
                 let merged = self.product.merge(&self.profile.base, job.candidate()?)?;
                 value["merge"] = json!(merged);
@@ -123,17 +123,51 @@ impl Factory {
             let plan = self.profile.plan();
             let snapshot = json!({"order":self.profile.request["order"],"plan":plan,
                 "candidate":{"attempt":job.trials.len(),"head":candidate.head,"tree":candidate.tree,
-                            "parents":candidate.parents,"modified":["src/pager.ts"],"pr":17},
+                            "parents":candidate.parents,"modified":[self.profile.file()],"pr":self.profile.pr()},
                 "proof":proof,
-                "live":{"repo":101,"target":"main","pr":17,"base":self.profile.base,
+                "live":{"repo":self.profile.request["order"]["repo"],"target":"main","pr":self.profile.pr(),"base":self.profile.base,
                   "head":status["body"]["sha"],"tree":candidate.tree,"app":status["app"],"status":status["body"]["state"],
-                  "health":self.profile.health(self.now),"epoch":1,"inputs":plan["inputs"],"policyDigest":plan["policyDigest"],
+                  "health":self.profile.health(self.now),"epoch":plan["epoch"],"inputs":plan["inputs"],"policyDigest":plan["policyDigest"],
                   "receiptDigest":status["body"]["receipt"],"strict":true,"protected":true,"eligible":true,
                   "authorized":true,"withinBudget":job.cost()<=super::BUDGET,"unspent":job.pending().is_none()}});
             let verdict = gate(&snapshot);
             ensure!(verdict == "ALLOW_INTENT", "{verdict}");
         }
         Ok(())
+    }
+
+    pub(super) fn ready_to_publish(&self, job: &mut Job) -> Result<bool> {
+        let Some(permit) = &self.profile.permit else {
+            return Ok(true);
+        };
+        if job.operations.len() < 2 {
+            return Ok(true);
+        }
+        self.authorize(job)?;
+        let head = &job.candidate()?.head;
+        let ci = job.ci.as_ref().context("MISSING_CI")?;
+        ensure!(
+            &ci.head == head && !permit.sim.changed_sha,
+            "CI_HEAD_CHANGED"
+        );
+        ensure!(!permit.sim.failed_ci, "CI_FAILED");
+        if ci.passed {
+            return Ok(true);
+        }
+        let deadline = ci.started + permit.ci_timeout;
+        ensure!(self.now < deadline, "CI_TIMEOUT");
+        if self.now < ci.next {
+            return Ok(false);
+        }
+        let ci = job.ci.as_mut().unwrap();
+        if self.now - ci.started < permit.sim.ci_delay {
+            ci.next = (self.now + 5).min(deadline);
+            self.ledger.record(job, self.now, "WAIT_CI")?;
+            return Ok(false);
+        }
+        ci.passed = true;
+        self.ledger.record(job, self.now, "CI_PASSED")?;
+        Ok(true)
     }
 
     pub(super) fn claim(&self, job: &mut Job) -> Result<()> {
@@ -148,6 +182,9 @@ impl Factory {
                     },
             "NOT_CLAIMABLE"
         );
+        if i >= 2 && self.profile.permit.is_some() {
+            ensure!(job.ci.as_ref().is_some_and(|ci| ci.passed), "CI_PENDING");
+        }
         self.eligible(job, i)?;
         job.operations.push(Operation {
             kind: OPS[i].into(),
@@ -171,7 +208,17 @@ impl Factory {
         ensure!(op.body == hash(&self.request(job, i)?), "REQUEST_MISMATCH");
         self.ledger.send(op, &self.applied(job, i)?)?;
         job.operations[i].origin = Some(self.now);
-        self.ledger.record(job, self.now, "SENT")
+        self.ledger.record(job, self.now, "SENT")?;
+        if self
+            .profile
+            .permit
+            .as_ref()
+            .is_some_and(|p| p.sim.lose_reply.as_deref() == Some(OPS[i]))
+        {
+            job.phase = Phase::Unknown;
+            self.ledger.record(job, self.now, "LOST_REPLY")?;
+        }
+        Ok(())
     }
 
     pub(super) fn poll(&mut self, job: &mut Job, manual: bool) -> Result<bool> {
@@ -183,7 +230,11 @@ impl Factory {
         let op = &mut job.operations[i];
         if !manual {
             let origin = *op.origin.get_or_insert(self.now);
-            self.now = self.now.max(origin + POLLS[op.polls.len()]);
+            let due = origin + POLLS[op.polls.len()];
+            if self.profile.permit.is_some() && self.now < due {
+                return Ok(false);
+            }
+            self.now = self.now.max(due);
             op.polls.push(self.now);
             self.ledger.record(job, self.now, "POLL_SLOT")?;
         }
@@ -211,13 +262,21 @@ impl Factory {
             return Ok(false);
         }
         job.operations[i].confirmed = true;
+        if i == 1 && self.profile.permit.is_some() {
+            job.ci = Some(super::ledger::Ci {
+                started: self.now,
+                next: self.now,
+                head: job.candidate()?.head.clone(),
+                passed: false,
+            });
+        }
         job.phase = match i {
             0 | 1 => Phase::Publishing,
             2 => Phase::Published,
             3 => {
                 let merged: Commit = serde_json::from_value(value["merge"].clone())?;
                 job.observation = Some(observation::Plan {
-                    key: "101/PAGER-17-R2".into(),
+                    key: self.profile.key(),
                     merge: merged.head.clone(),
                     revision: hash(&self.profile.revision["plan"]["observation"]),
                     confirmed_at: self.now,
@@ -229,7 +288,7 @@ impl Factory {
                                 .context("OBSERVATION_PERIOD")?,
                         )
                         .context("OBSERVATION_OVERFLOW")?,
-                    delegated: false,
+                    delegated: self.profile.permit.is_some(),
                 });
                 job.merge = Some(merged);
                 Phase::Merged

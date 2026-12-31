@@ -1,6 +1,38 @@
 # SWDF — Rust で動かす Software Factory
 
-[改訂依頼 PAGER-17-R2](spec/pager-revision.json) の承認から候補の修正、独立検査、模擬マージ、利用結果の判定までをローカルで再現できる。**実案件は再承認待ち**。旧依頼の上限20を21に広げ、総数22や小数などの範囲外は従来の挙動を守る。[判断の根拠と比較例](docs/adr/0013-pager-revision.md)
+[設計との差と対応範囲](spec/autonomy.md#設計と実装の差) ・ [設定例](spec/autonomy.example.json) ・ [設計判断](docs/adr/0015-autonomous-host.md)
+
+## 複数案件を自律運転する
+
+Rust 1.87.0、Git、Node.js 26 を使う。`auto-init` は空のローカルディレクトリに、試験用の署名付き委任、監視元、共有 Git リポジトリを用意する。`auto` は対象を観測し、案件を選んで承認・実装・検証・模擬公開・統合後の観測まで進める。外部の資格は使わない。
+
+```sh
+cargo build --locked
+lab=$(mktemp -d)
+target/debug/swdf auto-init "$lab"
+target/debug/swdf auto "$lab" 3
+target/debug/swdf auto-status "$lab"
+git --git-dir="$lab/product.git" log --oneline --parents --first-parent main
+```
+
+| 巡回 | 期待する結果 | 累計予約 | 累計支出 |
+|---|---|---:|---:|
+| 1 | 影響12件の `list` を統合し `OBSERVED` | 15 | 5 |
+| 2 | 1件目のマージを基点に、影響5件の `search` を統合し `OBSERVED` | 30 | 10 |
+| 3 | 2件とも処理済みで `IDLE`。追加送信なし | 30 | 10 |
+
+`orders[0].job.merge.head` と `orders[1].job.base` は一致する。各 `mockSends` は `createRef, createPR, publishStatus, merge` の順で各1回。再起動は同じディレクトリを指定する。回数を省略した `target/debug/swdf auto "$lab"` は `IDLE` でも定期巡回を続ける。新しい測定値は [monitor.json の契約](spec/autonomy.md#入力と正解) に沿って配信する。
+
+| 運用操作 | コマンド |
+|---|---|
+| 初期設定を選ぶ | `swdf auto-init DIR CONFIG`。ファイル、関数、優先度、目標、監視条件を指定。ページ送りのほか在庫警告 `threshold-5` などが使える |
+| 巡回・停止を監視する | 別プロセスで `swdf auto-monitor DIR --watch`。`--watch` を省くと1回だけ検査 |
+| 委任を取り消す | `swdf auto-stop DIR`。停止理由を保存し、新規の選定・送信を停止する |
+| 応答喪失後に照会する | `swdf auto-reconcile DIR`。消費した操作を再送せず、対象の結果だけを照会する |
+
+[在庫警告と検索の設定例](spec/autonomy.md#在庫警告と検索を同じ対象で試す) では、1件目の初回候補にだけ欠陥を入れ、再試行時の判定と費用まで確認できる。
+
+ローカルの `qualification` 専用。承認範囲は登録済みの2引数 TypeScript 関数と比較式に限る。Git と Node.js の実行、SQLite での台帳管理は実物を使う。モデル回答、GitHub、課金、CI と運用者の権限分離は模擬する。試験用委任から [実案件 PAGER-17-R2](spec/pager-revision.json) の再承認は発行しない。
 
 ## 課題を自動で探す
 
@@ -15,6 +47,8 @@
 推薦は `REVIEW_ONLY`。外部課題の登録、実装の起動、マージの権限は与えない。下記の一件用コマンドとは別の状態ディレクトリで動かす。
 
 ## 一件を動かす
+
+[改訂依頼 PAGER-17-R2](spec/pager-revision.json) の承認から候補の修正、独立検査、模擬マージ、利用結果の判定までをローカルで再現できる。**実案件は再承認待ち**。旧依頼の上限20を21に広げ、総数22や小数などの範囲外は従来の挙動を守る。[判断の根拠と比較例](docs/adr/0013-pager-revision.md)
 
 Rust 1.87.0、Git、Node.js 26 を使う。動作確認環境は macOS。作業先には自分が管理する空のローカルディレクトリを指定する。下記の `mktemp` はリポジトリ外で独立した試験環境を一つ作る。
 
@@ -77,9 +111,9 @@ git --git-dir="$sample/job/product.git" log --oneline --parents main
 | [入力と判定](src/contract.rs) | 厳密な JSON、署名・世代・期限、受付・公開の判定、[診断](src/readiness.rs) | 認証済みの実台帳、業務上の判断、専用の鍵と権限分離 |
 | [候補作成と検証](src/local.rs) | テスト鍵、模擬回答または指定ファイル、実際の Git オブジェクト、[Rust の式評価](src/pager.rs)と [Node.js の API 実行](src/local/checks.rs)の全件照合 | 実モデル、隔離 VM、課金の強制、製品用の型検査・ビルド、未開示例と独立した検証環境 |
 | [永続化](src/local/ledger.rs)・[公開](src/local/release.rs) | SQLite の監査履歴、検証原本、模擬 GitHub を別 DB に保存。模擬時計、送信権と照会、実 Git の親・ツリー・履歴 | 実 GitHub への公開、保護と認証の強制、実際の利用結果・監視・障害復旧 |
-| [収集と課題化](src/discovery.rs)・[選定](src/assessment/selection.rs)・[観測](src/assessment/observation.rs) | 定期巡回、取得の完全性、目標との比較、順位付け、除外・停止、重複・矛盾・期限の判定 | 接続先での実証、署名済み委任の独立認可、複数案件の実装までをつなぐホスト |
+| [収集と課題化](src/discovery.rs)・[選定](src/assessment/selection.rs)・[観測](src/assessment/observation.rs) | 定期巡回、取得の完全性、目標との比較、順位付け、除外・停止、重複・矛盾・期限の判定 | 外部収集元からの委任実行、実環境での独立認可と監視 |
 
-GitHub Issues の収集だけが [専用の読取資格](spec/discovery.md#github-issues) を使う。ページ送りの実装・統合は一件専用のローカル試験である。テスト鍵は公開情報から再現できる。実際の署名、秘密、製品リポジトリを置かない。試験用の資料はすべて開示済み。[導入条件](spec/acceptance.md#5-段階的な導入と解除) を満たした扱いにはできない。
+GitHub Issues の収集だけが [専用の読取資格](spec/discovery.md#github-issues) を使う。実装・統合はローカル試験環境で動かす。テスト鍵は公開情報から再現できる。実際の署名、秘密、製品リポジトリを置かない。試験用の資料はすべて開示済み。[導入条件](spec/acceptance.md#5-段階的な導入と解除) を満たした扱いにはできない。
 
 ## Rust の試験
 
@@ -92,7 +126,7 @@ cargo fmt --all -- --check
 cargo clippy --locked --all-targets -- -D warnings
 ```
 
-通常試験は [G・Q の347入力](tests/decisions.rs)、Q04 の4,096通りを2順、選定の全120順列、[中断・競合・改ざんの例](src/local/tests.rs) を含む。時間のかかる [M01〜M42 の変異試験](tests/mutations.rs) は上記2行目、Java が必要な [監査履歴の再生](tests/replay.rs) は下記で明示実行する。変異試験は一時コピーで判定を1か所ずつ変更し、指定したテストだけが想定の値で失敗することを要求する。
+通常試験は [複数案件の CLI 試験](tests/autonomy.rs)、[委任の中断・停止](src/local/autonomy/tests.rs)、[G・Q の347入力](tests/decisions.rs)、Q04 の4,096通りを2順、選定の全120順列、[中断・競合・改ざんの例](src/local/tests.rs) を含む。時間のかかる [M01〜M42 の変異試験](tests/mutations.rs) は上記2行目、Java が必要な [監査履歴の再生](tests/replay.rs) は下記で明示実行する。変異試験は一時コピーで判定を1か所ずつ変更し、指定したテストだけが想定の値で失敗することを要求する。
 
 ## 設計を確認する
 
@@ -114,16 +148,18 @@ cargo clippy --locked --all-targets -- -D warnings
 
 ### Quint の型検査とシナリオ
 
-Quint 0.35.1 を用意し、リポジトリのルートで実行する。状態遷移5モデルと[改訂依頼の有限集合](spec/Factory.model/Pager.qnt)を型検査し、[状態遷移10件](spec/Factory.model/Scenarios.qnt)とページ送り5件を実行する。
+Quint 0.35.1 を用意し、リポジトリのルートで実行する。状態遷移5モデルと[改訂依頼の有限集合](spec/Factory.model/Pager.qnt)を型検査し、[状態遷移10件](spec/Factory.model/Scenarios.qnt)とページ送り5件に加え、[複数案件のモデル](spec/Factory.model/Campaign.qnt)の24試験と最大30遷移の500系列を検査する。
 
 ```sh
 (
   set -eu
-  for model in MCFactory MCCertification MCReadiness MCAdmission MCAutonomy Pager; do
+  for model in MCFactory MCCertification MCReadiness MCAdmission MCAutonomy Pager Campaign; do
     quint typecheck "spec/Factory.model/$model.qnt"
   done
   quint test spec/Factory.model/Scenarios.qnt --backend=typescript --seed=42
   quint test spec/Factory.model/Pager.qnt --backend=typescript --seed=42
+  quint test spec/Factory.model/Campaign.qnt --backend=typescript --seed=42
+  quint run spec/Factory.model/Campaign.qnt --backend=typescript --seed=42 --max-samples=500 --max-steps=30 --invariant=Safe --verbosity=1
 )
 ```
 

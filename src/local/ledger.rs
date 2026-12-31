@@ -49,6 +49,14 @@ pub enum Phase {
     Merged,
 }
 
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Ci {
+    pub head: String,
+    pub started: u64,
+    pub next: u64,
+    pub passed: bool,
+}
+
 #[derive(Debug, Default, Serialize, Deserialize)]
 pub struct Job {
     pub phase: Phase,
@@ -62,6 +70,10 @@ pub struct Job {
     pub observation: Option<observation::Plan>,
     pub reports: Vec<observation::Report>,
     pub stopped: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ci: Option<Ci>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub probes: Vec<Value>,
 }
 
 impl Job {
@@ -272,7 +284,7 @@ impl Ledger {
             .collect::<rusqlite::Result<Vec<_>>>()?;
         let data = &self.envelope()?["data"];
         Ok(
-            json!({"mode":"local","workId":data["order"]["workId"],"base":data["order"]["base"],
+            json!({"mode":data["mode"],"workId":data["order"]["workId"],"base":data["order"]["base"],
             "orderDigest":data["plan"]["orderDigest"],"policyDigest":data["plan"]["policyDigest"],
             "phase":job.phase,"reason":job.stopped,"auditRef":job.version,"generation":job.generation,
             "reserved":job.cost(),"trials":job.trials.iter().map(|t|json!({

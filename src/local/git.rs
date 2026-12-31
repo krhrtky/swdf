@@ -1,10 +1,36 @@
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::{BTreeMap, BTreeSet},
     io::Write,
     path::{Path, PathBuf},
     process::{Command, Stdio},
 };
+
+const MAIN: &str = "refs/heads/main";
+const PAGER: &str = "src/pager.ts";
+const INITIAL_REASON: &str = "Reproduce an invalid final transition\n";
+
+pub(super) fn source_name(path: &str) -> Result<&str> {
+    let name = path.strip_prefix("src/").context("SCOPE")?;
+    let stem = name.strip_suffix(".ts").context("SCOPE")?;
+    ensure!(
+        !stem.is_empty()
+            && stem
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_')),
+        "SCOPE"
+    );
+    Ok(name)
+}
+
+fn check_source(source: &str) -> Result<()> {
+    ensure!(
+        source.len() <= 65_536 && !source.contains('\0'),
+        "INVALID_SOURCE"
+    );
+    Ok(())
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Commit {
@@ -79,8 +105,18 @@ impl Repository {
             head.len() == 40 && head.bytes().all(|c| c.is_ascii_hexdigit()),
             "INVALID_OID"
         );
-        let info = self.git(&["show", "--no-patch", "--format=%T %P", head], "")?;
+        let info = self.git(
+            &[
+                "show",
+                "--no-patch",
+                "--no-notes",
+                "--format=%H %T %P",
+                head,
+            ],
+            "",
+        )?;
         let mut ids = info.split_whitespace();
+        ensure!(ids.next() == Some(head), "INVALID_COMMIT");
         Ok(Commit {
             head: head.to_owned(),
             tree: ids.next().context("missing tree")?.to_owned(),
@@ -90,7 +126,7 @@ impl Repository {
 
     pub fn tip(&self) -> Result<String> {
         Ok(self
-            .git(&["rev-parse", "--verify", "refs/heads/main"], "")?
+            .git(&["rev-parse", "--verify", MAIN], "")?
             .trim()
             .to_owned())
     }
@@ -102,8 +138,56 @@ impl Repository {
     }
 
     pub fn source(&self, head: &str) -> Result<String> {
+        self.source_at(head, PAGER)
+    }
+
+    pub fn source_at(&self, head: &str, file: &str) -> Result<String> {
+        source_name(file)?;
+        let files = self.files(head)?;
+        let blob = files.get(file).context("SCOPE")?;
+        let source = self.git(&["cat-file", "blob", blob], "")?;
+        check_source(&source)?;
+        Ok(source)
+    }
+
+    fn files(&self, head: &str) -> Result<BTreeMap<String, String>> {
         self.read(head)?;
-        self.git(&["cat-file", "blob", &format!("{head}:src/pager.ts")], "")
+        let entries = self.git(&["ls-tree", "-r", "-t", "-z", head], "")?;
+        let mut files = BTreeMap::new();
+        let mut names = BTreeSet::new();
+        for entry in entries.split_terminator('\0') {
+            let (meta, path) = entry.split_once('\t').context("SCOPE")?;
+            if path == "src" && meta.starts_with("040000 tree ") {
+                continue;
+            }
+            let blob = meta.strip_prefix("100644 blob ").context("SCOPE")?;
+            let name = source_name(path)?;
+            ensure!(names.insert(name.to_ascii_lowercase()), "CASE_COLLISION");
+            files.insert(path.to_owned(), blob.to_owned());
+        }
+        ensure!(!files.is_empty(), "EMPTY_REPOSITORY");
+        Ok(files)
+    }
+
+    fn blob(&self, source: &str) -> Result<String> {
+        check_source(source)?;
+        Ok(self
+            .git(&["hash-object", "-w", "--stdin"], source)?
+            .trim()
+            .to_owned())
+    }
+
+    fn tree(&self, files: &BTreeMap<String, String>) -> Result<String> {
+        let mut entries = String::new();
+        for (path, blob) in files {
+            let name = source_name(path)?;
+            entries.push_str(&format!("100644 blob {blob}\t{name}\n"));
+        }
+        let src = self.git(&["mktree"], &entries)?;
+        Ok(self
+            .git(&["mktree"], &format!("040000 tree {}\tsrc\n", src.trim()))?
+            .trim()
+            .to_owned())
     }
 
     fn commit(&self, tree: &str, parents: &[&str], message: &str) -> Result<Commit> {
@@ -115,6 +199,57 @@ impl Repository {
         self.read(head.trim())
     }
 
+    fn pin(&self, reference: &str, commit: &Commit, base: Option<&str>) -> Result<()> {
+        let saved = self.git(
+            &[
+                "for-each-ref",
+                "--format=%(refname) %(objectname)%(symref)",
+                reference,
+            ],
+            "",
+        )?;
+        let command = if saved.is_empty() {
+            "create"
+        } else {
+            ensure!(
+                saved == format!("{reference} {}\n", commit.head),
+                "IMMUTABLE_REF"
+            );
+            "verify"
+        };
+        let guard = base
+            .map(|oid| format!("verify {MAIN} {oid}\n"))
+            .unwrap_or_default();
+        self.git(
+            &["update-ref", "--no-deref", "--stdin"],
+            &format!("{guard}{command} {reference} {}\n", commit.head),
+        )?;
+        Ok(())
+    }
+
+    pub fn seed(&self, files: &BTreeMap<String, String>) -> Result<Commit> {
+        self.initial(files, INITIAL_REASON)
+    }
+
+    fn initial(&self, files: &BTreeMap<String, String>, message: &str) -> Result<Commit> {
+        ensure!(!files.is_empty(), "EMPTY_REPOSITORY");
+        let mut names = BTreeSet::new();
+        for path in files.keys() {
+            ensure!(
+                names.insert(source_name(path)?.to_ascii_lowercase()),
+                "CASE_COLLISION"
+            );
+        }
+        let blobs = files
+            .iter()
+            .map(|(path, source)| Ok((path.clone(), self.blob(source)?)))
+            .collect::<Result<BTreeMap<_, _>>>()?;
+        let initial = self.commit(&self.tree(&blobs)?, &[], message)?;
+        ensure!(self.files(&initial.head)? == blobs, "SCOPE");
+        self.pin(MAIN, &initial, None)?;
+        Ok(initial)
+    }
+
     pub fn freeze(
         &self,
         source: &str,
@@ -122,50 +257,201 @@ impl Repository {
         reference: &str,
         message: &str,
     ) -> Result<Commit> {
-        let blob = self.git(&["hash-object", "-w", "--stdin"], source)?;
-        let src = self.git(
-            &["mktree"],
-            &format!("100644 blob {}\tpager.ts\n", blob.trim()),
-        )?;
-        let tree = self.git(&["mktree"], &format!("040000 tree {}\tsrc\n", src.trim()))?;
-        let result = self.commit(tree.trim(), base.as_slice(), message)?;
-        let saved = self.git(&["for-each-ref", "--format=%(objectname)", reference], "")?;
-        if saved.is_empty() {
-            self.git(&["update-ref", reference, &result.head, ""], "")?;
-        } else {
-            ensure!(saved.trim() == result.head, "IMMUTABLE_REF");
+        if let Some(base) = base {
+            return self.freeze_at(PAGER, source, base, reference, message);
         }
-        ensure!(self.source(&result.head)? == source, "SOURCE");
-        if let Some(parent) = base {
-            ensure!(
-                self.git(
-                    &[
-                        "diff-tree",
-                        "--no-commit-id",
-                        "--name-only",
-                        "-r",
-                        parent,
-                        &result.head
-                    ],
-                    ""
-                )? == "src/pager.ts\n",
-                "SCOPE"
-            );
-        }
+        ensure!(reference == MAIN, "SCOPE");
+        self.initial(
+            &BTreeMap::from([(PAGER.to_owned(), source.to_owned())]),
+            message,
+        )
+    }
+
+    pub fn freeze_at(
+        &self,
+        file: &str,
+        source: &str,
+        base: &str,
+        reference: &str,
+        message: &str,
+    ) -> Result<Commit> {
+        source_name(file)?;
+        ensure!(reference.starts_with("refs/swdf/"), "SCOPE");
+        self.git(&["check-ref-format", reference], "")?;
+        ensure!(self.tip()? == base, "BASE_MISMATCH");
+        let mut files = self.files(base)?;
+        let target = files.get_mut(file).context("SCOPE")?;
+        let blob = self.blob(source)?;
+        ensure!(*target != blob, "EMPTY_CHANGE");
+        *target = blob;
+        let result = self.commit(&self.tree(&files)?, &[base], message)?;
+        self.verify_scope(base, &result.head, file)?;
+        ensure!(self.source_at(&result.head, file)? == source, "SOURCE");
+        self.pin(reference, &result, Some(base))?;
         Ok(result)
     }
 
+    pub fn verify_scope(&self, base: &str, head: &str, file: &str) -> Result<()> {
+        source_name(file)?;
+        ensure!(self.read(head)?.parents == [base], "PARENT");
+        ensure!(self.changed_file(base, head)? == file, "SCOPE");
+        Ok(())
+    }
+
+    fn changed_file(&self, base: &str, head: &str) -> Result<String> {
+        let before = self.files(base)?;
+        let after = self.files(head)?;
+        ensure!(before.keys().eq(after.keys()), "SCOPE");
+        let mut changed = after
+            .into_iter()
+            .filter(|(name, blob)| before.get(name) != Some(blob));
+        let (path, _) = changed.next().context("EMPTY_CHANGE")?;
+        ensure!(changed.next().is_none(), "SCOPE");
+        Ok(path)
+    }
+
     pub fn merge(&self, base: &str, candidate: &Commit) -> Result<Commit> {
+        ensure!(self.tip()? == base, "BASE_MISMATCH");
         ensure!(
             candidate.parents == [base] && self.read(&candidate.head)? == *candidate,
             "PARENT"
         );
+        self.changed_file(base, &candidate.head)?;
         let merged = self.commit(
             &candidate.tree,
             &[base, &candidate.head],
-            "Integrate the verified pagination fix\n",
+            "Integrate the verified change\n",
         )?;
-        self.git(&["update-ref", "refs/heads/main", &merged.head, base], "")?;
+        self.git(&["update-ref", "--no-deref", MAIN, &merged.head, base], "")?;
         Ok(merged)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SEARCH: &str = "src/Search_2-v1.ts";
+    const REF_A: &str = "refs/swdf/101/A/1";
+    const REF_B: &str = "refs/swdf/101/B/1";
+
+    fn seed_files() -> BTreeMap<String, String> {
+        BTreeMap::from([
+            (PAGER.into(), "export const canNext = true;\n".into()),
+            (SEARCH.into(), "export const isLast = false;\n".into()),
+        ])
+    }
+
+    #[test]
+    fn existing_pager_base_remains_the_same_git_object() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let repo = Repository::open(dir.path(), true)?;
+        let original = super::super::checks::source(super::super::checks::ORIGINAL);
+        let root = repo.freeze(&original, None, MAIN, INITIAL_REASON)?;
+        assert_eq!(root.head, "1097ca7dd4962f66a63a4a02c8a261156a76f0a9");
+        assert_eq!(
+            repo.seed(&BTreeMap::from([(PAGER.into(), original)]))?,
+            root
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a39_each_merge_preserves_the_other_file_and_requires_the_current_base() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let repo = Repository::open(dir.path(), true)?;
+        let files = seed_files();
+        let base = repo.seed(&files)?;
+        assert_eq!(repo.seed(&files)?, base);
+        let fixed_a = "export const canNext = false;\n";
+        let fixed_b = "export const isLast = true;\n";
+        let a = repo.freeze_at(PAGER, fixed_a, &base.head, REF_A, "first")?;
+        assert_eq!(
+            repo.freeze_at(PAGER, fixed_a, &base.head, REF_A, "first")?,
+            a
+        );
+        assert!(
+            repo.freeze_at(SEARCH, fixed_b, &base.head, REF_A, "other")
+                .is_err()
+        );
+        assert!(repo.verify_scope(&base.head, &a.head, SEARCH).is_err());
+        let first = repo.merge(&base.head, &a)?;
+        assert_eq!(first.parents, [base.head.as_str(), a.head.as_str()]);
+        assert_eq!(repo.source_at(&first.head, SEARCH)?, files[SEARCH]);
+        assert!(
+            repo.freeze_at(SEARCH, fixed_b, &base.head, REF_B, "second")
+                .is_err()
+        );
+        assert!(repo.merge(&base.head, &a).is_err());
+        assert!(repo.seed(&files).is_err());
+        let b = repo.freeze_at(SEARCH, fixed_b, &first.head, REF_B, "second")?;
+        let second = repo.merge(&first.head, &b)?;
+        assert_eq!(second.parents, [first.head.as_str(), b.head.as_str()]);
+        assert_eq!(repo.tip()?, second.head);
+        assert!(repo.contains(&first.head)?);
+        assert_eq!(repo.source_at(&second.head, PAGER)?, fixed_a);
+        assert_eq!(repo.source_at(&second.head, SEARCH)?, fixed_b);
+        repo.verify_scope(&first.head, &b.head, SEARCH)?;
+        assert!(repo.verify_scope(&base.head, &b.head, SEARCH).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn r02_rejects_unapproved_paths_and_extra_changes_before_pinning() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let repo = Repository::open(dir.path(), true)?;
+        let mut files = seed_files();
+        files.insert("src/PAGER.ts".into(), "other".into());
+        assert!(repo.seed(&files).is_err());
+        let files = seed_files();
+        let base = repo.seed(&files)?;
+        for invalid in [
+            "src/../pager.ts",
+            "src/x/y.ts",
+            "src/.ts",
+            "src/pager.ts\n",
+            "src/new.ts",
+            "src/PAGER.ts",
+            "/src/pager.ts",
+            "src/a b.ts",
+            "src/test.js",
+        ] {
+            assert!(repo.source_at(&base.head, invalid).is_err(), "{invalid}");
+            assert!(
+                repo.freeze_at(invalid, "new", &base.head, REF_A, "change")
+                    .is_err(),
+                "{invalid}"
+            );
+        }
+        for invalid in [
+            MAIN,
+            "--help",
+            "refs/swdf/not..valid",
+            "refs/swdf/a\ncreate",
+        ] {
+            assert!(
+                repo.freeze_at(PAGER, "new", &base.head, invalid, "change")
+                    .is_err(),
+                "{invalid}"
+            );
+        }
+        assert!(
+            repo.freeze_at(PAGER, &files[PAGER], &base.head, REF_A, "empty")
+                .is_err()
+        );
+        assert!(
+            repo.freeze_at(PAGER, "\0", &base.head, REF_A, "binary")
+                .is_err()
+        );
+        let mut blobs = repo.files(&base.head)?;
+        for blob in blobs.values_mut() {
+            *blob = repo.blob("unexpected")?;
+        }
+        let wrong = repo.commit(&repo.tree(&blobs)?, &[&base.head], "two edits")?;
+        assert!(repo.verify_scope(&base.head, &wrong.head, PAGER).is_err());
+        assert!(repo.merge(&base.head, &wrong).is_err());
+        assert_eq!(repo.tip()?, base.head);
+        assert!(repo.git(&["for-each-ref", REF_A], "")?.is_empty());
+        Ok(())
     }
 }

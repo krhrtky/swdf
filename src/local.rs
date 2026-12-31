@@ -1,3 +1,4 @@
+pub mod autonomy;
 mod checks;
 mod git;
 mod ledger;
@@ -12,7 +13,9 @@ use crate::{
 use anyhow::{Context, Result, bail, ensure};
 use git::Repository;
 use ledger::{Job, Ledger, Phase, Trial};
-use profile::{BUDGET, CAP, EXPIRY, Profile, START};
+#[cfg(test)]
+use profile::EXPIRY;
+use profile::{BUDGET, CAP, Profile, START};
 use ring::signature::KeyPair;
 use serde_json::{Value, json};
 use std::path::Path;
@@ -75,6 +78,9 @@ impl Factory {
 
     fn authorize(&self, job: &Job) -> Result<()> {
         ensure!(job.stopped.is_none(), "STOPPED");
+        if let Some(permit) = &self.profile.permit {
+            permit.guard(self.now)?;
+        }
         ensure!(self.product.tip()? == self.profile.base, "BASE_MISMATCH");
         if let Some(at) = job.accepted_at {
             ensure!(self.now >= at && self.now - at < 1800, "EXPIRED");
@@ -83,7 +89,9 @@ impl Factory {
         ensure!(envelope["data"] == self.profile.request, "REQUEST_MISMATCH");
         let decision = readiness::admit(
             &envelope,
-            profile::mock_key("maintainer").public_key().as_ref(),
+            profile::mock_key(self.profile.signer())
+                .public_key()
+                .as_ref(),
             &current(&self.profile, self.now, &self.profile.health(self.now)),
             readiness::Trigger::Scan,
             readiness::Slot::Free,
@@ -101,13 +109,7 @@ impl Factory {
             .rev()
             .find(|(_, t)| !t.failures.is_empty());
         let previous = if let Some((i, trial)) = last {
-            let messages = [
-                ("AC-1", "最終ページで canNext の期待は false、実測は true。"),
-                (
-                    "AC-2",
-                    "途中のページで canNext の期待は true、実測は false。",
-                ),
-            ];
+            let messages = self.profile.feedback()?;
             let feedback = messages
                 .into_iter()
                 .filter(|(id, _)| {
@@ -156,25 +158,26 @@ impl Factory {
             self.ledger.record(job, self.now, "LAUNCH")?;
             let answer = answers.get(a - 1).context("NO_ANSWER")?;
             ensure!(contract::canonical(answer).len() <= 131072, "OUTPUT_LIMIT");
-            checks::expression(answer)?;
+            self.profile.expression(answer)?;
             job.trials[a - 1].answer = Some(answer.clone());
             self.ledger.record(job, self.now, "ANSWER")?;
         }
-        let expr = checks::expression(
+        let expr = self.profile.expression(
             job.trials[a - 1]
                 .answer
                 .as_ref()
                 .context("MISSING_ANSWER")?,
         )?;
-        pager::verify(expr)?;
+        let key = self.profile.key();
         let message = format!(
-            "Prevent invalid final page transitions\n\n101/PAGER-17-R2 {} attempt {a}\n",
+            "Apply verified change for {key}\n\n{} attempt {a}\n",
             self.profile.plan()["orderDigest"].as_str().context("D")?
         );
-        let candidate = self.product.freeze(
-            &checks::source(expr),
-            Some(&self.profile.base),
-            &format!("refs/swdf/101/PAGER-17-R2/{a}"),
+        let candidate = self.product.freeze_at(
+            self.profile.file(),
+            &self.profile.source(expr)?,
+            &self.profile.base,
+            &format!("refs/swdf/{key}/{a}"),
             &message,
         )?;
         job.trials[a - 1].candidate = Some(candidate);
@@ -189,6 +192,8 @@ impl Factory {
                 && candidate.parents == [self.profile.base.as_str()],
             "PARENT"
         );
+        self.product
+            .verify_scope(&self.profile.base, &candidate.head, self.profile.file())?;
         let plan = self.profile.plan();
         Ok(hash(&json!([
             plan["orderDigest"],
@@ -202,8 +207,10 @@ impl Factory {
     fn verify(&self, job: &mut Job) -> Result<()> {
         self.authorize(job)?;
         let binding = self.binding(job)?;
-        let original = self.product.source(&job.candidate()?.head)?;
-        let verdict = checks::verify(&original, self.profile.plan())?;
+        let original = self
+            .product
+            .source_at(&job.candidate()?.head, self.profile.file())?;
+        let verdict = self.profile.verify_candidate(&original)?;
         let root = self.ledger.archive(&binding, &verdict.evidence)?;
         let a = job.trials.len();
         job.trials[a - 1].evidence = Some(root);
@@ -218,7 +225,7 @@ impl Factory {
             ensure!(!repeated, "REPEATED");
             return self.reserve(job);
         }
-        let proof = checks::proof(self.profile.plan(), &binding, &verdict.evidence)?;
+        let proof = self.profile.proof(&binding, &verdict.evidence)?;
         let data = profile::receipt(&binding, &contract::receipt_digest(&proof));
         job.receipt = Some(profile::sign(&data, "verifier"));
         self.proof(job)?;
@@ -235,10 +242,13 @@ impl Factory {
             .context("NO_EVIDENCE")?;
         let evidence = self.ledger.evidence(&binding, root)?;
         ensure!(
-            evidence["measured"]["source"] == self.product.source(&job.candidate()?.head)?,
+            evidence["measured"]["source"]
+                == self
+                    .product
+                    .source_at(&job.candidate()?.head, self.profile.file())?,
             "CANDIDATE_MISMATCH"
         );
-        let proof = checks::proof(self.profile.plan(), &binding, &evidence)?;
+        let proof = self.profile.proof(&binding, &evidence)?;
         let expected = profile::receipt(&binding, &contract::receipt_digest(&proof));
         profile::confirm_receipt(job.receipt.as_ref().context("MISSING_RECEIPT")?, &expected)?;
         Ok(proof)
@@ -248,7 +258,9 @@ impl Factory {
         let envelope = self.ledger.envelope()?;
         contract::verify_approval(
             &envelope,
-            profile::mock_key("maintainer").public_key().as_ref(),
+            profile::mock_key(self.profile.signer())
+                .public_key()
+                .as_ref(),
         )?;
         ensure!(envelope["data"] == self.profile.request, "REQUEST_MISMATCH");
         if job.receipt.is_some() || !job.operations.is_empty() {
@@ -263,10 +275,10 @@ impl Factory {
                 .as_u64()
                 .context("OBSERVATION_PERIOD")?;
             ensure!(
-                plan.key == "101/PAGER-17-R2"
+                plan.key == self.profile.key()
                     && plan.merge == merged.head
                     && plan.revision == hash(observation)
-                    && !plan.delegated
+                    && plan.delegated == self.profile.permit.is_some()
                     && plan.confirmed_at == self.ledger.last_confirmation()?
                     && plan.deadline.checked_sub(plan.confirmed_at) == Some(duration),
                 "OBSERVATION_PLAN"
@@ -303,9 +315,20 @@ impl Factory {
                 .now
                 .max(op.polls.last().copied().unwrap_or(op.claimed_at));
             job.phase = Phase::Unknown;
+            if self.profile.permit.is_some() {
+                self.ledger.record(&mut job, self.now, "TAKEOVER")?;
+                self.poll(&mut job, false)?;
+                return Ok(job);
+            }
         }
         self.ledger.record(&mut job, self.now, "TAKEOVER")?;
         loop {
+            if let Some(permit) = &self.profile.permit {
+                self.now = permit.now();
+                if job.phase == Phase::Unknown && job.pending().is_some() {
+                    break;
+                }
+            }
             let result = match job.phase {
                 Phase::Held | Phase::Incident | Phase::Merged => break,
                 Phase::Queued => self.authorize(&job).and_then(|()| {
@@ -315,8 +338,8 @@ impl Factory {
                 }),
                 Phase::Admitted => self
                     .product
-                    .source(&self.profile.base)
-                    .and_then(|src| checks::preflight(&src))
+                    .source_at(&self.profile.base, self.profile.file())
+                    .and_then(|src| self.profile.preflight(&src))
                     .and_then(|()| self.reserve(&mut job)),
                 Phase::Build
                     if job.trials.len() > answers.len()
@@ -332,7 +355,11 @@ impl Factory {
                     }
                     Ok(())
                 }
-                Phase::Publishing | Phase::Published => self.publish(&mut job),
+                Phase::Publishing | Phase::Published => match self.ready_to_publish(&mut job) {
+                    Ok(true) => self.publish(&mut job),
+                    Ok(false) => break,
+                    Err(error) => Err(error),
+                },
                 _ => bail!("INVALID_STATE"),
             };
             if let Err(error) = result {
@@ -367,13 +394,15 @@ impl Factory {
 fn current<'a>(profile: &'a Profile, now: u64, health: &'a Value) -> readiness::Current<'a> {
     readiness::Current {
         now,
-        generation: 1,
-        epoch: 1,
+        generation: profile.plan()["qualification"]["generation"]
+            .as_u64()
+            .unwrap(),
+        epoch: profile.plan()["epoch"].as_u64().unwrap(),
         base: &profile.base,
         revision: profile.request["revision"].as_str().unwrap(),
         revoked: false,
-        owner_limit: EXPIRY,
-        observation_deadline: START + 604800,
+        owner_limit: profile.request["expiresAt"].as_u64().unwrap(),
+        observation_deadline: profile.request["expiresAt"].as_u64().unwrap(),
         health,
     }
 }
