@@ -1,22 +1,36 @@
+#[cfg(feature = "typescript")]
 pub mod authority;
 pub mod autonomy;
+#[cfg(feature = "typescript")]
 pub mod candidate;
 pub mod candidate_git;
+#[cfg(feature = "typescript")]
 pub mod demo;
+#[cfg(feature = "typescript")]
 mod evidence;
+#[cfg(feature = "typescript")]
 pub mod factory;
 mod gate;
 pub mod github;
 pub mod github_local;
 pub mod github_rest;
+#[cfg_attr(not(feature = "typescript"), path = "governance/values.rs")]
 pub mod governance;
+#[cfg(feature = "typescript")]
 mod individual;
 pub mod integrity;
 pub mod ledger;
 mod order;
+#[cfg(feature = "typescript")]
 pub mod readiness;
+#[cfg(not(feature = "typescript"))]
+mod readiness {
+    pub(crate) mod outcome;
+}
 mod requirements;
+#[cfg_attr(not(feature = "typescript"), path = "runner/process.rs")]
 pub mod runner;
+#[cfg(feature = "typescript")]
 pub mod verifier;
 mod workflow;
 
@@ -113,7 +127,10 @@ pub fn decide(op: &str, args: &[Value]) -> Result<Value, String> {
             .unwrap_or(Value::Null)),
         "gate" | "lookup" | "checkPlan" | "checkParent" | "checkEvidence" | "validSchedule"
         | "qualified" | "policyDigest" | "binding" | "receiptDigest" => gate::decide(op, args),
+        #[cfg(feature = "typescript")]
         name if name.starts_with("evidence.") => evidence::decide(name, args),
+        #[cfg(not(feature = "typescript"))]
+        name if name.starts_with("evidence.") => Err("TYPESCRIPT_DISABLED".into()),
         name if name.starts_with("workflow.") => workflow::decide(name, args),
         _ => requirements::decide(op, args),
     }

@@ -1,9 +1,10 @@
-use super::Worker;
+use super::{Worker, delegation, string};
 use crate::{
     candidate_git::git,
     github::{inspect_merge, now, oid},
     runner::subprocess,
 };
+use crate::{digest, ledger::Ledger};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::{
@@ -16,6 +17,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod acceptance;
 mod config;
 mod execution;
 use super::product;
@@ -26,8 +28,6 @@ mod probes;
 mod profile;
 mod repair;
 mod repository;
-
-const SOURCE: &str = "src/main.rs";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Issue {
@@ -42,13 +42,6 @@ impl Issue {
             Self::Input => "input",
         }
     }
-
-    fn title(self) -> &'static str {
-        match self {
-            Self::Arguments => "不正な UTF-8 の引数で CLI がパニックになるのを防ぐ",
-            Self::Input => "不正な UTF-8 の入力にもコマンド固有のエラーを返す",
-        }
-    }
 }
 
 fn select(measured: &Value) -> Result<Option<Issue>> {
@@ -61,16 +54,6 @@ fn select(measured: &Value) -> Result<Option<Issue>> {
         (a, b) if b > a => Some(Issue::Input),
         _ => Some(Issue::Arguments),
     })
-}
-
-fn fixed(issue: Issue, before: &Value, after: &Value) -> Result<()> {
-    let mut expected = before.clone();
-    expected[issue.key()] = 0.into();
-    ensure!(
-        select(before)? == Some(issue) && after == &expected,
-        "REGRESSION"
-    );
-    Ok(())
 }
 
 fn run(cmd: &mut Command, input: Option<&[u8]>, timeout: u64, stage: &str) -> Result<Vec<u8>> {
@@ -110,15 +93,26 @@ fn cargo(dir: &Path, args: &[&str]) -> Result<()> {
 fn cargo_output(dir: &Path, args: &[&str]) -> Result<Vec<u8>> {
     let mut cmd = Command::new("cargo");
     cmd.current_dir(dir)
-        .env("CARGO_TARGET_DIR", dir.join("target"))
+        .env(
+            "CARGO_TARGET_DIR",
+            dir.parent().context("WORKSPACE")?.join("build"),
+        )
         .env("CARGO_NET_OFFLINE", "true")
         .args(args);
     run(&mut cmd, None, 600, "CARGO")
 }
 
-fn build(dir: &Path) -> Result<Value> {
-    cargo(dir, &["build", "--locked", "--bin", "swdf"])?;
-    probes::measure(&dir.join("target/debug/swdf"))
+fn records(root: &Path) -> Result<PathBuf> {
+    let standard = "target/swdf-worker";
+    let ignored =
+        crate::candidate_git::git_output(root, &["check-ignore", "--quiet", standard], None)?;
+    match ignored.status.code() {
+        Some(0) => Ok(root.join(standard)),
+        Some(1) => {
+            Ok(root.join(git(root, &["rev-parse", "--git-path", "swdf-worker"], None)?.trim()))
+        }
+        _ => anyhow::bail!("LOG_PATH"),
+    }
 }
 
 fn revision(dir: &Path, name: &str) -> Result<String> {
@@ -208,67 +202,39 @@ fn wait_for_ci(
     }
 }
 
-enum Work {
-    Cli(Issue),
-    Repository(repository::Survey),
+trait Language {
+    type Task: Change;
+    fn name(&self) -> &'static str;
+    fn target(&self) -> &Target;
+    fn discover(&self, dir: &Path) -> Result<(Self::Task, Value)>;
 }
 
-impl Work {
-    fn name(&self) -> String {
-        match self {
-            Self::Cli(issue) => issue.key().to_owned(),
-            Self::Repository(survey) => survey.name(),
-        }
-    }
-
-    fn replay(&self, dir: &Path, config: &RustProfile, before: &Value) -> Result<Value> {
-        match self {
-            Self::Cli(_) => build(dir),
-            Self::Repository(survey) => survey.replay(dir, config, before),
-        }
-    }
-
-    fn measure(&self, dir: &Path, config: &RustProfile, before: &Value) -> Result<(Value, Value)> {
-        match self {
-            Self::Cli(issue) => {
-                let measured = build(dir)?;
-                fixed(*issue, before, &measured)?;
-                let next = json!(select(&measured)?.map(Issue::key));
-                Ok((measured, next))
-            }
-            Self::Repository(survey) => survey.measure(dir, config, before),
-        }
-    }
+trait Change {
+    fn implement(&self, dir: &Path, candidate: &Value, before: &Value) -> Result<()>;
+    fn verify(&self, dir: &Path, candidate: &Value, before: &Value) -> Result<(Value, Value)>;
+    fn replay(&self, dir: &Path, candidate: &Value, before: &Value) -> Result<Value>;
+    fn description(&self, candidate: &Value, before: &Value, measured: &Value) -> Result<String>;
 }
 
 impl Worker {
     pub fn maintain_self(approved: Option<&str>) -> Result<Value> {
-        let Some(base) = approved else {
-            let before = probes::measure(&env::current_exe()?)?;
-            let selected = select(&before)?;
-            return Ok(
-                json!({"mode":"self","before":before,"selected":selected.map(Issue::key),
-                "result":if selected.is_some() {"SELECT"} else {"IDLE"}}),
-            );
-        };
-        let bytes = include_bytes!("../../examples/rust/swdf.json");
-        Self::maintain(base, bytes, RustProfile::parse(bytes)?, true, true)
+        ensure!(approved.is_none(), "SELF_APPLY_REMOVED");
+        let before = probes::measure(&env::current_exe()?)?;
+        let selected = select(&before)?;
+        Ok(
+            json!({"mode":"self","before":before,"selected":selected.map(Issue::key),
+            "result":if selected.is_some(){"SELECT"}else{"IDLE"}}),
+        )
     }
 
     pub fn run_profile(path: &Path, approved: Option<&str>) -> Result<Value> {
         config::route(None, path, approved)
     }
 
-    fn maintain(
-        base: &str,
-        bytes: &[u8],
-        config: RustProfile,
-        legacy: bool,
-        execute: bool,
-    ) -> Result<Value> {
-        let profile = crate::digest(&serde_json::from_slice(bytes)?);
-        let target = &config.github;
-        let mode = if legacy { "self" } else { "worker" };
+    fn develop(base: &str, bytes: &[u8], language: impl Language, execute: bool) -> Result<Value> {
+        let profile = digest(&serde_json::from_slice(bytes)?);
+        let target = language.target();
+        let name = language.name();
         oid(&json!(base))?;
         let root = env::current_dir()?;
         ensure!(
@@ -284,69 +250,102 @@ impl Worker {
         }
         let temp = tempfile::tempdir()?;
         let dir = clone_at(&root, temp.path(), base)?;
-        let (work, before) = if legacy {
-            let cli = build(&dir)?;
-            (select(&cli)?.map(Work::Cli), cli)
-        } else {
-            let (survey, before) = repository::Survey::discover(&dir, &config)?;
-            (survey.map(Work::Repository), before)
-        };
-        let selection = if legacy {
-            let candidates = work.iter().map(|w| {
-                let id = w.name();
-                json!({"id":id,"issue":id,"priority":1,"impact":before[&id],"firstSeen":0,"reason":"PROPOSE"})
-            }).collect::<Vec<_>>();
-            json!({"base":base,"profile":profile,"candidates":candidates,"selected":work.as_ref().map(Work::name)})
-        } else {
-            json!({"base":base,"profile":profile,"candidates":before["candidates"],"selected":before["selected"],"measurement":crate::digest(&before)})
-        };
-        let mut report =
-            json!({"mode":mode,"repo":target.repo,"profile":profile,"before":before,"base":base});
+        let (task, mut before) = language.discover(&dir)?;
+        let scope = format!("{}/{}", target.id, target.branch);
+        let at = now()?;
+        let expires = at.checked_add(3600).context("TIME")?;
+        let permit = json!({"type":"repository","version":1,"scope":scope,"base":base,"profile":profile,
+            "authorizer":"checkout","issuedAt":at,"expiresAt":expires,"freshness":3600,
+            "maxOrders":1,"reserve":1,"budget":1,"causeLimit":1,
+            "profiles":{(name):{"hypothesis":"reproduced improvement with unchanged controls",
+                "observation":{"kind":"replay","minimum":1}}}});
+        let rows = before["candidates"].as_array().context("CANDIDATES")?;
+        let ranked = product::ranked(rows)?;
+        let mut candidates = rows.clone();
+        let selected = ranked.first().map(|c| c["id"].clone());
+        let ranking = ranked
+            .iter()
+            .map(|c| json!({"issue":c["issue"],"avoidable":c["impact"]}))
+            .collect();
+        before["ranking"] = Value::Array(ranking);
+        before["selected"] = json!(selected);
+        let measurement = digest(&before);
+        for c in &mut candidates {
+            let id = &c["id"];
+            let cause = digest(&json!([scope, base, id]));
+            let order = json!({"v":1,"repo":target.id,"target":target.branch,"base":base,
+                "workId":digest(&json!([cause,profile,measurement])),
+                "problem":c["issue"],"goal":c["rationale"],"files":[c["file"]],
+                "nonGoals":"Changes outside the selected source and regressions in other observations",
+                "criteria":[{"id":"AC-1","given":measurement,"when":id,
+                "then":"Resolve the selected finding and preserve controls"}]});
+            ensure!(
+                crate::call("parseOrder", &[order.to_string().into()])? == order,
+                "ORDER"
+            );
+            c["source"] = c["profile"].take();
+            c["profile"] = json!(name);
+            c["cause"] = cause.into();
+            c["version"] = 1.into();
+            c["goal"] = order["goal"].clone();
+            c["order"] = order;
+        }
+        let selection = json!({"base":base,"profile":profile,"until":at,"delegation":digest(&permit),
+            "candidates":candidates,"selected":selected,"measurement":measurement});
+        let summary = json!({"mode":"worker","language":name,"repo":target.repo,"profile":profile,"before":before,"base":base,
+            "selection":selection});
         let result = product::dispatch(
             &selection,
             || {
-                if !execute || work.is_none() {
+                if !execute || selected.is_none() {
                     return Ok(None);
                 }
-                let logs = PathBuf::from(format!("target/swdf-{mode}"));
+                let logs = records(&root)?;
                 fs::create_dir_all(&logs)?;
-                let db = crate::ledger::Ledger::open(&logs.join("ledger.sqlite"))?;
-                let scope = format!("{}/{}", target.id, target.branch);
+                let db = Ledger::open(&logs.join("ledger.sqlite"))?;
+                db.atomic(|| execution::ensure_observed(&db, &scope, now()?))?;
                 let log = db.atomic(|| {
                     execution::ensure_observed(&db, &scope, now()?)?;
-                    ensure!(db.active(&scope)?.is_null(), "BUSY");
+                    ensure!(
+                        db.active(&scope)?.is_null()
+                            && db.last("slot", &scope)?["key"].is_null()
+                            && !db.individual_waiting(&scope)?,
+                        "BUSY"
+                    );
+                    db.append("delegation", &scope, &permit)?;
                     db.append("intake", &scope, &selection)?;
                     File::create_new(logs.join(format!("{base}.jsonl"))).context("RUN_EXISTS")
                 })?;
                 Ok(Some((db, log)))
             },
             |candidate, reference, intake| {
-                let work = work.as_ref().context("SELECTION")?;
-                ensure!(candidate["issue"] == work.name(), "SELECTION");
-                report["selected"] = json!(work.name());
-                report["selectionRef"] = json!(reference);
+                let mut report = summary.clone();
+                report["selected"] = candidate["issue"].clone();
+                report["selectionRef"] = reference.into();
                 report["result"] = json!("SELECT");
                 let Some((db, mut log)) = intake else {
-                    return Ok(report.clone());
+                    return Ok(report);
                 };
                 record(&mut log, "SELECT", &report)?;
                 let run = execution::Run {
                     dir: &dir,
-                    config: &config,
-                    work,
+                    target,
+                    task: &task,
+                    candidate,
                     before: &before,
                     log: &mut log,
                     db: &db,
+                    permit: &permit,
                     base,
-                    branch: format!("swdf/{mode}-{base}"),
+                    branch: format!("swdf/worker-{base}"),
                 };
-                match run.execute(&selection, report.clone()) {
+                match run.execute(&selection, report) {
                     Ok(value) => {
                         record(&mut log, "OBSERVED", &value)?;
                         Ok(value)
                     }
                     Err(error) => {
-                        let key = format!("{}/{reference}", target.id);
+                        let key = crate::key_of(&candidate["order"]);
                         let job = db.load(&key)?;
                         let follow = db.last("follow", &key)?;
                         let stage = if !job["pending"].is_null() {
@@ -360,7 +359,7 @@ impl Worker {
                             &mut log,
                             stage,
                             &json!({"reason":error.to_string(),"key":key,
-                            "phase":job["phase"],"pending":job["pending"],"merge":job["merge"]}),
+                        "phase":job["phase"],"pending":job["pending"],"merge":job["merge"]}),
                         )?;
                         Err(error)
                     }
@@ -368,6 +367,7 @@ impl Worker {
             },
         )?;
         if result["result"] == "IDLE" {
+            let mut report = summary;
             report["result"] = json!("IDLE");
             report["selectionRef"] = result["selectionRef"].clone();
             return Ok(report);
@@ -384,8 +384,6 @@ fn only_a_reproduced_issue_can_be_selected_and_other_measurements_must_hold() ->
     assert_eq!(select(&sample(1, 1))?, Some(Issue::Arguments));
     assert!(select(&json!({"controls":5})).is_err());
     assert!(select(&json!({"controls":4,"arguments":2,"input":0})).is_err());
-    fixed(Issue::Arguments, &sample(9, 6), &sample(0, 6))?;
-    assert!(fixed(Issue::Arguments, &sample(9, 5), &sample(0, 6)).is_err());
-    assert!(fixed(Issue::Arguments, &sample(9, 6), &sample(1, 6)).is_err());
+    assert!(select(&sample(10, 6)).is_err());
     Ok(())
 }

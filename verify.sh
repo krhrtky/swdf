@@ -39,10 +39,20 @@ fi
 cargo test --locked -p swdf-spec --test decisions
 python3 -u spec/check_model.py
 if [ "${1:-}" != "--spec" ]; then
+    cargo tree --locked -p swdf --prefix none --color never > default.tree
+    grep -q '^swdf v' default.tree
+    if grep -E '^(oxc|rquickjs)([-_[:space:]]|$)' default.tree; then
+        echo "TypeScript dependencies found in the default build" >&2
+        exit 1
+    fi
+    cargo clippy --locked -p swdf --all-targets -- -D warnings
+    cargo build --locked -p swdf
+    cargo test --locked -p swdf --lib --test runtime -- --test-threads=4
+
     export SWDF_TRACE_DIR="$work/traces"
     mkdir "$SWDF_TRACE_DIR"
-    cargo clippy --locked --workspace --all-targets -- -D warnings
-    cargo build --workspace --locked
+    cargo clippy --locked --workspace --all-features --all-targets -- -D warnings
+    cargo build --locked --workspace --all-features
     if [ "${1:-}" = --pr ]; then
         if result=$(cd "$root" && "$work/target/debug/swdf" inspect-merge "$2" "$3" "$4" 2>&1); then
             printf 'SWDF inspect-merge %s\n' "$result"
@@ -54,7 +64,7 @@ if [ "${1:-}" != "--spec" ]; then
         fi
     fi
     target/debug/swdf-mutants --baseline
-    if ! cargo test --locked -p swdf -- --test-threads=4 > runtime.log; then
+    if ! cargo test --locked -p swdf --all-features -- --test-threads=4 > runtime.log; then
         cat runtime.log
         exit 1
     fi

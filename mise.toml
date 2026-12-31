@@ -45,6 +45,7 @@ run = [
     "cargo fmt --all -- --check",
     "cargo run --locked -p swdf-mutants -- --baseline",
     "cargo clippy --locked --workspace --all-targets -- -D warnings",
+    "cargo clippy --locked -p swdf --features typescript --all-targets -- -D warnings",
 ]
 
 [tasks.verify]

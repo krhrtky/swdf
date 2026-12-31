@@ -1,6 +1,16 @@
 # 事前委任による自律運転の設計
 
-**対象**　TypeScript の開発委任では [Worker](../src/autonomy.rs) が署名済みの条件に基づいて課題を選び、適用結果を次の選定に反映する。[Rust の保守](../README.md#rust-リポジトリを保守する)と共有する処理と権限の境界は [ADR 0010](adr/0010-product-worker.md) に記す。委任の規範は [R31〜R36](../spec/factory.md#9-委任による自律運転)、決定理由は [ADR 0005](adr/0005-delegated-autonomy.md)、参考資料は [調査記録](research.md#8-観測から次の仕事を選ぶ) に記す。
+## 委任に共通する処理
+
+Rust の単発委任と TypeScript の事前委任は [同じ手順](adr/0011-rust-delegation.md)で一件を扱う。
+
+1. [選定](../src/autonomy/product.rs)で提案可能な候補を優先度、影響件数、初回観測時刻、識別子で順位付けする。選択した候補と一覧の一位が一致することを確認し、選定のダイジェストを記録する。
+2. [割当と予約](../src/autonomy/delegation.rs)で対象、基点、期限、既存の実行枠、予算を照合し、依頼と予約を同じトランザクションに保存する。承認後に選定への参照と予約を再確認してから受け付ける。
+3. [台帳](../src/ledger.rs)の状態に従って実装、検証、公開、発行済み操作の照会を進める。マージ後の観測は対象版、期限、実測値を照合する。観測結果を記録し、費用を精算して実行枠を解放する。
+
+[Rust の開発手順](../README.md#rust-リポジトリを保守する)では、信頼するチェックアウトから `worker --profile FILE --apply BASE` を実行する。指定したコミット SHA を基点に最大一件、一試行を許可する。未達の受入例を優先し、次の候補を表示して終了する。
+
+以下は Cargo の `typescript` 機能を有効にしたホストでの継続的な事前委任を扱う。規範は [R31〜R36](../spec/factory.md#9-委任による自律運転)、決定理由は [ADR 0005](adr/0005-delegated-autonomy.md)、参考資料は [調査記録](research.md#8-観測から次の仕事を選ぶ) に記す。
 
 ## 1. 人が何を決め、SWDF が何を決めるか
 
@@ -26,7 +36,7 @@
 {"kind":"typescript","mode":"delegated","delegation":"<署名済み委任の data のダイジェスト>"}
 ```
 
-`delegation` には署名を検証した委任の `data` に [`swdf::digest`](../src/lib.rs) を適用した値を入れる。委任の更新時は参照も更新する。ファイル自体に署名鍵や送信権は含めない。CLI 単体でこの設定を渡すと `HOST_REQUIRED` で停止する。TypeScript には `--apply` を指定できない。
+`delegation` には署名を検証した委任の `data` に [`swdf::digest`](../src/lib.rs) を適用した値を入れる。委任の更新時は参照も更新する。ファイル自体に署名鍵や送信権は含めない。CLI 単体では `HOST_REQUIRED`、機能が無効なら `TYPESCRIPT_DISABLED` で停止する。TypeScript には `--apply` を指定できない。
 
 `next` はホストが次に起動する時刻である。Rust の適用結果の `next` は次の候補を示す。従来の `Worker::tick`、`Worker::tick_with_individual`、`Worker::run` も利用できる。
 
@@ -132,7 +142,7 @@ flowchart TD
 | 公開・復旧 | 他の必須 CI 成功後に status を送り、条件成立後に一度だけマージする | 応答喪失時の再送と後続着手を禁止 | [A49](../src/github_rest/tests/qualification.rs) の模擬 HTTP と [A50](../src/demo/tests.rs) の実 Git で確認 |
 | 観測・再選定 | 達成と未達を区別し、再評価に戻る | 遅着成功での再開、同じ仮説の再実行、見逃しの無視を禁止 | [A51〜A53](../src/autonomy/local/outcome_tests.rs) で同一報告・矛盾・後着・別の仮説を確認 |
 
-1. `mise run verify` で個別承認と委任の回帰を確認する。[A39 のローカル試験](../README.md#ローカルで自律運転を試す)は `worker --profile examples/typescript/local.json` または従来の `worker --local` で3巡する。`cycles` の各 K と `observations` の同じ K を突き合わせる。`proof` と `audit` は一時台帳の内容を識別するハッシュで、試験終了後に原本を取得するための URL ではない。
+1. `mise run verify` で個別承認と委任の回帰を確認する。[A39 のローカル試験](../README.md#ローカルで自律運転を試す)は `cargo run --locked --features typescript -- worker --profile examples/typescript/local.json` で3巡する。`cycles` の各 K と `observations` の同じ K を突き合わせる。`proof` と `audit` は一時台帳の内容を識別するハッシュで、試験終了後に原本を取得するための URL ではない。
 2. 実環境への導入時は取得・選定をまず読取専用で動かし、固定した正解集合で見逃しと誤選択を測る。[主・認定モデル](../spec/Factory.model) は一件の処理と認定を扱う。[R37〜R40 の追加モデル](../spec/readiness.md#実装前の形式検証)は個別承認と委任の競合、一件の費用予約や観測期限を扱う。複数案件の中断・復旧・予算精算は Rust の試験で検査する。
 3. 専用 repo で A01〜A54 を実施し、A39 の二巡と見送りを独立に再構成する。対象 repo では書込権限なしで同じ判定を並行評価する。[導入条件](../spec/acceptance.md#5-段階的な導入と解除) と A54 を満たした対象だけに委任を有効化する。
 

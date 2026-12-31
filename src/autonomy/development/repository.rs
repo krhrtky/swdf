@@ -1,4 +1,6 @@
-use super::{RustProfile, cargo_output, profile, repair};
+use super::{
+    Change, Language, RustProfile, Target, acceptance, cargo, cargo_output, profile, repair, string,
+};
 use crate::autonomy::product;
 use anyhow::{Context, Result, ensure};
 use regex::Regex;
@@ -195,8 +197,8 @@ fn scan(dir: &Path, config: &RustProfile) -> Result<Scan> {
     parse(dir, config, &output)
 }
 
-pub(super) struct Survey {
-    scan: Scan,
+struct Survey<'a> {
+    scan: &'a Scan,
     chosen: usize,
 }
 
@@ -213,12 +215,13 @@ fn candidates(scan: &Scan, measured: &Value) -> Result<Vec<Value>> {
         let id = format!("{}:{:020}:{}", edit.file, edit.start, edit.lint);
         let (reason, rationale) = edit.assessment(saved);
         candidates.push(json!({"id":id,"priority":1,"impact":saved,"firstSeen":0,
-            "index":index,"reason":reason,"rationale":rationale,"profile":edit.lint,"issue":edit.name()}));
+            "index":index,"reason":reason,"rationale":rationale,"profile":edit.lint,"issue":edit.name(),"file":edit.file,"title":Survey{scan,chosen:index}.title()}));
     }
     ensure!(counters.next().is_none(), "COUNTERS");
     Ok(candidates)
 }
 
+#[cfg(test)]
 fn rank(candidates: &[Value]) -> Result<Vec<(usize, u64)>> {
     product::ranked(candidates)?
         .into_iter()
@@ -231,39 +234,174 @@ fn rank(candidates: &[Value]) -> Result<Vec<(usize, u64)>> {
         .collect()
 }
 
-impl Survey {
-    pub(super) fn discover(dir: &Path, config: &RustProfile) -> Result<(Option<Self>, Value)> {
-        config.check_files(dir)?;
-        let scan = scan(dir, config)?;
-        let sites: Vec<_> = scan
-            .edits
-            .iter()
-            .filter(|e| e.lookup)
-            .map(|e| (e.file.as_str(), e.old.as_str()))
-            .collect();
-        let measured = profile::measure(dir, config, &sites)?;
-        let candidates = candidates(&scan, &measured)?;
-        let ranked = rank(&candidates)?;
-        let selected = ranked.first().map(|&(index, _)| &candidates[index]["id"]);
-        let rows: Vec<_> = ranked
-            .iter()
-            .map(|&(index, saved)| json!({"issue":candidates[index]["issue"],"avoidable":saved}))
-            .collect();
-        let before = json!({"warnings":scan.warnings,"profile":measured,"ranking":rows,
-            "candidates":candidates,"selected":selected,
-            "sites":scan.edits.iter().filter(|e|e.lookup).map(Edit::name).collect::<Vec<_>>()});
-        Ok((
-            ranked.first().map(|&(chosen, _)| Self { scan, chosen }),
-            before,
-        ))
+pub(super) struct RustTask<'a> {
+    config: &'a RustProfile,
+    scan: Scan,
+}
+
+fn baseline(dir: &Path, config: &RustProfile) -> Result<(Scan, Value)> {
+    config.check_files(dir)?;
+    let scan = scan(dir, config)?;
+    let sites = scan
+        .edits
+        .iter()
+        .filter(|e| e.lookup)
+        .map(|e| (e.file.as_str(), e.old.as_str()))
+        .collect::<Vec<_>>();
+    let goals = acceptance::measure(dir, config)?;
+    let measured = profile::measure(dir, config, &sites)?;
+    let mut rows = candidates(&scan, &measured)?;
+    rows.extend(acceptance::candidates(config, &goals)?);
+    let before = json!({"warnings":scan.warnings,"profile":measured,"goals":goals,
+        "candidates":rows,"sites":scan.edits.iter().filter(|e|e.lookup).map(Edit::name).collect::<Vec<_>>()});
+    Ok((scan, before))
+}
+
+impl<'a> Language for &'a RustProfile {
+    type Task = RustTask<'a>;
+    fn name(&self) -> &'static str {
+        "rust"
+    }
+    fn target(&self) -> &Target {
+        &self.github
+    }
+    fn discover(&self, dir: &Path) -> Result<(Self::Task, Value)> {
+        let (scan, before) = baseline(dir, self)?;
+        Ok((RustTask { config: self, scan }, before))
+    }
+}
+
+enum TargetChange<'a> {
+    Goal(usize, &'a acceptance::Goal),
+    Lint(Survey<'a>),
+}
+
+impl RustTask<'_> {
+    fn resolve(&self, c: &Value) -> Result<TargetChange<'_>> {
+        let index = usize::try_from(c["index"].as_u64().context("INDEX")?)?;
+        if c["source"] == "acceptance" {
+            let goal = self.config.goals.get(index).context("GOAL")?;
+            ensure!(
+                c["file"] == goal.file && c["id"] == format!("acceptance:{}", goal.id),
+                "GOAL"
+            );
+            return Ok(TargetChange::Goal(index, goal));
+        }
+        let edit = self.scan.edits.get(index).context("INDEX")?;
+        ensure!(
+            c["file"] == edit.file && c["issue"] == edit.name() && c["source"] == edit.lint,
+            "SELECTION"
+        );
+        Ok(TargetChange::Lint(Survey {
+            scan: &self.scan,
+            chosen: index,
+        }))
     }
 
+    fn measure(
+        &self,
+        dir: &Path,
+        c: &Value,
+        before: &Value,
+        verify: bool,
+    ) -> Result<(Value, Value)> {
+        let mut result;
+        let next;
+        match self.resolve(c)? {
+            TargetChange::Goal(index, _) => {
+                let (_, mut measured) = baseline(dir, self.config)?;
+                let rows = measured
+                    .as_object_mut()
+                    .context("MEASUREMENT")?
+                    .remove("candidates")
+                    .context("CANDIDATES")?;
+                next = product::ranked(rows.as_array().context("CANDIDATES")?)?
+                    .first()
+                    .map_or(Value::Null, |c| c["issue"].clone());
+                if verify {
+                    acceptance::verify(index, &before["goals"], &measured["goals"])?;
+                    ensure!(
+                        ["warnings", "profile", "sites"]
+                            .iter()
+                            .all(|field| measured[*field] == before[*field]),
+                        "REGRESSION"
+                    );
+                }
+                result = measured;
+            }
+            TargetChange::Lint(survey) => {
+                let goals = acceptance::measure(dir, self.config)?;
+                if verify {
+                    ensure!(goals == before["goals"], "GOAL_REGRESSION");
+                    (result, next) = survey.measure(dir, self.config, before)?;
+                } else {
+                    result = survey.replay(dir, self.config, before)?;
+                    next = Value::Null;
+                }
+                result["goals"] = goals;
+            }
+        }
+        Ok((result, next))
+    }
+}
+
+impl Change for RustTask<'_> {
+    fn implement(&self, dir: &Path, c: &Value, before: &Value) -> Result<()> {
+        let pkg = &self.config.package;
+        cargo(dir, &["fmt", "--package", pkg, "--", "--check"])?;
+        let path = dir.join(string(&c["file"])?);
+        let source = fs::read_to_string(&path)?;
+        let updated = match self.resolve(c)? {
+            TargetChange::Goal(_, goal) => acceptance::implement(goal, &source, &before["goals"])?,
+            TargetChange::Lint(survey) => survey.implement(&source)?,
+        };
+        fs::write(path, updated)?;
+        cargo(dir, &["fmt", "--package", pkg])
+    }
+
+    fn verify(&self, dir: &Path, c: &Value, before: &Value) -> Result<(Value, Value)> {
+        let pkg = &self.config.package;
+        let outcome = self.measure(dir, c, before, true)?;
+        cargo(dir, &["check", "--locked", "-p", pkg, "--all-targets"])?;
+        cargo(
+            dir,
+            &[
+                "clippy",
+                "--locked",
+                "-p",
+                pkg,
+                "--all-targets",
+                "--",
+                "-D",
+                "warnings",
+            ],
+        )?;
+        cargo(
+            dir,
+            &["test", "--locked", "-p", pkg, "--", "--test-threads=4"],
+        )?;
+        Ok(outcome)
+    }
+
+    fn replay(&self, dir: &Path, c: &Value, before: &Value) -> Result<Value> {
+        cargo(dir, &["clean", "-p", &self.config.package])?;
+        Ok(self.measure(dir, c, before, false)?.0)
+    }
+
+    fn description(&self, c: &Value, before: &Value, after: &Value) -> Result<String> {
+        Ok(match self.resolve(c)? {
+            TargetChange::Goal(_, goal) => format!(
+                "受入例の実測値が期待値と一致しなかったため、{}を選定しました。変更後にこの受入例を満たし、ほかの観測値と診断件数が維持されることを確認しました。",
+                goal.title
+            ),
+            TargetChange::Lint(survey) => survey.description(before, after),
+        })
+    }
+}
+
+impl Survey<'_> {
     fn selected(&self) -> &Edit {
         &self.scan.edits[self.chosen]
-    }
-
-    pub(super) fn file(&self) -> &str {
-        &self.selected().file
     }
 
     pub(super) fn name(&self) -> String {
@@ -275,6 +413,7 @@ impl Survey {
         let change = match edit.lint.as_str() {
             "clippy::or_fun_call" => "値が指定済みのときに既定値の参照を省く",
             "clippy::missing_const_for_fn" => "関数を定数式でも呼び出せるようにする",
+            "clippy::must_use_candidate" => "戻り値の使い忘れを検出できるようにする",
             "clippy::redundant_clone" => "所有権を移して不要な複製を省く",
             _ => return format!("{} の {} の指摘を解消する", edit.file, edit.lint),
         };
@@ -376,9 +515,8 @@ impl Survey {
                 .context("COUNTERS")?
                 .remove(self.lookup_index());
         }
-        let next = rank(&candidates(&actual, &remaining)?)?
-            .first()
-            .map(|&(index, _)| actual.edits[index].name());
+        let rows = candidates(&actual, &remaining)?;
+        let next = product::ranked(&rows)?.first().map(|v| &v["issue"]);
         Ok((result, json!(next)))
     }
 
@@ -421,8 +559,10 @@ mod tests {
     {
         let dir = tempfile::tempdir()?;
         fs::create_dir(dir.path().join("src"))?;
-        let config = RustProfile::parse(include_bytes!("../../../examples/rust/swdf.json"))?;
+        let mut config = RustProfile::parse(include_bytes!("../../../examples/rust/swdf.json"))?;
         let file = "src/demo.rs";
+        config.files = vec![file.into()];
+        config.lazy_json_lookups = true;
         let old = r#"unwrap_or(&row["other"])"#;
         let lazy = r#"unwrap_or_else(|| &row["other"])"#;
         fs::write(dir.path().join(file), old)?;
@@ -438,7 +578,7 @@ mod tests {
         };
         assert_eq!(run(&msg)?.edits.len(), 1);
         for path in [
-            "src/autonomy/maintenance.rs",
+            "src/autonomy/development.rs",
             "src/gate.rs",
             "src/../tests/runtime.rs",
             ".github/workflows/verify-spec.yml",
@@ -512,7 +652,10 @@ mod tests {
         assert_ne!(rows[2]["rationale"], rows[5]["rationale"]);
         assert!(rank(&rows[5..])?.is_empty());
         assert!(candidates(&scan, &json!({"counters":[]})).is_err());
-        let survey = Survey { scan, chosen: 0 };
+        let survey = Survey {
+            scan: &scan,
+            chosen: 0,
+        };
         assert!(survey.title().contains("定数式"));
         assert_eq!(survey.implement("fn f() {}")?, "const fn f() {}");
         assert!(survey.implement("moved fn f() {}").is_err());
@@ -527,7 +670,10 @@ mod tests {
             edits: vec![selected],
             warnings: BTreeMap::from([(key, 1)]),
         };
-        let survey = Survey { scan, chosen: 0 };
+        let survey = Survey {
+            scan: &scan,
+            chosen: 0,
+        };
         let baseline =
             json!({"profile":{"counters":[{"some":5,"fallback":9}],"controls":["a","b"]}});
         let observed = json!({"counters":[{"some":5,"fallback":4}],"controls":["a","b"]});
@@ -538,7 +684,7 @@ mod tests {
                 .verify(&fixed, &baseline, &baseline["profile"])
                 .is_err()
         );
-        assert!(survey.verify(&survey.scan, &baseline, &observed).is_err());
+        assert!(survey.verify(survey.scan, &baseline, &observed).is_err());
         let mut regressed = observed;
         regressed["controls"][0] = json!("different");
         assert!(survey.verify(&fixed, &baseline, &regressed).is_err());

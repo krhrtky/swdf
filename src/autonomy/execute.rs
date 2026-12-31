@@ -3,88 +3,41 @@ use super::*;
 
 impl Worker {
     pub(super) fn available(&self, p: &Value) -> Result<bool> {
-        let usage = self.primary().ledger.last("usage", &digest(p))?;
-        Ok(number(&usage["count"]) < number(&p["maxOrders"])
-            && number(&usage["spent"])
-                .checked_add(number(&p["reserve"]))
-                .is_some_and(|n| n <= number(&p["budget"])))
+        delegation::available(&self.primary().ledger, p)
     }
 
     pub(super) fn claim(&self, p: &Value, s: &Value, c: &Value) -> Result<Option<String>> {
-        let scope = string(&p["scope"])?;
-        ensure!(
-            winner(array(&s["candidates"])) == Some(c)
-                && s["selected"] == c["id"]
-                && s["delegation"] == digest(p),
-            "SELECTION"
-        );
-        let order = &c["order"];
-        let key = key_of(order);
         let name = string(&c["profile"])?;
         let f = self.factory(name)?;
         let profile = &p["profiles"][name];
-        let permit = digest(p);
-        let now = f.services.now();
         let exp = &c["experiment"];
-        let until = number(&p["expiresAt"])
-            .min(number(&profile["qualification"]["expiresAt"]))
+        let until = number(&profile["qualification"]["expiresAt"])
             .min(number(&s["until"]).saturating_add(number(&p["freshness"])))
             .min(number(&exp["proposal"]["observation"]["deadline"]));
-        ensure!(
-            now < until
-                && now >= number(&s["until"])
-                && now - number(&s["until"]) < number(&p["freshness"]),
-            "EXPIRED"
-        );
-        let decision = json!({"type":"adoption","id":c["id"],"version":c["version"],"order":order,
-            "at":now,"decision":"ACCEPT","owner":p["authorizer"],"reason":profile["hypothesis"],
-            "expiresAt":until,"delegation":permit,"delegationVersion":p["version"],
-            "selectionRef":digest(s),"orderDigest":digest(order)});
-        let assignment = json!({"decision":decision,"selection":s,"profile":name,"goal":c["goal"],
-            "observation":profile["observation"],"cause":c["cause"],"reserved":p["reserve"]});
-        let db = &f.ledger;
-        db.atomic(|| {
-            let at = f.services.now();
-            current(&f.auth(), &decision["delegation"], at)?;
-            ensure!(now <= at && at < until, "EXPIRED");
-            ensure!(db.last("intake", scope)? == *s, "STALE_SELECTION");
-            if db.individual_waiting(scope)? || !db.active(scope)?.is_null() {
-                return Ok(None);
-            }
-            ensure!(
-                f.auth().health_snapshot()?["q"] == profile["qualification"],
-                "QUALIFICATION"
-            );
-            ensure!(
-                db.last("slot", scope)?["key"].is_null()
-                    && db.get("approval", &key)?.is_null()
-                    && db.load(&key)?.is_null()
-                    && self.available(p)?,
-                "OVERLAP"
-            );
-            let cause = string(&c["cause"])?;
-            let count = number(&db.last("cause", cause)?);
-            ensure!(count < number(&p["causeLimit"]), "CAUSE_LIMIT");
-            let gov = f.auth().gov();
-            let proposal = &exp["proposal"];
-            ensure!(
-                gov.plan_experiment(proposal, &exp["plan"])? == digest(&exp["plan"])
-                    && gov.submit_delegated(proposal)? != "CONFLICT"
-                    && gov.get(proposal)?["recommendation"] == "PROPOSE",
-                "R25"
-            );
-            let usage = db.last("usage", &permit)?;
-            db.append(
-                "usage",
-                &permit,
-                &json!({"count":number(&usage["count"])+1,"spent":number(&usage["spent"]),
-                "reserved":p["reserve"],"key":key}),
-            )?;
-            db.append("cause", cause, &json!(count + 1))?;
-            db.put("assignment", &key, &assignment)?;
-            db.append("slot", scope, &json!({"key":key,"profile":name,"at":now}))?;
-            Ok(Some(key))
-        })
+        delegation::claim(
+            &f.ledger,
+            p,
+            s,
+            c,
+            until,
+            || Ok(f.services.now()),
+            |decision, at| {
+                current(&f.auth(), &decision["delegation"], at)?;
+                ensure!(
+                    f.auth().health_snapshot()?["q"] == profile["qualification"],
+                    "QUALIFICATION"
+                );
+                let gov = f.auth().gov();
+                let proposal = &exp["proposal"];
+                ensure!(
+                    gov.plan_experiment(proposal, &exp["plan"])? == digest(&exp["plan"])
+                        && gov.submit_delegated(proposal)? != "CONFLICT"
+                        && gov.get(proposal)?["recommendation"] == "PROPOSE",
+                    "R25"
+                );
+                Ok(())
+            },
+        )
     }
 
     pub(super) fn select(&self, p: &Value) -> Result<Value> {
@@ -166,55 +119,14 @@ impl Worker {
 
     pub(super) fn finish(&self, key: &str, reason: &str) -> Result<()> {
         let f = self.primary();
-        let db = &f.ledger;
-        let scope = f.auth().scope();
-        db.atomic(|| {
-            ensure!(db.last("slot", &scope)?["key"] == key, "SLOT");
-            let a = db.get("assignment", key)?;
-            let d = &a["decision"];
-            let job = db.load(key)?;
-            let success = matches!(reason, "OBSERVED" | "REEVALUATE");
-            ensure!(
-                job["pending"].is_null()
-                    && (success && job["phase"] == "MERGED"
-                        || !success
-                            && (job.is_null()
-                                || job["phase"] == "HELD"
-                                    && (job["pr"].is_null() || !db.get("closed", key)?.is_null()))),
-                "NOT_TERMINAL"
-            );
-            if !success {
-                f.auth().revoke(&d["order"], reason)?;
-                if job.is_null() && !db.get("approval",key)?.is_null() {
-                    db.save(&Value::Null,json!({"id":key,"order":d["order"],"orderDigest":d["orderDigest"],
-                        "approvalSource":"delegation","owner":1,"attempt":0,"cost":0,"phase":"HELD","reason":reason}),
-                        "REFUSED",f.services.now(),json!({"rule":"R34"}))?;
-                }
-            }
-            let permit = string(&d["delegation"])?;
-            let usage = db.last("usage", permit)?;
-            ensure!(
-                usage["key"] == key && number(&job["cost"]) <= number(&usage["reserved"]),
-                "RESERVATION"
-            );
-            db.append(
-                "usage",
-                permit,
-                &json!({"spent":number(&usage["spent"])+number(&job["cost"]),
-                "count":usage["count"],"reserved":0}),
-            )?;
-            db.append(
-                "candidate",
-                string(&d["id"])?,
-                &json!({"version":d["version"],"key":key,"reason":reason,
-                "retry":reason=="STALE_SELECTION"}),
-            )?;
-            db.append(
-                "slot",
-                &scope,
-                &json!({"released":key,"reason":reason,"at":f.services.now()}),
-            )
-        })
+        delegation::finish(
+            &f.ledger,
+            &f.auth().scope(),
+            key,
+            reason,
+            f.services.now(),
+            |order| f.auth().revoke(order, reason),
+        )
     }
 
     pub(super) fn progress(&self, p: &Value, key: &str) -> Result<Value> {
@@ -266,11 +178,13 @@ impl Worker {
                 }
                 return Err(e);
             }
-            ensure!(f.ledger.get("ready", key)? == d["selectionRef"], "APPROVAL");
-            let admitted = f.admit_as(&d["order"].to_string(), true)?;
-            if !admitted["job"].is_null() {
-                f.drive(&admitted["job"])?;
-            }
+            delegation::start(
+                &f.ledger,
+                p,
+                key,
+                |order| Ok(f.admit_as(&order.to_string(), true)?["job"].clone()),
+                |job| f.drive(job).map(|_| ()),
+            )?;
         } else if number(&job["ciWait"]["nextPoll"]) <= f.services.now() {
             let stopped = self.env.stopped(&job)?;
             f.resume(key, number(&job["version"]), number(&job["owner"]), |_| {

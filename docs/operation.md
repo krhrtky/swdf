@@ -1,10 +1,10 @@
 # SWDF の実行と復旧
 
-既定は個別承認。事前委任は対象と期間を固定して [Worker](../src/autonomy.rs) で明示的に有効化する。`mode="auto"` だけでは起動しない。
+既定の [Rust の単発委任](../README.md#rust-リポジトリを保守する)は指定した SHA で最大一件を扱う。以下は `--features typescript` を付けてビルドした TypeScript 用ホストの運用手順である。TypeScript の既定は個別承認。事前委任は対象と期間を固定して [Worker](../src/autonomy.rs) で明示的に有効化する。`mode="auto"` だけでは起動しない。
 
 ## 事前委任での起動と停止
 
-`mise exec -- cargo run --locked -- worker --local` は、[A39](../spec/acceptance.md#委任による自律運転) の3巡を一時環境で試すコマンドである。実環境の接続先は管理側ホストから Rust の API で渡す。
+`mise exec -- cargo run --locked --features typescript -- worker --local` は、[A39](../spec/acceptance.md#委任による自律運転) の3巡を一時環境で試すコマンドである。実環境の接続先は管理側ホストから Rust の API で渡す。
 
 1. 一つの `repo, target` に対して、認定するプロファイルごとに `Factory::open` を使う。`config.delegationProfile` と同じ名前をキーに `BTreeMap<String, Factory>` を作る。全件でモード、台帳、公開鍵集合を共通にする。認定世代は各構成で照合する。委任用の構成とプロファイルは事前に再認定する。
 2. [Environment](../src/autonomy.rs) の実装を `Worker::new` に渡す。署名役の `maintainer`、`monitor`、`verifier`、`source`、`authorizer`、`observer` の公開鍵は全て異なるものを用いる。秘密鍵は各サービスが保持する。独立検証者は保護された承認台帳の読取権限も必要になる。
@@ -26,11 +26,11 @@
 [開発環境の準備](../README.md#開発環境と変更中の検査)に従って Linux または macOS でツールをそろえる。Rust の最低対応版は 1.87。以下は mise をシェルで有効にした場合の手順で、有効にしていない場合は `cargo` の前に `mise exec --` を付ける。
 
 ```sh
-cargo build --locked
+cargo build --locked --features typescript
 ./target/debug/swdf gate < spec/example.json
 ./target/debug/swdf demo
 ./target/debug/swdf demo --multi
-cargo test --locked
+cargo test --locked --features typescript
 ```
 
 - `gate` は観測済みスナップショットを入力に判定する。仕様例の出力は `"ALLOW_INTENT"`。この結果に書き込み権限はない。`order` は依頼単体の UTF-8 JSON を検査する。
@@ -46,7 +46,7 @@ cargo test --locked
 mise run verify
 ```
 
-[Docker 接続試験](candidate.md#隔離と-codex-cli-の接続試験) は `./test/docker.sh` で個別に実行する。通常の `cargo test` では該当の1件を `ignored` と表示する。検査用 Linux イメージには `swdf`、エージェント用にはネイティブの `codex` を置く。試験のモデル用プロキシは Python で固定回答を返す。実運用のモデルと料金上限は別途検証する。
+[Docker 接続試験](candidate.md#隔離と-codex-cli-の接続試験) は `./test/docker.sh` で個別に実行する。`cargo test --features typescript` では該当の1件を `ignored` と表示する。検査用 Linux イメージには `cargo build --locked --features typescript` で Linux 向けにビルドした `swdf`、エージェント用にはネイティブの `codex` を置く。試験のモデル用プロキシは Python で固定回答を返す。実運用のモデルと料金上限は別途検証する。
 
 ## 配備と役割
 

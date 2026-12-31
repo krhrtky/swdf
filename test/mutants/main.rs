@@ -34,9 +34,18 @@ fn inventory(log: &str) -> Result<()> {
         ignored == ["demo::docker::docker_cli"],
         "unexpected exclusions: {ignored:?}"
     );
+    for name in [
+        "ordinary_worker_explores_an_unrelated_rust_package_without_remote_access",
+        "rust_worker_prioritizes_a_failed_acceptance_goal_over_clippy",
+        "autonomy::development::execution::an_order_must_be_ready_before_admission_and_expiry_settles_only_once",
+        "standalone_binary_needs_only_git_for_both_local_workflows",
+        "typescript_profiles_reject_apply_and_require_a_host_for_delegation",
+    ] {
+        ensure!(passed.contains(name), "missing runtime exercise {name}");
+    }
     ensure!(
-        passed.len() == 169,
-        "expected 169 runtime tests, found {}",
+        passed.len() == 173,
+        "expected 173 runtime tests, found {}",
         passed.len()
     );
     let coverage: HashSet<_> = passed

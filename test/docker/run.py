@@ -15,6 +15,7 @@ def docker(*args):
 def run(path):
     # Use a private copy to keep parallel cargo builds from replacing the attested executable.
     result = subprocess.check_output(["cargo", "test", "--locked", "--offline", "--lib",
+                                      "--features", "typescript",
                                       "--no-run", "--message-format=json"], text=True)
     binaries = [m["executable"] for m in map(json.loads, result.splitlines())
                 if m.get("executable") and m["target"]["name"] == "swdf"]

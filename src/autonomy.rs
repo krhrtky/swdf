@@ -1,13 +1,13 @@
+#[cfg(feature = "typescript")]
+use crate::{authority::Authority, governance::time, integrity::authenticate};
 use crate::{
-    authority::Authority,
     digest,
-    governance::{number, time},
-    integrity::authenticate,
+    governance::{number, positive, text},
     key_of,
 };
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
-
+#[cfg(feature = "typescript")]
 pub(crate) fn admission(auth: &Authority<'_>, key: &str, delegated: bool) -> Result<()> {
     let slot = auth.ledger.last("slot", &auth.scope())?;
     let assigned = auth.ledger.get("assignment", key)?;
@@ -19,6 +19,7 @@ pub(crate) fn admission(auth: &Authority<'_>, key: &str, delegated: bool) -> Res
     Ok(())
 }
 
+#[cfg(feature = "typescript")]
 fn current(auth: &Authority<'_>, expected: &Value, now: u64) -> Result<Value> {
     let ledger = auth.ledger;
     let scope = auth.scope();
@@ -47,6 +48,7 @@ fn current(auth: &Authority<'_>, expected: &Value, now: u64) -> Result<Value> {
     Ok(permit)
 }
 
+#[cfg(feature = "typescript")]
 pub(crate) fn bind_approval(auth: &Authority<'_>, mut draft: Value) -> Result<Value> {
     let assignment = auth.ledger.get("assignment", &key_of(&draft["order"]))?;
     let decision = &assignment["decision"];
@@ -62,6 +64,7 @@ pub(crate) fn bind_approval(auth: &Authority<'_>, mut draft: Value) -> Result<Va
     Ok(draft)
 }
 
+#[cfg(feature = "typescript")]
 pub(crate) fn verify_approval(auth: &Authority<'_>, entry: &Value, now: u64) -> Result<Value> {
     let data = authenticate(auth.keys, "authorizer", "delegatedApproval", entry)?;
     let key = key_of(&data["order"]);
@@ -94,6 +97,7 @@ pub(crate) fn verify_approval(auth: &Authority<'_>, entry: &Value, now: u64) -> 
     Ok(data)
 }
 
+#[cfg(feature = "typescript")]
 pub(crate) fn track(auth: &Authority<'_>, order: &Value, record: &Value) -> Result<()> {
     let key = key_of(order);
     let a = auth.ledger.get("assignment", &key)?;
@@ -106,22 +110,32 @@ pub(crate) fn track(auth: &Authority<'_>, order: &Value, record: &Value) -> Resu
     auth.ledger.append("watch", &auth.scope(), &event)
 }
 
-use crate::{
-    call,
-    factory::Factory,
-    governance::{array, positive, text},
-};
+#[cfg(feature = "typescript")]
+use crate::{call, factory::Factory, governance::array};
+#[cfg(feature = "typescript")]
 use anyhow::bail;
+#[cfg(feature = "typescript")]
 use std::{collections::BTreeMap, path::Path, rc::Rc, time::Duration};
 
-mod execute;
-mod intake;
+mod delegation;
 #[cfg(unix)]
-mod maintenance;
+mod development;
+#[cfg(feature = "typescript")]
+mod execute;
+#[cfg(feature = "typescript")]
+mod intake;
+#[cfg(feature = "typescript")]
 mod outcome;
+#[cfg(feature = "typescript")]
 mod permit;
 pub(crate) mod product;
 
+#[cfg(not(feature = "typescript"))]
+pub struct Worker {
+    _private: (),
+}
+
+#[cfg(feature = "typescript")]
 /// Protected host interfaces. The signing service independently checks the source,
 /// policy, selected order and plan before returning either signed decision.
 pub trait Environment {
@@ -131,6 +145,7 @@ pub trait Environment {
     fn stopped(&self, job: &Value) -> Result<bool>;
 }
 
+#[cfg(feature = "typescript")]
 pub struct Worker {
     factories: BTreeMap<String, Factory>,
     env: Rc<dyn Environment>,
@@ -144,6 +159,7 @@ fn string(value: &Value) -> Result<&str> {
         .context("FORMAT")
 }
 
+#[cfg(feature = "typescript")]
 impl Worker {
     pub fn new(factories: BTreeMap<String, Factory>, env: Rc<dyn Environment>) -> Result<Self> {
         Self::connect(factories, env, false)
@@ -382,6 +398,9 @@ impl Worker {
     }
 }
 
+#[cfg(feature = "typescript")]
 mod local;
+#[cfg(feature = "typescript")]
 mod search;
+#[cfg(feature = "typescript")]
 pub use local::run_local;

@@ -1,6 +1,6 @@
 use super::*;
 use crate::readiness::{Code, Finding, Stage, assess, inspect};
-use std::{cmp::Reverse, collections::BTreeSet};
+use std::collections::BTreeSet;
 
 #[derive(Debug)]
 struct ScanFailure {
@@ -105,15 +105,7 @@ fn assessments(p: &Value, selection: &Value, reference: &str) -> Result<Value> {
     Ok(rows.into())
 }
 
-pub(super) fn rank(c: &Value) -> (u64, Reverse<u64>, u64, &str) {
-    (
-        number(&c["priority"]),
-        Reverse(number(&c["impact"])),
-        number(&c["firstSeen"]),
-        c["id"].as_str().unwrap_or_default(),
-    )
-}
-
+use super::product::rank;
 pub(super) fn winner(candidates: &[Value]) -> Option<&Value> {
     candidates
         .iter()

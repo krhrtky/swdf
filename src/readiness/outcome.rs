@@ -1,12 +1,27 @@
-use super::{Actor, Stage, Status};
+#[cfg(feature = "typescript")]
+use super::{Stage, Status};
+use crate::governance::{array, number};
+#[cfg(feature = "typescript")]
 use crate::{
     authority::Authority,
     factory::Factory,
-    governance::{array, number, observed_outcome, positive, time},
+    governance::{observed_outcome, positive, time},
 };
+#[cfg(feature = "typescript")]
 use anyhow::{Context, Result, ensure};
 use serde::Serialize;
 use serde_json::{Value, json};
+
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Actor {
+    Maintainer,
+    Host,
+    #[cfg(feature = "typescript")]
+    Requester,
+    #[cfg(feature = "typescript")]
+    Authorizer,
+}
 
 #[derive(Clone, Copy, Serialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
@@ -18,20 +33,30 @@ enum Action {
     Review,
     Reconcile,
     ManualInquiry,
+    #[cfg(feature = "typescript")]
     Observe,
+    #[cfg(feature = "typescript")]
     Close,
+    #[cfg(feature = "typescript")]
     Repropose,
+    #[cfg(feature = "typescript")]
     Reselect,
+    #[cfg(feature = "typescript")]
     Compare,
+    #[cfg(feature = "typescript")]
     Refer,
     Stop,
+    #[cfg(feature = "typescript")]
     Pause,
+    #[cfg(feature = "typescript")]
     LimitScope,
 }
 
 impl Action {
     fn present(self, at: Option<u64>) -> Value {
-        use Actor::{Host, Maintainer, Requester};
+        #[cfg(feature = "typescript")]
+        use Actor::Requester;
+        use Actor::{Host, Maintainer};
         let (actor, trigger, message) = match self {
             Self::Continue => (Host, "JOB_UPDATED", "実行状況を確認します。"),
             Self::Repair => (
@@ -60,23 +85,29 @@ impl Action {
                 "MANUAL_RESULT",
                 "自動照会を終了しました。再送せずに結果を照会してください。",
             ),
+            #[cfg(feature = "typescript")]
             Self::Observe => (
                 Host,
                 "REPORT_OR_DEADLINE",
                 "マージ済みです。担当者の利用結果を待っています。",
             ),
+            #[cfg(feature = "typescript")]
             Self::Close => (Host, "NONE", "利用結果から目的の達成を確認しました。"),
+            #[cfg(feature = "typescript")]
             Self::Repropose => (
                 Requester,
                 "NEW_EVIDENCE",
                 "未達の根拠と異なる改善仮説を添えて再提案してください。",
             ),
+            #[cfg(feature = "typescript")]
             Self::Reselect => (Host, "SCAN", "達成を確認しました。次の候補を比較します。"),
+            #[cfg(feature = "typescript")]
             Self::Compare => (
                 Host,
                 "NEW_EVIDENCE",
                 "未達の根拠と異なる改善手段を含めて全候補を比較します。",
             ),
+            #[cfg(feature = "typescript")]
             Self::Refer => (
                 Host,
                 "JOB_UPDATED",
@@ -87,11 +118,13 @@ impl Action {
                 "REQUALIFIED",
                 "自動処理を停止しました。影響範囲と再発防止策を確認してください。",
             ),
+            #[cfg(feature = "typescript")]
             Self::Pause => (
                 Maintainer,
                 "REAUTHORIZED",
                 "観測期限を過ぎました。自律着手を保留し、観測経路を点検してください。",
             ),
+            #[cfg(feature = "typescript")]
             Self::LimitScope => (
                 Maintainer,
                 "REVIEWED",
@@ -138,6 +171,7 @@ pub(crate) fn advice(job: &Value) -> Value {
     action.present(job["ciWait"]["nextPoll"].as_u64())
 }
 
+#[cfg(feature = "typescript")]
 fn description(code: &str, rule: &str, key: &str, action: &Value) -> Value {
     let fact = match code {
         "PENDING_OPERATION" => "発行済みの操作結果が未確定です。",
@@ -160,6 +194,7 @@ fn description(code: &str, rule: &str, key: &str, action: &Value) -> Value {
     json!({"code":code,"rule":rule,"subject":key,"message":fact,"action":action["code"]})
 }
 
+#[cfg(feature = "typescript")]
 fn tracking(auth: &Authority<'_>, job: &Value, key: &str) -> Result<Value> {
     let item = auth.gov().accepted(&job["order"])?;
     let track = &item["tracking"];
@@ -170,6 +205,7 @@ fn tracking(auth: &Authority<'_>, job: &Value, key: &str) -> Result<Value> {
     Ok(item)
 }
 
+#[cfg(feature = "typescript")]
 fn has_alternative(auth: &Authority<'_>, key: &str) -> Result<bool> {
     Ok(auth.ledger.db.query_row(
         "SELECT EXISTS(SELECT 1 FROM gov_proposals p JOIN gov_decisions d USING(k)
@@ -180,6 +216,7 @@ fn has_alternative(auth: &Authority<'_>, key: &str) -> Result<bool> {
     )?)
 }
 
+#[cfg(feature = "typescript")]
 fn after_merge(
     auth: &Authority<'_>,
     job: &Value,
@@ -238,6 +275,7 @@ fn after_merge(
     Ok(())
 }
 
+#[cfg(feature = "typescript")]
 pub(crate) fn assess(auth: &Authority<'_>, job: &Value, now: u64) -> Result<Value> {
     let key = job["id"].as_str().context("STATE")?;
     let audit = auth
@@ -282,6 +320,7 @@ pub(crate) fn assess(auth: &Authority<'_>, job: &Value, now: u64) -> Result<Valu
     Ok(response)
 }
 
+#[cfg(feature = "typescript")]
 impl Factory {
     pub(crate) fn supervise_outcome(&self, key: &str, now: u64) -> Result<Option<u64>> {
         self.ledger.atomic(|| {

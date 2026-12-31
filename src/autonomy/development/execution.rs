@@ -1,13 +1,15 @@
 use super::*;
-use crate::{autonomy::string, digest, ledger::Ledger};
+
 use anyhow::bail;
 
 pub(super) struct Run<'a> {
     pub dir: &'a Path,
     pub base: &'a str,
     pub branch: String,
-    pub config: &'a RustProfile,
-    pub work: &'a Work,
+    pub target: &'a Target,
+    pub task: &'a dyn Change,
+    pub candidate: &'a Value,
+    pub permit: &'a Value,
     pub before: &'a Value,
     pub log: &'a mut File,
     pub db: &'a Ledger,
@@ -19,65 +21,161 @@ impl Run<'_> {
             .atomic(|| self.db.save(job, patch, event, now()?, Value::Null))
     }
 
-    pub fn execute(mut self, selection: &Value, mut report: Value) -> Result<Value> {
-        let target = &self.config.github;
-        let scope = format!("{}/{}", target.id, target.branch);
-        let work_id = digest(selection);
+    fn current(&self, at: u64) -> Result<()> {
+        let p = self.permit;
         ensure!(
-            report["selectionRef"] == work_id && selection["base"] == self.base,
+            p["base"] == self.base
+                && p["type"] == "repository"
+                && self.db.last("delegation", string(&p["scope"])?)? == *p
+                && p["issuedAt"].as_u64().is_some_and(|n| n <= at)
+                && p["expiresAt"].as_u64().is_some_and(|n| n > at),
+            "STALE_DELEGATION"
+        );
+        Ok(())
+    }
+
+    fn issue(&self, job: &Value, kind: &str, event: &str) -> Result<Value> {
+        self.db.atomic(|| {
+            self.current(now()?)?;
+            let key = string(&job["id"])?;
+            let a = delegation::authorize(self.db, self.permit, key)?;
+            let proof = self.db.get("proof", string(&job["proofRef"])?)?;
+            ensure!(
+                self.db.get("approvedOrder", key)? == a["decision"]
+                    && job["order"] == a["decision"]["order"]
+                    && job["selectionRef"] == a["decision"]["selectionRef"]
+                    && proof["head"] == job["candidate"]["head"]
+                    && proof["tree"] == job["candidate"]["tree"]
+                    && proof["selectionRef"] == job["selectionRef"]
+                    && proof["baseline"] == job["order"]["criteria"][0]["given"]
+                    && proof["orderDigest"] == digest(&job["order"])
+                    && proof["measurement"] == digest(&job["measured"])
+                    && job["proofRef"] == digest(&proof)
+                    && job["pending"].is_null(),
+                "PROOF"
+            );
+            let phase = if kind == "merge" {
+                "ISSUED"
+            } else {
+                "PUBLISHING"
+            };
+            self.save(
+                job,
+                json!({"pending":kind,"phase":phase,"issuedAt":now()?,"polls":0}),
+                event,
+            )
+        })
+    }
+
+    pub fn execute(mut self, selection: &Value, mut report: Value) -> Result<Value> {
+        let scope = string(&self.permit["scope"])?.to_owned();
+        let db = self.db;
+        let p = self.permit;
+        ensure!(
+            report["selectionRef"] == digest(selection)
+                && selection["base"] == self.base
+                && selection["profile"] == p["profile"]
+                && selection["measurement"] == digest(self.before),
             "SELECTION"
         );
-        let key = format!("{}/{work_id}", target.id);
-        let order = json!({"repo":target.id,"target":target.branch,"base":self.base,
-            "workId":work_id,"selected":selection["selected"],"profile":selection["profile"]});
-        let admitted = self.db.atomic(|| {
+        let order = &self.candidate["order"];
+        ensure!(
+            order["files"] == json!([self.candidate["file"]])
+                && order["criteria"][0]["when"] == self.candidate["id"]
+                && order["criteria"][0]["given"] == selection["measurement"],
+            "ORDER"
+        );
+        let key = delegation::claim(
+            db,
+            p,
+            selection,
+            self.candidate,
+            p["expiresAt"].as_u64().context("EXPIRED")?,
+            now,
+            |_, at| {
+                self.current(at)?;
+                ensure_observed(db, &scope, at)
+            },
+        )?
+        .context("BUSY")?;
+        let start = (|| {
+            let a = delegation::authorize(db, p, &key)?;
             ensure!(
-                self.db.last("intake", &scope)? == *selection,
-                "STALE_SELECTION"
+                revision(self.dir, "HEAD")? == self.base
+                    && git(self.dir, &["status", "--porcelain"], None)?.is_empty(),
+                "CHECKOUT"
             );
-            ensure_observed(self.db, &scope, now()?)?;
-            self.db.put(
-                "assignment",
-                &key,
-                &json!({"selection":selection,"selectionRef":work_id,"order":order}),
+            db.atomic(|| {
+                self.current(now()?)?;
+                db.put("approvedOrder", &key, &a["decision"])?;
+                db.put("ready", &key, &a["decision"]["selectionRef"])
+            })?;
+            record(
+                self.log,
+                "DELEGATED",
+                &json!({"key":key,"delegation":digest(p),
+                "selectionRef":report["selectionRef"],"orderDigest":digest(order),"reserved":a["reserved"]}),
             )?;
-            self.save(
-                &Value::Null,
-                json!({"id":key,"phase":"ADMITTED","order":order,"owner":1,
-                "selectionRef":work_id,"branch":self.branch}),
-                "ADMITTED",
+            let branch = self.branch.clone();
+            delegation::start(
+                db,
+                p,
+                &key,
+                |order| {
+                    let job = json!({"id":key,"phase":"ADMITTED","order":order,"owner":1,
+                        "orderDigest":digest(order),"selectionRef":digest(selection),"branch":branch,
+                        "approvalSource":"delegation","profile":p["profile"],"delegation":digest(p),
+                        "attempt":0,"cost":0,"priorFailures":[]});
+                    let evidence = json!({"authority":"checkout","profile":p["profile"]});
+                    db.atomic(|| db.save(&Value::Null, job, "ADMIT", now()?, evidence))
+                },
+                |job| product::drive(&mut self, job).map(|_| ()),
             )
-        })?;
-        let job = match product::drive(&mut self, &admitted) {
-            Ok(job) => job,
-            Err(error) => {
-                let current = self.db.load(&key)?;
-                if current["pending"].is_null() && current["phase"] != "MERGED" {
+        })();
+        if let Err(error) = start {
+            let current = db.load(&key)?;
+            if current["pending"].is_null() && current["phase"] != "MERGED" {
+                if !current.is_null() {
                     self.save(
                         &current,
                         json!({"phase":"HELD","reason":error.to_string()}),
                         "HELD",
                     )?;
                 }
-                return Err(error);
+                if current["pr"].is_null() {
+                    delegation::finish(db, &scope, &key, "HELD", now()?, |_| Ok(()))?;
+                }
             }
-        };
+            return Err(error);
+        }
+        let job = db.load(&key)?;
         let watch = self.db.last("watch", &scope)?;
         product::check_merge(&watch, &job)?;
         let after = match self.replay(&job) {
             Ok(value) => value,
             Err(error) => {
-                self.db.append(
-                    "follow",
-                    &key,
-                    &json!({"key":key,"action":"UNVERIFIED","merge":job["merge"],
-                    "at":now()?,"reason":error.to_string()}),
-                )?;
+                db.atomic(|| {
+                    let at = now()?;
+                    db.append(
+                        "follow",
+                        &key,
+                        &json!({"key":key,"action":"UNVERIFIED","merge":job["merge"],
+                        "at":at,"reason":error.to_string()}),
+                    )?;
+                    delegation::finish(db, &scope, &key, "UNVERIFIED", at, |_| Ok(()))
+                })?;
                 return Err(error);
             }
         };
         record(self.log, "MEASURED", &after)?;
-        let result = follow(self.db, &watch, &job, &after, now()?)?;
+        let result = db.atomic(|| {
+            let at = now()?;
+            let action = follow(db, &watch, &job, &after, at)?;
+            if matches!(action, "OBSERVED" | "REEVALUATE" | "UNVERIFIED") {
+                delegation::finish(db, &scope, &key, action, at, |_| Ok(()))?;
+            }
+            Ok(action)
+        })?;
         ensure!(result == "OBSERVED", "POST_MERGE_REGRESSION {result}");
         report["key"] = key.into();
         report["result"] = result.into();
@@ -86,7 +184,16 @@ impl Run<'_> {
         for field in ["head", "tree"] {
             report[field] = job["candidate"][field].clone();
         }
-        for field in ["pr", "ci", "merge", "auditRef"] {
+        for field in [
+            "pr",
+            "ci",
+            "merge",
+            "auditRef",
+            "attempt",
+            "proofRef",
+            "delegation",
+            "approvalSource",
+        ] {
             report[field] = job[field].clone();
         }
         Ok(report)
@@ -94,8 +201,7 @@ impl Run<'_> {
 
     fn replay(&self, job: &Value) -> Result<Value> {
         checkout(self.dir, oid(&job["merge"])?)?;
-        cargo(self.dir, &["clean", "-p", &self.config.package])?;
-        self.work.replay(self.dir, self.config, self.before)
+        self.task.replay(self.dir, self.candidate, self.before)
     }
 }
 
@@ -121,6 +227,9 @@ pub(super) fn ensure_observed(db: &Ledger, scope: &str, at: u64) -> Result<()> {
                 key,
                 &json!({"key":key,"merge":prior["tracking"]["merge"],"at":at,"action":"OVERDUE"}),
             )?;
+            if db.last("slot", scope)?["key"] == key {
+                delegation::finish(db, scope, key, "OVERDUE", at, |_| Ok(()))?;
+            }
         }
     }
     Ok(())
@@ -129,7 +238,7 @@ pub(super) fn ensure_observed(db: &Ledger, scope: &str, at: u64) -> Result<()> {
 fn watch(job: &Value, merge: &str, at: u64) -> Result<Value> {
     let deadline = at.checked_add(3600).context("DEADLINE")?;
     Ok(
-        json!({"key":job["id"],"profile":job["order"]["profile"],"tree":job["candidate"]["tree"],
+        json!({"key":job["id"],"profile":job["profile"],"tree":job["candidate"]["tree"],
         "tracking":{"merge":merge,"confirmedAt":at,"deadline":deadline},
         "goal":{"metric":"candidate replay mismatch","unit":"failures","denominator":"full replay","period":"post-merge"},
         "observation":{"kind":"replay","minimum":1},"expected":digest(&job["measured"])}),
@@ -172,21 +281,22 @@ impl product::Job for Run<'_> {
     }
 
     fn build(&mut self, job: &Value) -> Result<Value> {
-        let job = self.save(job, json!({"phase":"BUILD"}), "BUILD")?;
-        let (dir, base, config, work) = (self.dir, self.base, self.config, self.work);
-        let (file, title) = match work {
-            Work::Cli(issue) => (SOURCE, issue.title().to_owned()),
-            Work::Repository(survey) => (survey.file(), survey.title()),
-        };
-        cargo(dir, &["fmt", "--package", &config.package, "--", "--check"])?;
-        let source = dir.join(file);
-        let original = fs::read_to_string(&source)?;
-        let candidate = match work {
-            Work::Cli(issue) => repair::implement(&original, *issue)?,
-            Work::Repository(survey) => survey.implement(&original)?,
-        };
-        fs::write(&source, candidate)?;
-        cargo(dir, &["fmt", "--package", &config.package])?;
+        self.current(now()?)?;
+        let reserve = crate::call(
+            "workflow.reserve",
+            &[
+                job.clone(),
+                json!({"budget":self.permit["budget"],
+            "cap":self.permit["reserve"],"model":self.candidate["source"]}),
+                json!([]),
+                json!(false),
+            ],
+        )?;
+        let job = self.save(job, reserve, "RESERVE")?;
+        let (dir, base) = (self.dir, self.base);
+        let file = string(&self.candidate["file"])?;
+        let title = string(&self.candidate["title"])?;
+        self.task.implement(dir, self.candidate, self.before)?;
         ensure!(
             git(dir, &["diff", "--name-only", base], None)? == format!("{file}\n"),
             "SCOPE"
@@ -197,7 +307,7 @@ impl product::Job for Run<'_> {
                 && git(dir, &["diff", "--cached", "--summary", base], None)?.is_empty(),
             "SCOPE"
         );
-        git(dir, &["commit", "-m", &title], None)?;
+        git(dir, &["commit", "-m", title], None)?;
         let head = revision(dir, "HEAD")?;
         let tree = revision(dir, "HEAD^{tree}")?;
         ensure!(
@@ -215,32 +325,8 @@ impl product::Job for Run<'_> {
     }
 
     fn verify(&mut self, job: &Value) -> Result<Value> {
-        let (dir, config, work, before) = (self.dir, self.config, self.work, self.before);
-        let (measured, next) = work.measure(dir, config, before)?;
-        cargo(
-            dir,
-            &[
-                "clippy",
-                "--locked",
-                "-p",
-                &config.package,
-                "--all-targets",
-                "--",
-                "-D",
-                "warnings",
-            ],
-        )?;
-        cargo(
-            dir,
-            &[
-                "test",
-                "--locked",
-                "-p",
-                &config.package,
-                "--",
-                "--test-threads=4",
-            ],
-        )?;
+        let dir = self.dir;
+        let (measured, next) = self.task.verify(dir, self.candidate, self.before)?;
         ensure!(
             git(dir, &["status", "--porcelain"], None)?.is_empty(),
             "DIRTY_CANDIDATE"
@@ -251,21 +337,28 @@ impl product::Job for Run<'_> {
             "CANDIDATE_CHANGED"
         );
         record(self.log, "VERIFIED", &measured)?;
-        self.save(
-            job,
-            json!({"phase":"PUBLISHING","measured":measured,"next":next}),
-            "VERIFIED",
-        )
+        let proof = json!({"orderDigest":job["orderDigest"],"selectionRef":job["selectionRef"],
+            "head":job["candidate"]["head"],"tree":job["candidate"]["tree"],
+            "baseline":digest(self.before),"measurement":digest(&measured)});
+        let reference = digest(&proof);
+        self.db.atomic(|| {
+            self.db.put("proof", &reference, &proof)?;
+            self.save(
+                job,
+                json!({"phase":"PUBLISHING","proofRef":reference,"measured":measured,"next":next}),
+                "VERIFIED",
+            )
+        })
     }
 
     fn publish(&mut self, job: &Value) -> Result<Value> {
-        let (dir, base, target, branch) = (self.dir, self.base, &self.config.github, &self.branch);
+        let (dir, base, target, branch) = (self.dir, self.base, self.target, &self.branch);
         let head = oid(&job["candidate"]["head"])?;
         if job["pushed"] != true {
             let reference = format!("refs/heads/{branch}");
             github::preflight(target, base)?;
             record(self.log, "PUSH", &json!({"branch":branch,"head":head}))?;
-            let issued = self.save(job, json!({"pending":"createRef"}), "PUSH")?;
+            let issued = self.issue(job, "createRef", "PUSH")?;
             transfer(
                 dir,
                 &[
@@ -279,26 +372,17 @@ impl product::Job for Run<'_> {
             return Ok(issued);
         }
         if job["pr"].is_null() {
-            let (work, before, measured) = (self.work, self.before, &job["measured"]);
             let file = string(&job["candidate"]["file"])?;
             let title = string(&job["candidate"]["title"])?;
-            let description = match work {
-                Work::Cli(issue) => format!(
-                    "SWDF の自己保守ワーカーが CLI の不正な UTF-8 入力を計測し、失敗件数が最も多い `{}` を選定しました。\n\n| 条件 | 修正前の失敗 | 候補の失敗 |\n|---|---:|---:|\n| 引数（9例） | {} | {} |\n| 標準入力（6例） | {} | {} |",
-                    issue.key(),
-                    before["arguments"],
-                    measured["arguments"],
-                    before["input"],
-                    measured["input"]
-                ),
-                Work::Repository(survey) => survey.description(before, measured),
-            };
+            let description =
+                self.task
+                    .description(self.candidate, self.before, &job["measured"])?;
             let body = format!(
                 "{description}\n\n変更対象は `{file}` のみです。\n\n基点 `{base}`\n\n候補 `{head}`\n\nPR と push の CI に合格し、仮マージを照合した後にマージし、反映されたコミットを再計測します。"
             );
 
             record(self.log, "OPEN_PR", &json!({"branch":branch}))?;
-            let issued = self.save(job, json!({"pending":"createPR"}), "OPEN_PR")?;
+            let issued = self.issue(job, "createPR", "OPEN_PR")?;
             let pr = github::open(target, branch, head, title, &body)?;
             return self.save(&issued, json!({"pr":pr}), "PR_RESPONSE");
         }
@@ -326,14 +410,14 @@ impl product::Job for Run<'_> {
             "MERGE",
             &json!({"pr":pr,"preview":preview,"head":head}),
         )?;
-        let issued = self.save(job, json!({"phase":"ISSUED","pending":"merge"}), "MERGE")?;
+        let issued = self.issue(job, "merge", "MERGE")?;
         let merge = github::merge(target, pr, head)?;
         record(self.log, "MERGE_RESPONSE", &json!({"pr":pr,"merge":merge}))?;
         self.save(&issued, json!({"response":merge}), "MERGE_RESPONSE")
     }
 
     fn observe(&mut self, job: &Value) -> Result<Value> {
-        let (dir, base, target) = (self.dir, self.base, &self.config.github);
+        let (dir, base, target) = (self.dir, self.base, self.target);
         let head = oid(&job["candidate"]["head"])?;
         match job["pending"].as_str() {
             Some("createRef") => {
@@ -452,5 +536,66 @@ fn replay_must_match_the_confirmed_tree_the_candidate_and_the_observation_period
             after
         );
     }
+    Ok(())
+}
+
+#[test]
+fn an_order_must_be_ready_before_admission_and_expiry_settles_only_once() -> Result<()> {
+    let db = Ledger::open(Path::new(":memory:"))?;
+    let scope = "1/main";
+    let base = "a".repeat(40);
+    let p = json!({"scope":scope,"maxOrders":1,"reserve":1,"budget":1,"causeLimit":1,
+        "freshness":100,"expiresAt":200,"profiles":{"rust":{}}});
+    let order = json!({"repo":1,"target":"main","workId":"example","base":base});
+    let c = json!({"id":"finding","profile":"rust","order":order,"cause":"test",
+        "priority":0,"impact":1,"firstSeen":0,"reason":"PROPOSE","version":1});
+    let s = json!({"selected":c["id"],"candidates":[c],"base":base,
+        "until":99,"delegation":digest(&p)});
+    let claim = |at| delegation::claim(&db, &p, &s, &c, 200, || Ok(at), |_, _| Ok(()));
+    assert!(claim(100).is_err());
+    db.append("intake", scope, &s)?;
+    assert!(claim(200).is_err());
+    let key = claim(100)?.context("ADMISSION")?;
+    assert!(claim(100).is_err());
+    assert!(delegation::start(&db, &p, &key, |_| unreachable!(), |_| unreachable!()).is_err());
+    db.put("ready", &key, &json!(digest(&s)))?;
+    delegation::start(
+        &db,
+        &p,
+        &key,
+        |order| {
+            let row = json!({"id":key,"order":order,"phase":"ADMITTED","owner":1});
+            db.atomic(|| db.save(&Value::Null, row, "ADMIT", 100, Value::Null))
+        },
+        |job| {
+            let mut state = job.clone();
+            for phase in [
+                "BUILD",
+                "VERIFY",
+                "PUBLISHING",
+                "PUBLISHED",
+                "ISSUED",
+                "MERGED",
+            ] {
+                let row =
+                    json!({"phase":phase,"cost":1,"merge":"commit","candidate":{"tree":"tree"}});
+                state = db.atomic(|| db.save(&state, row, phase, 100, Value::Null))?;
+            }
+            db.append("watch", scope, &watch(&state, "commit", 100)?)
+        },
+    )?;
+    assert!(db.atomic(|| ensure_observed(&db, scope, 3699)).is_err());
+    assert_eq!(db.last("slot", scope)?["key"], key);
+    for _ in 0..2 {
+        db.atomic(|| ensure_observed(&db, scope, 3700))?;
+    }
+    assert_eq!(db.last("follow", &key)?["action"], "OVERDUE");
+    assert_eq!(db.last("slot", scope)?["released"], key);
+    assert_eq!(db.history("follow", &key)?.as_array().unwrap().len(), 1);
+    assert_eq!(
+        db.last("usage", &digest(&p))?,
+        json!({"count":1,"spent":1,"reserved":0})
+    );
+    assert!(!delegation::available(&db, &p)?);
     Ok(())
 }

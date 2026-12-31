@@ -1,4 +1,6 @@
-use anyhow::{Context, Result, bail, ensure};
+#[cfg(feature = "typescript")]
+use anyhow::Context;
+use anyhow::{Result, ensure};
 use regex::Regex;
 use serde::Deserialize;
 use serde_json::Value;
@@ -7,7 +9,7 @@ use std::{collections::BTreeSet, fs, path::Path};
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 enum Profile {
-    Rust(RustProfile),
+    Rust(Box<RustProfile>),
     TypeScript(TypeScript),
 }
 
@@ -37,16 +39,26 @@ pub(super) fn route(
         Profile::Rust(config) => {
             ensure!(host.is_none(), "HOST_PROFILE");
             let head = super::revision(&std::env::current_dir()?, "HEAD")?;
-            super::Worker::maintain(
+            super::Worker::develop(
                 approved.unwrap_or(&head),
                 &bytes,
-                config.validate()?,
-                false,
+                &config.validate()?,
                 approved.is_some(),
             )
         }
         Profile::TypeScript(mode) => {
             ensure!(approved.is_none(), "APPLY_NOT_ALLOWED");
+            #[cfg(not(feature = "typescript"))]
+            {
+                if let TypeScript::Delegated { delegation } = mode {
+                    ensure!(
+                        Regex::new(r"^[0-9a-f]{64}$")?.is_match(&delegation),
+                        "DELEGATION_DIGEST"
+                    );
+                }
+                anyhow::bail!("TYPESCRIPT_DISABLED")
+            }
+            #[cfg(feature = "typescript")]
             match mode {
                 TypeScript::Local {} => {
                     ensure!(host.is_none(), "HOST_PROFILE");
@@ -93,6 +105,8 @@ impl Target {
 pub(super) struct Workload {
     pub args: Vec<String>,
     pub fields: Vec<String>,
+    #[serde(default)]
+    pub stdin: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -104,13 +118,16 @@ pub(super) struct RustProfile {
     pub workloads: Vec<Workload>,
     #[serde(default)]
     pub lazy_json_lookups: bool,
+    #[serde(default)]
+    pub goals: Vec<super::acceptance::Goal>,
     pub github: Target,
 }
 
 impl RustProfile {
+    #[cfg(test)]
     pub fn parse(bytes: &[u8]) -> Result<Self> {
         let Profile::Rust(profile) = profile(bytes)? else {
-            bail!("RUST_PROFILE");
+            anyhow::bail!("RUST_PROFILE");
         };
         profile.validate()
     }
@@ -128,12 +145,8 @@ impl RustProfile {
                 .is_match(&t.repo)
                 && t.id > 0
                 && t.workflow > 0
-                && Regex::new(r"^[a-zA-Z0-9_-][a-zA-Z0-9_./-]*$")?.is_match(&t.branch)
-                && t.branch.split('/').all(|part| !part.is_empty()
-                    && !part.starts_with('.')
-                    && !part.ends_with('.')
-                    && !part.ends_with(".lock")
-                    && !part.contains(".."))
+                && Regex::new(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")?.is_match(&t.branch)
+                && t.branch != "HEAD"
                 && Regex::new(r"^\.github/workflows/[a-zA-Z0-9_-][a-zA-Z0-9_.-]*\.ya?ml$")?
                     .is_match(&t.path)
                 && !t.job.trim().is_empty(),
@@ -158,6 +171,7 @@ impl RustProfile {
                         && w.args.iter().all(|a| !a.contains('\0'))),
             "WORKLOADS"
         );
+        super::acceptance::validate(&profile)?;
         Ok(profile)
     }
 
@@ -189,6 +203,8 @@ fn profiles_pin_the_source_tree_and_github_target_before_execution() -> Result<(
         ("/package", "--workspace"),
         ("/github/repo", "host/other/repo"),
         ("/github/branch", "main:other"),
+        ("/github/branch", "HEAD"),
+        ("/github/branch", "next/release"),
         ("/github/path", "../workflow.yml"),
         ("/workloads/0/fields/0", "not-a-pointer"),
     ] {

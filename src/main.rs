@@ -22,23 +22,38 @@ fn run() -> Result<Value> {
         ["inspect-merge", base, head, merge] => {
             swdf::github::inspect_merge(Path::new("."), base, head, merge)
         }
+        ["worker", "--capabilities"] => {
+            let languages: &[&str] = if cfg!(feature = "typescript") {
+                &["rust", "typescript"]
+            } else {
+                &["rust"]
+            };
+            Ok(serde_json::json!({"default":"rust","languages":languages}))
+        }
+        #[cfg(feature = "typescript")]
         ["worker", "--local"] => swdf::autonomy::run_local(),
+        #[cfg(not(feature = "typescript"))]
+        ["worker", "--local"] | ["demo" | "execute" | "static-check", ..] => {
+            bail!("TYPESCRIPT_DISABLED")
+        }
         #[cfg(unix)]
         ["worker", "--plan", path, rest @ ..] => {
             swdf::autonomy::Worker::run_plan(Path::new(path), rest)
         }
         #[cfg(unix)]
         ["worker", "--self"] => swdf::autonomy::Worker::maintain_self(None),
-        #[cfg(unix)]
-        ["worker", "--self", "--apply", base] => swdf::autonomy::Worker::maintain_self(Some(base)),
+        ["worker", "--self", "--apply", ..] => bail!("SELF_APPLY_REMOVED"),
         #[cfg(unix)]
         ["worker", "--profile", path] => swdf::autonomy::Worker::run_profile(Path::new(path), None),
         #[cfg(unix)]
         ["worker", "--profile", path, "--apply", base] => {
             swdf::autonomy::Worker::run_profile(Path::new(path), Some(base))
         }
+        #[cfg(feature = "typescript")]
         ["demo"] => swdf::demo::run(false),
+        #[cfg(feature = "typescript")]
         ["demo", "--multi"] => swdf::demo::run(true),
+        #[cfg(feature = "typescript")]
         ["demo", ..] => bail!("usage: swdf demo [--multi]"),
         ["order"] => {
             let order = swdf::call("parseOrder", &[read_input()?.into()])?;
@@ -46,12 +61,19 @@ fn run() -> Result<Value> {
             Ok(order)
         }
         ["gate"] => swdf::assess_snapshot(&read_input()?).map_err(anyhow::Error::msg),
+        #[cfg(feature = "typescript")]
         ["execute"] => swdf::runner::execute(&serde_json::from_str(&read_input()?)?),
+        #[cfg(feature = "typescript")]
         ["static-check"] => {
             swdf::candidate::static_check::run(&serde_json::from_str(&read_input()?)?)
         }
         _ => bail!(
-            "usage: swdf gate | order | execute | static-check | worker --local | worker --plan FILE [--base BASE [--edits FILE | --verify DIGEST [--write]]] | worker --profile FILE [--apply BASE] | worker --self [--apply BASE] | demo [--multi] | inspect-merge BASE HEAD MERGE"
+            "usage: swdf gate | order | worker --capabilities | worker --plan FILE [--base BASE [--edits FILE | --verify DIGEST [--write]]] | worker --profile FILE [--apply BASE] | worker --self | inspect-merge BASE HEAD MERGE{}",
+            if cfg!(feature = "typescript") {
+                " | worker --local | demo [--multi] | execute | static-check"
+            } else {
+                ""
+            }
         ),
     }
 }
