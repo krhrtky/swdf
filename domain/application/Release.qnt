@@ -83,6 +83,14 @@ module Release {
     Read, remote' = remote, issued' = issued, sent' = sent, confirmed' = confirmed,
   }
 
+  // A conflicting witness does not prove that this worker sent the request.
+  action DetectConflict = all {
+    remote == "NONE", Set("IDLE", "PREPARED", "CLAIMED", "UNKNOWN").contains(stage),
+    if (phase == "HANDED_OFF") Read else Expire,
+    stage' = "INCIDENT", live' = false, remote' = "CONFLICT",
+    issued' = issued, sent' = sent, confirmed' = confirmed,
+  }
+
   action Fenced = all {
     not(live), phase == "HANDED_OFF", Set("IDLE", "PREPARED").contains(stage),
     stage' = "HELD",
@@ -90,6 +98,6 @@ module Release {
   }
 
   action ReleaseNext = any {
-    Local, Prepare, Revoke, Claim, Transmit, Uncertain, Resolve, Record, Stop, Fenced,
+    Local, Prepare, Revoke, Claim, Transmit, Uncertain, Resolve, Record, Stop, DetectConflict, Fenced,
   }
 }

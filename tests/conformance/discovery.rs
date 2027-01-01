@@ -93,3 +93,58 @@ fn discovery_commit_and_recommendation_match_quint() -> Result<()> {
     check(&["domain/discovery/Discovery.qnt"], &body, 96)?;
     Ok(())
 }
+
+#[test]
+#[ignore = "requires Quint 0.35.1"]
+fn github_issue_counts_match_quint() -> Result<()> {
+    let mut body = String::from(
+        r#"
+        import Discovery.* from "./Discovery"
+        pure val repositories = Map("Owner/Product" -> "owner/product",
+            "owner/product" -> "owner/product", "owner/other" -> "owner/other")
+    "#,
+    );
+    let mut policy: Value = serde_json::from_str(include_str!(
+        "../../domain/discovery/discovery.example.json"
+    ))?;
+    policy["rules"][0]["measure"] = json!("reports");
+    policy["rules"][0]["minSamples"] = json!(2);
+    policy["sources"].as_array_mut().unwrap().truncate(1);
+    let cases = [
+        ("owner/product", "4", 4),
+        ("owner/product", "04", 4),
+        ("owner/product", "+4", 4),
+        ("owner/product", "5", 5),
+        ("owner/other", "4", 4),
+    ];
+    for (i, (repo, spelling, number)) in cases.iter().enumerate() {
+        let dir = tempfile::tempdir()?;
+        let config = dir.path().join("config.json");
+        fs::write(&config, policy.to_string())?;
+        let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
+        let report = |id: &str, origin: &str| {
+            json!({
+                "id":id, "revision":1, "issuer":"support", "occurredAt":now, "rule":"pager",
+                "event":{"type":"report","origin":origin,"status":"open","title":"Same issue"}
+            })
+        };
+        let feed = json!({
+            "source":"metrics", "through":now, "complete":true,
+            "expected":[{"id":"a","revision":1},{"id":"b","revision":1}],
+            "records":[report("a", "github:Owner/Product#4"),report("b", &format!("github:{repo}#{spelling}"))]
+        });
+        fs::write(dir.path().join("metrics.json"), feed.to_string())?;
+        let result = scan(&dir.path().join("state"), &config)?;
+        let impact = result["candidates"][0]["candidate"]["impact"]
+            .as_u64()
+            .context("impact")?;
+        writeln!(
+            body,
+            r#"
+            run compareIssues{i}Test = assert(githubIssues(repositories,
+                Set(("Owner/Product", 4), ("{repo}", {number}))).size() == {impact})"#
+        )?;
+    }
+    check(&["domain/discovery/Discovery.qnt"], &body, cases.len())?;
+    Ok(())
+}

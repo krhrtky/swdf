@@ -15,6 +15,7 @@ module MCReadiness {
     (viewer == "denied") implies and {
       DisplayStage == "REDACTED", Status == "REDACTED", checkedRevision == 0,
       Diagnostics == Set(), Unchecked == Set(), NextAction == ("", "", ""),
+      NextAt(Set(300)) == Set(),
       not(CanRequestApproval), not(CanAdmit),
     },
     Diagnostics.intersect(Set("PRIVATE_CASE", "SIGNATURE", "ORIGINAL")) == Set(),
@@ -59,6 +60,9 @@ module MCReadiness {
     Status == s and NextAction == (code, who, event)
 
   val AdviceCorrect = Answered implies and {
+    NextAt(Set()) == Set(),
+    NextAt(Set(300)) == (if (Set("RECONCILE", "WAIT_FOR_SLOT", "FETCH").contains(NextAction._1))
+      Set(300) else Set()),
     facts.contains("stop") implies Respond("BLOCKED", "STOP", "maintainer", "REQUALIFIED"),
     facts.contains("pending") and not(facts.contains("stop"))
       implies Respond("WAIT", "RECONCILE", "host", "POLL"),

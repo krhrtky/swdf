@@ -43,6 +43,25 @@ fn first(state: &Value) -> &Value {
     &state["orders"][0]["job"]
 }
 
+fn test_host(dir: &TempDir, clock: Clock, read_issue: IssueReader) -> Result<Host<'_>> {
+    let db = Store::open(dir.path())?;
+    let sealed = db.sealed()?;
+    let grant: Grant = serde_json::from_value(sealed["data"].clone())?;
+    let (slot, deadline) = db.start(clock.now(), &grant.settings)?;
+    Ok(Host {
+        dir: dir.path(),
+        db,
+        grant,
+        authority: hash(&sealed),
+        clock,
+        origin: Origin::Fixture(repository_id),
+        deadline,
+        slot,
+        read_issue,
+        publisher: Publisher::github(),
+    })
+}
+
 fn issue_config() -> Result<Value> {
     let mut config = contract::parse(include_bytes!(
         "../../../domain/autonomy/autonomy.example.json"
@@ -97,6 +116,37 @@ fn fetched_issue(target: &IssueRef, body: &str, at: &str) -> Result<FetchedIssue
         },
         body: body.into(),
     })
+}
+
+#[test]
+fn a102_stop_after_fetch_discards_even_an_empty_selection() -> Result<()> {
+    use crate::quint::{Machine, issue_wait::State};
+    let mut pending = State::initial().pop().unwrap();
+    for id in [1, 2] {
+        pending = pending
+            .fetch(id.into(), "edit".into(), true.into())
+            .pop()
+            .unwrap();
+    }
+    let stopped = pending.stop().pop().unwrap();
+    assert_eq!(pending.commit(0.into()).len(), 1);
+    assert!(stopped.commit(0.into()).is_empty());
+
+    let mut config = issue_config()?;
+    config["profiles"][1]["issue"] = json!({"number":24});
+    let dir = lab(config)?;
+    let host = test_host(&dir, Clock::Fixed(START), |target, _| {
+        fetched_issue(target, FREE_TEXT, INITIAL)
+    })?;
+    let (proof, duplicates) = host.evaluate(&Value::Null, START, None)?;
+    assert_eq!(proof["decision"], "IDLE");
+    assert_eq!(proof["issueWaits"].as_object().unwrap().len(), 2);
+    host.db.stop(START, "REVOKED")?;
+    let error = Store::record_scan(&host, &proof, duplicates, None, None).unwrap_err();
+    assert_eq!(error.to_string(), "REVOKED");
+    assert!(host.db.scan(None)?.is_null());
+    assert_eq!(host.db.usage()?, (0, 0, 0));
+    Ok(())
 }
 
 fn open_issue(target: &IssueRef, _: u64) -> Result<FetchedIssue> {
@@ -501,7 +551,7 @@ mod publishing {
         },
     };
 
-    fn write_lab(mode: &str) -> Result<TempDir> {
+    fn write_config(mode: &str) -> Result<Value> {
         POSTS.with_borrow_mut(Vec::clear);
         let mut profile = issue_config()?["profiles"][0].take();
         profile["github_write"] = json!(mode);
@@ -509,7 +559,11 @@ mod publishing {
             profile.as_object_mut().unwrap().remove("issue");
             profile["report_repository"] = json!("example/product");
         }
-        lab(json!({"repository":"example/product","profiles":[profile]}))
+        Ok(json!({"repository":"example/product","profiles":[profile]}))
+    }
+
+    fn write_lab(mode: &str) -> Result<TempDir> {
+        lab(write_config(mode)?)
     }
 
     fn round(dir: &TempDir, offset: u64, read: IssueReader, publisher: Publisher) -> Result<Value> {
@@ -843,6 +897,63 @@ mod publishing {
         assert_eq!(idle["decision"], "IDLE");
         assert_eq!(idle["count"], 0);
         POSTS.with_borrow(|posts| assert!(posts.is_empty()));
+        Ok(())
+    }
+
+    #[test]
+    fn a89_creation_checks_the_source_and_authority_under_the_write_lock() -> Result<()> {
+        for (ttl, timeout, reason) in [
+            (90, 90, "STALE_SOURCE"),
+            (6, 90, "DELEGATION_EXPIRED"),
+            (90, 6, "SLOT_EXPIRED"),
+        ] {
+            let mut config = write_config("create_and_comment")?;
+            config["max_age_seconds"] = json!(6);
+            config["ttl_seconds"] = json!(ttl);
+            config["timeout_seconds"] = json!(timeout);
+            let dir = lab(config)?;
+            let mut host = test_host(&dir, Clock::Fixed(START), unavailable_issue)?;
+            host.publisher = PUBLISHER;
+            host.clock = freshness::clock_when_locked(&dir, 6)?;
+            assert_eq!(host.choose().unwrap_err().to_string(), reason);
+            assert_eq!(host.db.publications()?, json!([]));
+            assert!(host.db.scan(None)?.is_null());
+            assert_eq!(host.db.usage()?, (0, 0, 0));
+            POSTS.with_borrow(|posts| assert!(posts.is_empty()));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a89_a90_changed_input_blocks_creation_but_allows_a_receipt_lookup() -> Result<()> {
+        for pending in [false, true] {
+            let dir = write_lab("create_and_comment")?;
+            let mut host = test_host(&dir, Clock::Fixed(START), unavailable_issue)?;
+            let (proof, _) = host.evaluate(&Value::Null, START, None)?;
+            host.publisher = PUBLISHER;
+            if pending {
+                host.publisher.send = |post, deadline| {
+                    (PUBLISHER.send)(post, deadline)?;
+                    bail!("LOST_REPLY")
+                };
+                host.publish_before_selection(&proof)?;
+                assert_eq!(host.db.publications()?[0]["status"], "UNKNOWN");
+                host.publisher.find = |_, _, _| Ok(Some(23));
+            }
+            let path = dir.path().join("monitor.json");
+            let mut feed = read_json(&path)?;
+            feed["records"][0]["failures"] = json!(0);
+            fs::write(path, serde_json::to_vec(&feed)?)?;
+            let result = host.publish_before_selection(&proof);
+            if pending {
+                assert_eq!(result?.unwrap()["github"]["status"], "CONFIRMED");
+                assert_eq!(host.db.publications()?[0]["remoteId"], 23);
+            } else {
+                assert_eq!(result.unwrap_err().to_string(), "SOURCE_CHANGED");
+                assert_eq!(host.db.publications()?, json!([]));
+            }
+            POSTS.with_borrow(|posts| assert_eq!(posts.len(), usize::from(pending)));
+        }
         Ok(())
     }
 
@@ -1341,6 +1452,148 @@ fn a49_waits_for_matching_ci_and_rejects_timeout_or_replacement() -> Result<()> 
     Ok(())
 }
 
+mod freshness {
+    use super::*;
+    use std::cell::{Cell, RefCell};
+
+    thread_local! {
+        static NOW: Cell<u64> = const { Cell::new(START) };
+        static AT_LOCK: RefCell<Option<(Store, u64)>> = const { RefCell::new(None) };
+    }
+
+    pub(super) fn clock_when_locked(dir: &TempDir, offset: u64) -> Result<Clock> {
+        NOW.set(START);
+        advance_when_locked(dir, offset)?;
+        Ok(Clock::Fixture(now))
+    }
+
+    fn advance_when_locked(dir: &TempDir, offset: u64) -> Result<()> {
+        let other = Store::open(dir.path())?;
+        other.0.busy_timeout(Duration::ZERO)?;
+        AT_LOCK.with_borrow_mut(|pending| *pending = Some((other, START + offset)));
+        Ok(())
+    }
+
+    fn now() -> u64 {
+        AT_LOCK.with_borrow_mut(|pending| {
+            let Some((other, at)) = pending else { return };
+            if let Err(error) = other.0.execute_batch("BEGIN IMMEDIATE; ROLLBACK") {
+                assert_eq!(
+                    error.sqlite_error_code(),
+                    Some(rusqlite::ErrorCode::DatabaseBusy)
+                );
+                NOW.set(*at);
+                *pending = None;
+            }
+        });
+        NOW.get()
+    }
+
+    #[test]
+    fn a41_selection_requires_the_same_fresh_input_under_the_write_lock() -> Result<()> {
+        for offset in [5, 6] {
+            let dir = lab(json!({"max_age_seconds":6}))?;
+            NOW.set(START);
+            let host = test_host(&dir, Clock::Fixture(now), unavailable_issue)?;
+            advance_when_locked(&dir, offset)?;
+            let result = host.choose();
+            assert_eq!(NOW.get(), START + offset);
+            if offset < 6 {
+                assert_eq!(result?["decision"], "OBSERVED");
+                assert_eq!(host.db.usage()?.0, 1);
+            } else {
+                assert_eq!(result.unwrap_err().to_string(), "STALE_SOURCE");
+                assert!(host.db.scan(None)?.is_null());
+                assert_eq!(host.db.usage()?, (0, 0, 0));
+            }
+        }
+
+        let dir = lab(json!({}))?;
+        let host = test_host(&dir, Clock::Fixed(START), unavailable_issue)?;
+        let (proof, duplicates) = host.evaluate(&Value::Null, START, None)?;
+        let path = dir.path().join("monitor.json");
+        let mut current = read_json(&path)?;
+        current["records"][0]["failures"] = json!(0);
+        fs::write(path, serde_json::to_vec(&current)?)?;
+        let error = Store::record_scan(&host, &proof, duplicates, None, None).unwrap_err();
+        assert_eq!(error.to_string(), "SOURCE_CHANGED");
+        assert!(host.db.scan(None)?.is_null());
+        Ok(())
+    }
+
+    #[test]
+    fn a41_authority_and_slot_must_still_be_valid_when_the_source_is_rechecked() -> Result<()> {
+        fn tick() -> u64 {
+            NOW.replace(NOW.get() + 1)
+        }
+        for (settings, reason) in [
+            (json!({"ttl_seconds":2}), "DELEGATION_EXPIRED"),
+            (json!({"timeout_seconds":2}), "SLOT_EXPIRED"),
+        ] {
+            let dir = lab(settings)?;
+            let mut host = test_host(&dir, Clock::Fixed(START), unavailable_issue)?;
+            let (proof, duplicates) = host.evaluate(&Value::Null, START, None)?;
+            NOW.set(START);
+            host.clock = Clock::Fixture(tick);
+            let result = Store::record_scan(&host, &proof, duplicates, None, None);
+            assert_eq!(result.unwrap_err().to_string(), reason);
+            assert_eq!(host.db.reason()?.as_deref(), Some(reason));
+            assert!(host.db.scan(None)?.is_null());
+            assert_eq!(host.db.usage()?, (0, 0, 0));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a41_merge_requires_fresh_input_at_both_claim_and_send() -> Result<()> {
+        for (expire_at_claim, offset) in [(true, 7), (false, 7), (false, 6)] {
+            let dir = lab(json!({"max_age_seconds":7}))?;
+            simulate(&dir, json!({"ci_delay":5}))?;
+            assert_eq!(step(&dir, 0)?["decision"], "WAIT");
+            NOW.set(START + 5);
+            let host = test_host(&dir, Clock::Fixture(now), unavailable_issue)?;
+            let row = host.db.active()?.unwrap();
+            let path = dir.path().join("jobs").join(&row.work);
+            let mut factory = Factory {
+                ledger: Ledger::open(&path)?.0,
+                product: Repository::open(dir.path(), false)?,
+                profile: host.profile(&row)?,
+                now: now(),
+            };
+            let mut job = factory.ledger.load()?;
+            assert!(factory.ready_to_publish(&mut job)?);
+            factory.publish(&mut job)?;
+            assert!(factory.poll(&mut job, false)?);
+            assert_eq!(job.phase, Phase::Published);
+            if expire_at_claim {
+                advance_when_locked(&dir, offset)?;
+                let Err(error) = factory.claim(&mut job) else {
+                    panic!("expired monitor input allowed a merge claim");
+                };
+                assert_eq!(error.to_string(), "STALE_SOURCE");
+                assert_eq!(factory.ledger.load()?.operations.len(), 3);
+            } else {
+                let claim = factory.claim(&mut job)?;
+                advance_when_locked(&dir, offset)?;
+                factory.transmit(claim)?;
+                let saved = factory.ledger.load()?;
+                let op = &saved.operations[3];
+                assert_eq!(op.origin, Some(START + offset));
+                if offset < 7 {
+                    assert!(factory.ledger.query(op)?.is_some());
+                    assert_ne!(factory.product.tip()?, row.base);
+                    continue;
+                }
+                assert_eq!(saved.stopped.as_deref(), Some("STALE_SOURCE"));
+                assert!(factory.ledger.query(op)?.is_none());
+            }
+            assert_eq!(NOW.get(), START + offset);
+            assert_eq!(factory.product.tip()?, row.base);
+        }
+        Ok(())
+    }
+}
+
 #[test]
 fn a41_a50_lost_reply_followed_by_revocation_allows_only_readback_and_observation() -> Result<()> {
     let dir = lab(json!({}))?;
@@ -1358,6 +1611,42 @@ fn a41_a50_lost_reply_followed_by_revocation_allows_only_readback_and_observatio
 }
 
 #[test]
+fn a50_quint_manual_lookup_neither_consumes_nor_renews_automatic_polls() {
+    use crate::quint::{Machine, autonomy::State};
+    for initial in State::initial() {
+        let mut pending = initial
+            .preflight()
+            .into_iter()
+            .flat_map(|state| state.reserve())
+            .flat_map(|state| state.verify())
+            .flat_map(|state| state.submit_merge())
+            .next()
+            .unwrap();
+        for polls in 0..=4 {
+            assert_eq!(pending.polls.json(), polls);
+            let manual = pending.manual();
+            assert!(manual.iter().any(|s| s.phase.json() == "MERGED"));
+            assert!(manual.iter().any(|s| s == &pending));
+            assert!(
+                manual
+                    .iter()
+                    .all(|s| s.polls == pending.polls && s.writes == pending.writes)
+            );
+            let auto = pending.query();
+            if polls == 4 {
+                assert!(auto.is_empty());
+                break;
+            }
+            assert!(auto.iter().all(|s| s.polls.json() == polls + 1));
+            pending = auto
+                .into_iter()
+                .find(|s| s.phase.json() == "UNKNOWN")
+                .unwrap();
+        }
+    }
+}
+
+#[test]
 fn a50_a53_reconciliation_preserves_transient_stops_and_confirms_the_sent_merge() -> Result<()> {
     for (manual, reason) in [
         (true, "QUALIFICATION_FAILED"),
@@ -1368,6 +1657,7 @@ fn a50_a53_reconciliation_preserves_transient_stops_and_confirms_the_sent_merge(
         simulate(&dir, json!({"lose_reply":"merge"}))?;
         let pending = step(&dir, 0)?;
         assert_eq!(first(&pending)["phase"], "UNKNOWN");
+        assert_eq!(first(&pending)["operations"][3]["polls"], json!([]));
         let signal = if reason == "QUALIFICATION_FAILED" {
             json!({"failed_qualification":true})
         } else {
@@ -1378,6 +1668,13 @@ fn a50_a53_reconciliation_preserves_transient_stops_and_confirms_the_sent_merge(
         assert_eq!(confirmed["decision"], "SUSPENDED", "{manual} {reason}");
         assert_eq!(confirmed["reason"], reason);
         assert_eq!(first(&confirmed)["outcome"], "OBSERVED");
+        assert_eq!(
+            first(&confirmed)["operations"][3]["polls"]
+                .as_array()
+                .unwrap()
+                .len(),
+            usize::from(!manual)
+        );
         assert_eq!(first(&confirmed)["mockSends"], first(&pending)["mockSends"]);
 
         simulate(&dir, json!({}))?;
@@ -1409,12 +1706,26 @@ fn a50_unconfirmed_merge_cannot_be_resent_or_overtaken() -> Result<()> {
         "UPDATE sends SET result=? WHERE kind='merge'",
         [b"invalid data".to_vec()],
     )?;
+    let manual = cycle(dir.path(), Clock::Fixed(START + 1), true)?;
+    assert_eq!(manual["next"], state["next"]);
+    assert_eq!(first(&manual)["operations"], first(&state)["operations"]);
     for time in [1, 2, 5, 30, 120, 121] {
         let pending = step(&dir, time)?;
+        if time == 1 {
+            assert_eq!(
+                first(&pending)["operations"][3]["polls"],
+                json!([START + 1])
+            );
+        }
         assert_eq!(pending["count"], 1);
         assert_eq!(first(&pending)["mockSends"], first(&state)["mockSends"]);
         assert_eq!(first(&pending)["phase"], "UNKNOWN");
         assert_eq!(git.tip()?, applied);
+        if [1, 5, 30].contains(&time) {
+            let manual = cycle(dir.path(), Clock::Fixed(START + time), true)?;
+            assert_eq!(first(&manual)["phase"], "UNKNOWN");
+            assert_eq!(first(&manual)["operations"], first(&pending)["operations"]);
+        }
     }
     let last = status(dir.path())?;
     assert_eq!(
@@ -1434,6 +1745,29 @@ fn a50_unconfirmed_merge_cannot_be_resent_or_overtaken() -> Result<()> {
         first(&confirmed)["operations"][3]["polls"],
         first(&last)["operations"][3]["polls"]
     );
+    Ok(())
+}
+
+#[test]
+fn a51_missing_observation_records_the_overdue_transition_once() -> Result<()> {
+    let dir = lab(json!({"observation_seconds":10}))?;
+    simulate(&dir, json!({"missing_observation":true}))?;
+    let waiting = step(&dir, 0)?;
+    let path = dir
+        .path()
+        .join("jobs")
+        .join(first(&waiting)["workId"].as_str().unwrap());
+    let before = Ledger::open(&path)?.0.load()?;
+    assert_eq!(before.application.phase.json(), "MERGED");
+    for offset in [10, 11] {
+        let late = step(&dir, offset)?;
+        assert_eq!(late["reason"], "OBSERVATION_OVERDUE");
+        assert_eq!(first(&late)["outcome"], "OVERDUE");
+        let saved = Ledger::open(&path)?.0.load()?;
+        assert_eq!(saved.application.phase.json(), "INCONCLUSIVE");
+        assert!(saved.reports.is_empty());
+        assert_eq!(saved.version, before.version + 1);
+    }
     Ok(())
 }
 

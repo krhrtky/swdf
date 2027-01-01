@@ -211,6 +211,12 @@ impl Store {
         }
         self.verify_authority(authority, at)
     }
+    pub(super) fn recheck_source(&self, evidence: &Value) -> Result<delegated::Snapshot> {
+        delegated::Snapshot::recheck(
+            &read_json(&self.1.join("monitor.json"))?,
+            &evidence["source"],
+        )
+    }
     pub fn while_active(
         &self,
         permit: &Permit,
@@ -219,7 +225,7 @@ impl Store {
     ) -> Result<u64> {
         // 案件台帳だけの排他では、委任の取消しと送信権の消費が競合する。
         let tx = Transaction::new_unchecked(&self.0, TransactionBehavior::Immediate)?;
-        let (at, _) = permit.active_order(self, since)?;
+        let at = permit.write_time(self, since)?;
         write(at)?;
         tx.commit()?;
         Ok(at)
@@ -437,16 +443,22 @@ impl Store {
         let seq = host.slot;
         let settings = &host.grant.settings;
         let digest = hash(evidence);
+        let before = host.clock.now();
         let tx = Transaction::new_unchecked(&db.0, TransactionBehavior::Immediate)?;
         // Issue の取得中や書込の待機中に届いた失効は、予約を作らず停止だけを確定する。
-        if let Err(error) = simulation(host.dir)
-            .and_then(|sim| db.record_signals(&sim, host.clock.now(), None))
-            .and_then(|()| host.allowed())
-        {
-            db.stop(host.clock.now(), &error.to_string())?;
+        let signals =
+            simulation(host.dir).and_then(|sim| db.record_signals(&sim, host.clock.now(), None));
+        let source = db.recheck_source(evidence);
+        let at = host.clock.now();
+        if let Err(error) = signals.and_then(|()| {
+            ensure!(at >= before, "CLOCK_ROLLBACK");
+            host.allowed_at(at)
+        }) {
+            db.stop(at, &error.to_string())?;
             tx.commit()?;
             return Err(error);
         }
+        source?.check_age(at, settings.max_age_seconds)?;
         tx.execute(
             "INSERT INTO scans VALUES(?,?,?,?)",
             params![seq, digest, canonical(evidence), duplicates],

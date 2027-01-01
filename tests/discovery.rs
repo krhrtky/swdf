@@ -250,6 +250,48 @@ fn a43_missing_and_duplicated_records_never_advance_a_partial_cursor() -> Result
 }
 
 #[test]
+fn d12_issue_copies_keep_the_evidence_but_do_not_inflate_impact() -> Result<()> {
+    for (origin, title, impact) in [
+        ("github:owner/product#4", "same", 1),
+        ("github:owner/product#04", "same", 1),
+        ("github:owner/product#+4", "same", 1),
+        ("github:owner/product#5", "same", 2),
+        ("github:owner/other#4", "same", 2),
+        ("github:owner/product#4", "different", 0),
+    ] {
+        let mut f = Fixture::new()?;
+        f.config["rules"][0]["measure"] = json!("reports");
+        f.config["rules"][0]["minSamples"] = json!(2);
+        let mut record = f.feeds[0]["records"][0].clone();
+        record["event"] = json!({"type":"report","origin":"github:Owner/Product#4","title":"same","status":"open"});
+        let mut copy = record.clone();
+        copy["id"] = json!("copy");
+        copy["event"]["origin"] = json!(origin);
+        copy["event"]["title"] = json!(title);
+        f.feeds[0]["records"] = json!([record, copy]);
+        f.feeds[0]["expected"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"id":"copy","revision":1}));
+        let result = f.run()?;
+        if title == "different" {
+            assert_eq!(result["reason"], "ORIGIN_CONFLICT");
+            assert_eq!(f.count("cursor")?, 0);
+            continue;
+        }
+        let draft = &result["candidates"][0];
+        assert_eq!(draft["candidate"]["impact"], impact);
+        assert_eq!(draft["detail"]["samples"], impact);
+        assert_eq!(draft["detail"]["evidence"].as_array().unwrap().len(), 3);
+        assert_eq!(
+            draft["detail"]["recommendation"],
+            if impact == 1 { "DEFER" } else { "PROPOSE" }
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn d14_external_text_cannot_authorize_work_or_replace_a_missing_control() -> Result<()> {
     let mut f = Fixture::new()?;
     let rule = &mut f.config["rules"][0];

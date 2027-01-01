@@ -4,28 +4,28 @@ pub const SOURCES: &[(&str, &str)] = &[
     ("domain/admission/Admission.qnt", "33823d7845f6d7f171fd843e057575af4c2184fc02ab729261d82ba6478f04d2"),
     ("domain/admission/MCAdmission.cfg", "73e6eee45dd6a93965d83351b403daa15c2ab014aeb549fbd73336043a815d52"),
     ("domain/admission/MCReadiness.cfg", "32e525abfc927b4ace4aea24a4f3a1565c864c72cbe5de77eacab71beee899aa"),
-    ("domain/admission/Readiness.qnt", "b63992fd4d9689534d24063028b16af6221d9a3491ff3a12ce7858e34127e51a"),
-    ("domain/application/Application.qnt", "ac572d66b4ddfb5a157a2f667988e148ea3476c92d0bd38481d917bb613440aa"),
-    ("domain/application/Dispatch.qnt", "c3b4aea7f0bbf0ea08d66dd1e9ad3c9b7df667d055204e361c65f95783067f90"),
+    ("domain/admission/Readiness.qnt", "a9d06fce2095877556beee5f8fda5dcaae8b90de57d78662028c40e18e2a312a"),
+    ("domain/application/Application.qnt", "a422533b0e6f518106889a3ca8da0cda2dccf4f83fbaa1c57411712f5786380e"),
+    ("domain/application/Dispatch.qnt", "812b934360e128d8c522b95d586de166d015d5e1341811ad8ba11d10926ac8ad"),
     ("domain/application/MCApplication.cfg", "5c6750fc36aeac2fba335e136e908032b1a2514131af2ddcaec7c3eb746fb294"),
     ("domain/application/MCDispatch.cfg", "d9e8d10fedcb11bfeeb7059a5f97c40f0528fec0ac20ab4ef38f3f1f37920a48"),
-    ("domain/application/MCDispatch.qnt", "c755bf3122a0376ae4db37a9389316a3c0f2918ab404af1f5a7694f847506d8b"),
+    ("domain/application/MCDispatch.qnt", "fe432dcb0fd89d96bfe1b4c3e4b2c392a146b422f2a099a58e9300b6830e6c7d"),
     ("domain/application/MCRelease.cfg", "0b6d83092ae81a21fcdacca5e4b2a4aceb8d636450f6f168aaa85e9218002f91"),
-    ("domain/application/MCRelease.qnt", "8cb4950282bb57d4e6215e0907df34bec7db53a5eba5b69cca243b285719537c"),
-    ("domain/application/Release.qnt", "eb1c39bff6b45635249461bdbd7f8eb32d3f91cc2ee2200c8de4fbc2f62b18dd"),
+    ("domain/application/MCRelease.qnt", "5f811df133a106cdd4452d49b04e616ad13ed616fdb1580777a9c3beed49e242"),
+    ("domain/application/Release.qnt", "a7c1cf864eba3815bf3dfca52978839207605acaf40698733ed6f2619247f0a8"),
     ("domain/application/Replay.qnt", "b21549b7bf8d5fdaee09b976adad4b99f246cdf2e620d1582eb82e207bf99b0e"),
-    ("domain/autonomy/Autonomy.qnt", "a041e39715a2a1d00f7b8f03201e4a14436de2cb4b6195731a6883ce14ea68c8"),
+    ("domain/autonomy/Autonomy.qnt", "06f7b4f8ca53243bde979093e31247eb01c8f931e229ff16b8750ccf119a6e9e"),
     ("domain/autonomy/Campaign.qnt", "78e76f15a29209348fbc3cfadd51d2310ff44d77239790c195dd638fbf8f1a93"),
     ("domain/autonomy/MCAutonomy.cfg", "1d0107391edf78a44c292a219afa205db0152b71ded692eac174a7dab47012c1"),
     ("domain/factory/Certification.qnt", "5f41fba2b37a6d02e0a4102341373a5d817cdc3c9557ca5538c250607be09bde"),
-    ("domain/factory/Factory.qnt", "6091846c28fa48efa752851e7c9ecf59345df907aa642e7612b564ed1cf1a844"),
+    ("domain/factory/Factory.qnt", "4a2bb1dc5695e2a1db8cbf465e2a166b5e18c23112d8f9033189bb9e7886a0e6"),
     ("domain/factory/FactorySpots.cfg", "ec7439f213ba9dd3d935a69de4a7850c1f129b7184915206ff828f9768dd723a"),
     ("domain/factory/MCCertification.cfg", "08d145318c317d4994a89f84052cdcfded1285958539282e1ea6b6cd7b53598c"),
     ("domain/factory/MCFactory.cfg", "e52b33f390e15cfd10f46a6d95f323fe6a2e58bf05c1ba017c28fc9bdee02077"),
-    ("src/local/IssueWait.model/IssueWait.qnt", "0c99df928141fb2b4860ade0d38b82fe05b34af99ddbc21c89dc58daac01f6a1"),
+    ("src/local/IssueWait.model/IssueWait.qnt", "8b199db5cfcb05d960d464029147d2590c1d4ed9550582b30f262467402dcaf3"),
     ("src/local/IssueWait.model/MCIssueWait.cfg", "3306c37591a9b21d1d773bd888cbc1acb5c5b76fd5e13f12cf027cad1e78b0e4"),
-    ("src/local/IssueWait.model/MCTransactions.cfg", "3b055bb6cad48fb3f2ee6dbedadf7803da091da1b78fa95b3d48fdeb6523eb47"),
-    ("src/local/IssueWait.model/Transactions.qnt", "9e41207fcb7e713c918e5a84a5e7a99b49a6fbf5aa8026a3f792f2fdbc5823f3"),
+    ("src/local/IssueWait.model/MCTransactions.cfg", "6166020a94f30fc1fdefc8bcb23faaaadea701efb4c5b15e4a650977cd723f05"),
+    ("src/local/IssueWait.model/Transactions.qnt", "d6cc799644e6b25a8ac3b3711f5170cbb452ca9756193b7f5ac517d286987c55"),
     ("tools/quint/generate.py", "0d6ef039ce16f556cb4622d40f5b826b3c7640361a8941b2670ca8c29b752a08"),
 ];
 
@@ -384,6 +384,7 @@ macro_rules! readiness_definitions {
                 if paths.is_empty() { return; }
             });
         });
+        pub fn next_at(&self, q_schedule: V) -> V { if (V::op("contains", vec![V::op("Set", vec![V::from("POLL"), V::from("RELEASE"), V::from("REFRESH")]), V::op("item", vec![self.next_action(), V::from(3)])])).truth() { q_schedule.clone() } else { V::op("Set", vec![]) } }
         pub fn can_request_approval(&self) -> V { V::from((V::from(self.display_stage() == V::from("APPROVAL"))).truth() && (V::from(self.status() == V::from("READY"))).truth()) }
         pub fn can_admit(&self) -> V { V::from((V::from(self.display_stage() == V::from("ADMISSION"))).truth() && (V::from(self.status() == V::from("READY"))).truth()) }
         action!(inspect, apply_inspect, "Inspect", |self, paths| {
@@ -622,7 +623,7 @@ macro_rules! application_definitions {
                     self.apply_recheck(paths, q_v.clone());
                     if paths.is_empty() { return; }
                 }); },
-                11 => { branch(paths, 0..6, |paths, i| match i {
+                11 => { branch(paths, 0..7, |paths, i| match i {
                     0 => { self.apply_revoke(paths);
                     if paths.is_empty() { return; } },
                     1 => { self.apply_uncertain(paths);
@@ -633,7 +634,9 @@ macro_rules! application_definitions {
                     if paths.is_empty() { return; } },
                     4 => { self.apply_stop(paths);
                     if paths.is_empty() { return; } },
-                    5 => { self.apply_fenced(paths);
+                    5 => { self.apply_detect_conflict(paths);
+                    if paths.is_empty() { return; } },
+                    6 => { self.apply_fenced(paths);
                     if paths.is_empty() { return; } },
                     _ => unreachable!(),
                 });
@@ -656,7 +659,7 @@ macro_rules! application_definitions {
 macro_rules! dispatch_definitions {
     () => {
         pub fn reports(&self) -> V { V::op("Set", vec![V::from("PASS"), V::from("FAIL"), V::from("UNKNOWN"), V::from("SURVIVED"), V::from("REPEATED")]) }
-        pub fn outcomes(&self) -> V { V::op("Set", vec![V::from("OBSERVED"), V::from("UNMET"), V::from("INCONCLUSIVE")]) }
+        pub fn outcomes(&self) -> V { V::op("Set", vec![V::from("OBSERVED"), V::from("UNMET"), V::from("INCONCLUSIVE"), V::from("REVIEW")]) }
         pub fn no_call(&self) -> V { V::op("Rec", vec![V::from("client"), V::from(0), V::from("requested"), V::from(0), V::from("approved"), V::from(false), V::from("reply"), V::from("NONE")]) }
         pub fn no_proof(&self) -> V { V::op("Rec", vec![V::from("version"), V::from(0), V::from("result"), V::from("NONE"), V::from("complete"), V::from(false)]) }
         pub fn no_merge(&self) -> V { V::op("Rec", vec![V::from("version"), V::from(0), V::from("verified"), V::from(false)]) }
@@ -684,7 +687,8 @@ macro_rules! dispatch_definitions {
             for path in &mut *paths { path.state.input = self.no_call(); }
         });
         action!(observe, apply_observe, "Observe", |self, paths, q_a, q_outcome| {
-            if !(V::from(self.phase.clone() == V::from("MERGED"))).truth() { paths.clear(); return; }
+            if !(V::op("contains", vec![self.outcomes(), q_outcome.clone()])).truth() { paths.clear(); return; }
+            if !(V::from((V::from(self.phase.clone() == V::from("MERGED"))).truth() || (V::from((V::from((V::from(q_a.clone() == self.attempt.clone())).truth() && (V::from(self.phase.clone() == V::from("INCONCLUSIVE"))).truth())).truth() && (V::from(q_outcome.clone() != self.phase.clone())).truth())).truth() || (V::from((V::from((V::from(q_a.clone() == self.attempt.clone())).truth() && (V::op("contains", vec![V::op("Set", vec![V::from("OBSERVED"), V::from("UNMET")]), self.phase.clone()])).truth())).truth() && (V::from(q_outcome.clone() == V::from("REVIEW"))).truth())).truth())).truth() { paths.clear(); return; }
             for path in &mut *paths { path.state.phase = if (V::from(q_a.clone() == self.attempt.clone())).truth() { q_outcome.clone() } else { self.phase.clone() }; }
             for path in &mut *paths { path.state.observed = if (V::from(q_a.clone() == self.attempt.clone())).truth() { q_a.clone() } else { self.observed.clone() }; }
             for path in &mut *paths { path.state.input = self.no_call(); }
@@ -850,6 +854,20 @@ macro_rules! release_definitions {
             self.apply_read(paths);
             if paths.is_empty() { return; }
         });
+        action!(detect_conflict, apply_detect_conflict, "DetectConflict", |self, paths| {
+            if !(V::from(self.remote.clone() == V::from("NONE"))).truth() { paths.clear(); return; }
+            if !(V::op("contains", vec![V::op("Set", vec![V::from("IDLE"), V::from("PREPARED"), V::from("CLAIMED"), V::from("UNKNOWN")]), self.stage.clone()])).truth() { paths.clear(); return; }
+            if (V::from(self.phase.clone() == V::from("HANDED_OFF"))).truth() {
+                self.apply_read(paths);
+                if paths.is_empty() { return; }
+            } else {
+                self.apply_expire(paths);
+                if paths.is_empty() { return; }
+            }
+            for path in &mut *paths { path.state.stage = V::from("INCIDENT"); }
+            for path in &mut *paths { path.state.live = V::from(false); }
+            for path in &mut *paths { path.state.remote = V::from("CONFLICT"); }
+        });
         action!(fenced, apply_fenced, "Fenced", |self, paths| {
             if !(V::from(!(self.live.clone()).truth())).truth() { paths.clear(); return; }
             if !(V::from(self.phase.clone() == V::from("HANDED_OFF"))).truth() { paths.clear(); return; }
@@ -885,7 +903,7 @@ macro_rules! release_definitions {
             if paths.is_empty() { return; }
         });
         action!(release_next, apply_release_next, "ReleaseNext", |self, paths| {
-            branch(paths, 0..10, |paths, i| match i {
+            branch(paths, 0..11, |paths, i| match i {
                 0 => { self.apply_local(paths);
                 if paths.is_empty() { return; } },
                 1 => { self.apply_prepare(paths);
@@ -904,7 +922,9 @@ macro_rules! release_definitions {
                 if paths.is_empty() { return; } },
                 8 => { self.apply_stop(paths);
                 if paths.is_empty() { return; } },
-                9 => { self.apply_fenced(paths);
+                9 => { self.apply_detect_conflict(paths);
+                if paths.is_empty() { return; } },
+                10 => { self.apply_fenced(paths);
                 if paths.is_empty() { return; } },
                 _ => unreachable!(),
             });
@@ -1018,7 +1038,6 @@ macro_rules! autonomy_definitions {
             if paths.is_empty() { return; }
         });
         action!(manual, apply_manual, "Manual", |self, paths| {
-            if !(V::from(self.polls.clone() == V::from(4))).truth() { paths.clear(); return; }
             self.apply_lookup(paths, self.polls.clone());
             if paths.is_empty() { return; }
         });
@@ -1397,6 +1416,7 @@ macro_rules! factory_definitions {
         action!(repair, apply_repair, "Repair", |self, paths| {
             if !(V::from(self.phase.clone() == V::from("VERIFY"))).truth() { paths.clear(); return; }
             if !(V::op("ilt", vec![self.attempt.clone(), self.limit()])).truth() { paths.clear(); return; }
+            if !(V::from(self.fresh.clone() == self.inputs())).truth() { paths.clear(); return; }
             if !((self.checks()).higher("exists", |q_c| V::from(V::op("get", vec![self.passed.clone(), q_c.clone()]) != self.attempt.clone()))).truth() { paths.clear(); return; }
             for path in &mut *paths { path.state.attempt = V::op("iadd", vec![self.attempt.clone(), V::from(1)]); }
         });
@@ -1592,13 +1612,14 @@ macro_rules! issue_wait_definitions {
             if paths.is_empty() { return; }
         });
         action!(commit, apply_commit, "Commit", |self, paths, q_pick| {
+            if !(V::from(!(self.stopped.clone()).truth())).truth() { paths.clear(); return; }
             if !(V::from(self.active.clone() == V::op("Set", vec![]))).truth() { paths.clear(); return; }
             if !(V::from(self.read_ids() == self.due())).truth() { paths.clear(); return; }
             if !(V::from(self.read_ids() != V::op("Set", vec![]))).truth() { paths.clear(); return; }
             if (V::from(q_pick.clone() == V::from(0))).truth() {
                 if !(V::from(true)).truth() { paths.clear(); return; }
             } else {
-                if !(V::from((V::from(!(self.stopped.clone()).truth())).truth() && (V::op("contains", vec![self.read_ids(), q_pick.clone()])).truth() && (V::from((V::op("get", vec![self.pending.clone(), q_pick.clone()])).field("kind") == V::from("ready"))).truth())).truth() { paths.clear(); return; }
+                if !(V::from((V::op("contains", vec![self.read_ids(), q_pick.clone()])).truth() && (V::from((V::op("get", vec![self.pending.clone(), q_pick.clone()])).field("kind") == V::from("ready"))).truth())).truth() { paths.clear(); return; }
             }
             for path in &mut *paths { path.state.facts = (self.ids()).higher("mapBy", |q_i| if (V::op("contains", vec![self.read_ids(), q_i.clone()])).truth() { V::op("get", vec![self.pending.clone(), q_i.clone()]) } else { V::op("get", vec![self.facts.clone(), q_i.clone()]) }); }
             for path in &mut *paths { path.state.pending = self.blank(); }
@@ -1702,13 +1723,29 @@ macro_rules! transactions_definitions {
         pub fn feedback(&self) -> V { V::op("Rec", vec![V::from("reason"), V::from("GITHUB_PUBLICATION_HELD"), V::from("error"), V::from("GITHUB_WRITE_TOKEN_REQUIRED")]) }
         pub fn limit(&self) -> V { V::op("Rec", vec![V::from("reason"), V::from("LIMIT"), V::from("error"), V::from("none")]) }
         pub fn empty(&self) -> V { V::op("Rec", vec![V::from("reason"), V::from("none"), V::from("error"), V::from("none")]) }
+        pub fn visible(&self, q_r: V) -> V { if (self.legacy()).truth() { (q_r.clone()).field("db") } else { (q_r.clone()).field("snapshot") } }
         pub fn eligible(&self, q_p: V) -> V { V::from(((q_p.clone()).field("valid")).truth() && (if ((q_p.clone()).field("notice")).truth() { V::from(V::op("size", vec![(q_p.clone()).field("stops")]) == V::from(1)) } else { V::from((q_p.clone()).field("stops") == V::op("Set", vec![])) }).truth()) }
         pub fn wait_state(&self, q_i: V) -> V { if (V::from((V::from(!(self.legacy()).truth())).truth() && (V::from(((q_i.clone()).field("closed")).truth() || ((q_i.clone()).field("assigned")).truth())).truth())).truth() { V::from("WAITING_FOR_UPDATE") } else { if ((q_i.clone()).field("source")).truth() { V::from("WAITING_FOR_SOURCE") } else { if (V::from((V::op("igt", vec![(q_i.clone()).field("blockedBy"), V::from(0)])).truth() || ((q_i.clone()).field("declared")).truth())).truth() { V::from("WAITING_FOR_DEPENDENCIES") } else { V::from("WAITING_FOR_UPDATE") } } } }
-        pub fn visible(&self, q_r: V) -> V { if (self.legacy()).truth() { (q_r.clone()).field("db") } else { (q_r.clone()).field("snapshot") } }
         pub fn reader(&self, q_reader_param: V) -> V { V::op("variant", vec![V::from("Reader"), q_reader_param.clone()]) }
         pub fn issuer(&self, q_issuer_param: V) -> V { V::op("variant", vec![V::from("Issuer"), q_issuer_param.clone()]) }
         pub fn restart(&self, q_restart_param: V) -> V { V::op("variant", vec![V::from("Restart"), q_restart_param.clone()]) }
         pub fn waiting(&self, q_waiting_param: V) -> V { V::op("variant", vec![V::from("Waiting"), q_waiting_param.clone()]) }
+        pub fn monitor(&self, q_monitor_param: V) -> V { V::op("variant", vec![V::from("Monitor"), q_monitor_param.clone()]) }
+        action!(check_input, apply_check_input, "CheckInput", |self, paths, q_r| {
+            if !(V::from((q_r.clone()).field("pc") != V::from("done"))).truth() { paths.clear(); return; }
+            if !(V::from(!((q_r.clone()).field("checked")).truth())).truth() { paths.clear(); return; }
+            if !(V::op("ilt", vec![(q_r.clone()).field("age"), V::from(2)])).truth() { paths.clear(); return; }
+            for path in &mut *paths { path.state.t = self.monitor(V::op("with", vec![q_r.clone(), V::from("checked"), V::from(true)])); }
+        });
+        action!(age_input, apply_age_input, "AgeInput", |self, paths, q_r| {
+            if !(V::op("ilt", vec![(q_r.clone()).field("age"), V::from(2)])).truth() { paths.clear(); return; }
+            for path in &mut *paths { path.state.t = self.monitor(V::op("with", vec![q_r.clone(), V::from("age"), V::op("iadd", vec![(q_r.clone()).field("age"), V::from(1)])])); }
+        });
+        action!(commit_input, apply_commit_input, "CommitInput", |self, paths, q_r| {
+            if !((q_r.clone()).field("checked")).truth() { paths.clear(); return; }
+            if !(V::from((self.legacy()).truth() || (V::op("ilt", vec![(q_r.clone()).field("age"), V::from(2)])).truth())).truth() { paths.clear(); return; }
+            for path in &mut *paths { path.state.t = self.monitor(V::op("with", vec![V::op("with", vec![V::op("with", vec![q_r.clone(), V::from("checked"), V::from(false)]), V::from("committedAt"), (q_r.clone()).field("age")]), V::from("pc"), if (V::from((q_r.clone()).field("pc") == V::from("reserve"))).truth() { V::from("claim") } else { if (V::from((q_r.clone()).field("pc") == V::from("claim"))).truth() { V::from("send") } else { V::from("done") } }])); }
+        });
         action!(read_scan, apply_read_scan, "ReadScan", |self, paths, q_r| {
             if !(V::from((q_r.clone()).field("pc") == V::from("start"))).truth() { paths.clear(); return; }
             for path in &mut *paths { path.state.t = self.reader(V::op("with", vec![V::op("with", vec![V::op("with", vec![q_r.clone(), V::from("pc"), V::from("scan")]), V::from("snapshot"), (q_r.clone()).field("db")]), V::from("scan"), (q_r.clone()).field("db")])); }
@@ -1773,15 +1810,16 @@ macro_rules! transactions_definitions {
             for path in &mut *paths { path.state.t = self.waiting(V::op("with", vec![V::op("with", vec![q_d.clone(), V::from("pc"), V::from("returned")]), V::from("state"), self.wait_state((q_d.clone()).field("issue"))])); }
         });
         action!(init, apply_init, "init", |self, paths| {
-            branch(paths, 0..4, |paths, i| match i {
-                0 => { for path in &mut *paths { path.state.t = self.reader(V::op("Rec", vec![V::from("pc"), V::from("start"), V::from("db"), V::from(0), V::from("snapshot"), V::from(0), V::from("scan"), V::from(0), V::from("count"), V::from(0), V::from("reserved"), V::from(0), V::from("listed"), V::from(0)])); } },
-                1 => { branch(paths, (V::op("Set", vec![V::from("none"), V::from("ISSUE_BLOCKED"), V::from("ISSUE_ESCALATED")])).elements(), |paths, q_stop| {
+            branch(paths, 0..5, |paths, i| match i {
+                0 => { for path in &mut *paths { path.state.t = self.monitor(V::op("Rec", vec![V::from("pc"), V::from("reserve"), V::from("checked"), V::from(false), V::from("age"), V::from(0), V::from("committedAt"), V::from(0)])); } },
+                1 => { for path in &mut *paths { path.state.t = self.reader(V::op("Rec", vec![V::from("pc"), V::from("start"), V::from("db"), V::from(0), V::from("snapshot"), V::from(0), V::from("scan"), V::from(0), V::from("count"), V::from(0), V::from("reserved"), V::from(0), V::from("listed"), V::from(0)])); } },
+                2 => { branch(paths, (V::op("Set", vec![V::from("none"), V::from("ISSUE_BLOCKED"), V::from("ISSUE_ESCALATED")])).elements(), |paths, q_stop| {
                     for path in &mut *paths { path.state.t = self.issuer(V::op("Rec", vec![V::from("pc"), V::from("start"), V::from("notice"), V::from(q_stop.clone() != V::from("none")), V::from("stops"), if (V::from(q_stop.clone() == V::from("none"))).truth() { V::op("Set", vec![]) } else { V::op("Set", vec![q_stop.clone()]) }, V::from("valid"), V::from(true), V::from("atClaim"), V::op("Set", vec![]), V::from("validAtClaim"), V::from(true), V::from("issued"), V::from(false), V::from("sends"), V::from(0)])); }
                 }); },
-                2 => { branch(paths, (V::op("Set", vec![self.feedback(), self.limit()])).elements(), |paths, q_cause| {
+                3 => { branch(paths, (V::op("Set", vec![self.feedback(), self.limit()])).elements(), |paths, q_cause| {
                     for path in &mut *paths { path.state.t = self.restart(V::op("Rec", vec![V::from("pc"), V::from("start"), V::from("original"), q_cause.clone(), V::from("saved"), self.empty(), V::from("report"), q_cause.clone(), V::from("wake"), V::from(0), V::from("scans"), V::from(0)])); }
                 }); },
-                3 => { branch(paths, (V::op("Set", vec![V::from(false), V::from(true)])).elements(), |paths, q_closed| {
+                4 => { branch(paths, (V::op("Set", vec![V::from(false), V::from(true)])).elements(), |paths, q_closed| {
                     branch(paths, (V::op("Set", vec![V::from(false), V::from(true)])).elements(), |paths, q_assigned| {
                         branch(paths, (V::op("to", vec![V::from(0), V::from(1)])).elements(), |paths, q_blocked_by| {
                             branch(paths, (V::op("Set", vec![V::from(false), V::from(true)])).elements(), |paths, q_declared| {
@@ -1800,6 +1838,15 @@ macro_rules! transactions_definitions {
         action!(step, apply_step, "step", |self, paths| {
             branch(paths, 0..2, |paths, i| match i {
                 0 => { let variant = self.t.clone(); match variant.tag() {
+                    "Monitor" => {let q_r = variant.payload(); branch(paths, 0..3, |paths, i| match i {
+                        0 => { self.apply_check_input(paths, q_r.clone());
+                        if paths.is_empty() { return; } },
+                        1 => { self.apply_age_input(paths, q_r.clone());
+                        if paths.is_empty() { return; } },
+                        2 => { self.apply_commit_input(paths, q_r.clone());
+                        if paths.is_empty() { return; } },
+                        _ => unreachable!(),
+                    });},
                     "Reader" => {let q_r = variant.payload(); branch(paths, 0..4, |paths, i| match i {
                         0 => { self.apply_read_scan(paths, q_r.clone());
                         if paths.is_empty() { return; } },
@@ -1883,7 +1930,7 @@ pub mod readiness {
 
 pub mod application {
     use super::*;
-    machine!(init, apply_step, ["DispatchInit", "Start", "Hold", "Observe", "Read", "Submit", "RejectBase", "Expire", "Decide", "Confirm", "SubmitAny", "DispatchNext", "keepNetwork", "ReleaseInit", "Local", "Prepare", "Revoke", "Claim", "Transmit", "Uncertain", "Resolve", "Record", "Stop", "Fenced", "ReleaseNext", "keepOutside", "init", "keepTrial", "Reserve", "Launch", "Receive", "Freeze", "Verify", "Violation", "keepWork", "Admit", "Recheck", "step"],
+    machine!(init, apply_step, ["DispatchInit", "Start", "Hold", "Observe", "Read", "Submit", "RejectBase", "Expire", "Decide", "Confirm", "SubmitAny", "DispatchNext", "keepNetwork", "ReleaseInit", "Local", "Prepare", "Revoke", "Claim", "Transmit", "Uncertain", "Resolve", "Record", "Stop", "DetectConflict", "Fenced", "ReleaseNext", "keepOutside", "init", "keepTrial", "Reserve", "Launch", "Receive", "Freeze", "Verify", "Violation", "keepWork", "Admit", "Recheck", "step"],
         phase: "phase",
         digest: "digest",
         attempt: "attempt",
@@ -1943,7 +1990,7 @@ if paths.is_empty() { return; }
 
 pub mod release {
     use super::*;
-    machine!(init, apply_step, ["DispatchInit", "Start", "Hold", "Observe", "Read", "Submit", "RejectBase", "Expire", "Decide", "Confirm", "SubmitAny", "DispatchNext", "keepNetwork", "Prepare", "Revoke", "Claim", "Transmit", "Uncertain", "Resolve", "Record", "Stop", "Fenced", "ReleaseInit", "Local", "ReleaseNext", "init", "step"],
+    machine!(init, apply_step, ["DispatchInit", "Start", "Hold", "Observe", "Read", "Submit", "RejectBase", "Expire", "Decide", "Confirm", "SubmitAny", "DispatchNext", "keepNetwork", "Prepare", "Revoke", "Claim", "Transmit", "Uncertain", "Resolve", "Record", "Stop", "DetectConflict", "Fenced", "ReleaseInit", "Local", "ReleaseNext", "init", "step"],
         phase: "phase",
         digest: "digest",
         attempt: "attempt",
@@ -2110,7 +2157,7 @@ pub mod issue_wait {
 
 pub mod transactions {
     use super::*;
-    machine!(init, apply_step, ["ReadScan", "Book", "ReadUsage", "ReadOrders", "Check", "Revoke", "Expire", "Claim", "Send", "LoseReply", "Record", "Crash", "Recover", "Finish", "Display", "init", "step"],
+    machine!(init, apply_step, ["CheckInput", "AgeInput", "CommitInput", "ReadScan", "Book", "ReadUsage", "ReadOrders", "Check", "Revoke", "Expire", "Claim", "Send", "LoseReply", "Record", "Crash", "Recover", "Finish", "Display", "init", "step"],
         t: "t"
     );
     impl State {

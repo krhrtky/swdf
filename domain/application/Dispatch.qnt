@@ -2,7 +2,7 @@ module Dispatch {
   const Clients: Set[int]
   pure val Digests = Set(1, 2)
   pure val Reports = Set("PASS", "FAIL", "UNKNOWN", "SURVIVED", "REPEATED")
-  pure val Outcomes = Set("OBSERVED", "UNMET", "INCONCLUSIVE")
+  pure val Outcomes = Set("OBSERVED", "UNMET", "INCONCLUSIVE", "REVIEW")
   pure val NoCall = { client: 0, requested: 0, approved: false, reply: "NONE" }
   pure val NoProof = { version: 0, result: "NONE", complete: false }
   pure val NoMerge = { version: 0, verified: false }
@@ -75,7 +75,12 @@ module Dispatch {
   }
 
   action Observe(a: int, outcome: str): bool = all {
-    phase == "MERGED",
+    Outcomes.contains(outcome),
+    or {
+      phase == "MERGED",
+      a == attempt and phase == "INCONCLUSIVE" and outcome != phase,
+      a == attempt and Set("OBSERVED", "UNMET").contains(phase) and outcome == "REVIEW",
+    },
     phase' = if (a == attempt) outcome else phase,
     observed' = if (a == attempt) a else observed,
     input' = NoCall, digest' = digest, attempt' = attempt,

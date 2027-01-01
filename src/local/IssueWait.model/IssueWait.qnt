@@ -67,9 +67,9 @@ module IssueWait {
   // Store::record_scan reserves one nonrefundable budget per order. Zero abstracts
   // the case where no issue passes the monitoring, ranking and budget gates.
   action Commit(pick: int): bool = all {
-    active == Set(), ReadIds == Due, ReadIds != Set(),
+    not(stopped), active == Set(), ReadIds == Due, ReadIds != Set(),
     if (pick == 0) true else and {
-      not(stopped), ReadIds.contains(pick), pending.get(pick).kind == "ready",
+      ReadIds.contains(pick), pending.get(pick).kind == "ready",
     },
     facts' = Ids.mapBy(i => if (ReadIds.contains(i)) pending.get(i) else facts.get(i)),
     pending' = Blank, changes' = Set(),

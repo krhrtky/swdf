@@ -288,6 +288,12 @@ impl Factory {
             self.ledger.record(job, self.now, "UNRESOLVED")?;
             return Ok(true);
         };
+        if (!job.application.live.truth() && job.application.remote.json() == "NONE")
+            || job.operations[i].body != hash(&self.request(job, i)?)
+        {
+            self.stop(job, anyhow::anyhow!("REMOTE_CONFLICT"))?;
+            return Ok(false);
+        }
         if value == json!({"denied":true}) {
             job.stopped = Some("DENIED".into());
             self.ledger.record(job, self.now, "DENIED")?;
@@ -297,9 +303,8 @@ impl Factory {
             self.ledger.record(job, self.now, "MISSING_EVIDENCE")?;
             return Ok(true);
         };
-        if !consistent || job.operations[i].body != hash(&self.request(job, i)?) {
-            job.stopped = Some("REMOTE_CONFLICT".into());
-            self.ledger.record(job, self.now, "INCIDENT")?;
+        if !consistent {
+            self.stop(job, anyhow::anyhow!("REMOTE_CONFLICT"))?;
             return Ok(false);
         }
         job.operations[i].confirmed = true;

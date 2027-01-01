@@ -13,6 +13,19 @@ module Discovery {
   pure def recommend(ids, impact, limit, reproduced, control) = and {
     ids == manifest, impact > limit, reproduced, control
   }
+  pure def githubIssues(repositories, reports) =
+    reports.map(r => (repositories.get(r._1), r._2))
+
+  run issueIdentityTest = {
+    val repositories = Map("Owner/Product" -> "owner/product", "owner/product" -> "owner/product",
+                           "owner/other" -> "owner/other")
+    val copies = Set(("Owner/Product", 4), ("owner/product", 4))
+    assert(and {
+      githubIssues(repositories, copies).size() == 1,
+      githubIssues(repositories, copies.union(Set(("owner/product", 5)))).size() == 2,
+      githubIssues(repositories, copies.union(Set(("owner/other", 4)))).size() == 2,
+    })
+  }
 
   run completeTest = assert(and {
     deliveries.size() == 27,

@@ -23,8 +23,8 @@ const CAMPAIGN: Case = Case {
 
 const REPLAY: Case = Case {
     config: "domain/application/Replay.cfg",
-    generated: 34488,
-    distinct: 4226,
+    generated: 34928,
+    distinct: 4266,
     invariants: "",
     properties: "",
 };

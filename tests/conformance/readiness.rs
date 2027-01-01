@@ -65,6 +65,7 @@ fn compare(body: &mut String, stage: Stage, faults: &[&str]) -> Result<()> {
                 config_matches: true,
             }),
             now: 159,
+            next_at: Some(459),
             findings: &findings,
             profile_checked: true,
             reproduction_checked: true,
@@ -77,6 +78,10 @@ fn compare(body: &mut String, stage: Stage, faults: &[&str]) -> Result<()> {
             .map(|d| d["code"].as_str().unwrap())
             .collect::<Vec<_>>();
         let next = &result["nextAction"];
+        let schedule = match next.get("nextAt") {
+            Some(timestamp) => format!("Set({})", timestamp.as_u64().unwrap()),
+            None => "Set()".to_owned(),
+        };
         let action = |key: &str| next[key].as_str().unwrap_or("");
         let skipped = result["unchecked"]
             .as_array()
@@ -92,7 +97,7 @@ fn compare(body: &mut String, stage: Stage, faults: &[&str]) -> Result<()> {
               CanRequestApproval == {}, CanAdmit == {},
               Diagnostics == {}, Diagnostics.size() == {},
               Unchecked.contains("BASE_EXPRESSION") == {skipped},
-              NextAction == ("{}", "{}", "{}")
+              NextAction == ("{}", "{}", "{}"), NextAt(Set(459)) == {schedule}
             }})"#,
             quint_set(ledger),
             quint_set(faults),

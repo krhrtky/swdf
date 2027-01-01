@@ -25,7 +25,9 @@ module MCAutonomy {
   }, vars))
 
   temporal PendingReadOnly = always(orKeep((phase == "UNKNOWN") implies and {
-    next(writes) == writes, next(cost) == cost, next(polls) == (if (polls == 4) 4 else polls + 1),
+    next(writes) == writes, next(cost) == cost,
+    Manual implies next(polls) == polls, Query implies next(polls) == polls + 1,
+    next(polls) == polls or (polls < 4 and next(polls) == polls + 1),
     Set("MERGED", "HELD", "UNKNOWN").contains(next(phase)),
   }, vars))
 
@@ -48,9 +50,10 @@ module MCAutonomy {
     (verdict == "REVOKED") implies (NextAction == "REAPPROVE" and not(enabled(Reserve))),
     (verdict == "REPAIRABLE" and cost < 3) implies (NextAction == "REPAIR" and enabled(Reserve)),
     (verdict == "REPAIRABLE" and cost == 3) implies (NextAction == "REVIEW" and not(enabled(Reserve))),
+    (phase == "UNKNOWN") implies enabled(Manual),
     (phase == "UNKNOWN" and polls < 4) implies (NextAction == "RECONCILE" and enabled(Query)),
     (phase == "UNKNOWN" and polls == 4) implies and {
-      NextAction == "MANUAL_INQUIRY", not(enabled(Query)), enabled(Manual),
+      NextAction == "MANUAL_INQUIRY", not(enabled(Query)),
     },
     (phase == "MERGED" and outcome == "WAIT") implies (NextAction == "OBSERVE" and enabled(Deadline)),
     (outcome == "OBSERVED" and route == "individual") implies (NextAction == "CLOSE"),

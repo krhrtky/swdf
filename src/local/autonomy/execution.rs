@@ -168,7 +168,8 @@ impl Host<'_> {
                     factory.ledger.record(&mut job, time, "OBSERVE")?;
                 }
                 verify_observations(&factory, &job)?;
-                match job.outcome(self.clock.now()).context("MISSING_OUTCOME")? {
+                let now = self.clock.now();
+                match job.outcome(now).context("MISSING_OUTCOME")? {
                     Outcome::Observed => {
                         done = true;
                         "OBSERVED"
@@ -182,7 +183,10 @@ impl Host<'_> {
                         "WAIT"
                     }
                     Outcome::Overdue => {
-                        self.db.stop(self.clock.now(), "OBSERVATION_OVERDUE")?;
+                        if job.application.phase.json() == "MERGED" {
+                            factory.ledger.record(&mut job, now, "OBSERVE")?;
+                        }
+                        self.db.stop(now, "OBSERVATION_OVERDUE")?;
                         "OVERDUE"
                     }
                     _ => {

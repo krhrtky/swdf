@@ -87,6 +87,8 @@ module Readiness {
   val Status = if (Visible) Decision._1 else "REDACTED"
   val DisplayStage = if (Visible) Stage else "REDACTED"
   val NextAction = if (Visible) (Decision._2, Decision._3, Decision._4) else ("", "", "")
+  def NextAt(schedule: Set[int]): Set[int] =
+    if (Set("POLL", "RELEASE", "REFRESH").contains(NextAction._3)) schedule else Set()
   val Evidence = Reasons.union(Set("PRIVATE_CASE", "SIGNATURE", "ORIGINAL"))
   val Diagnostics = if (Visible) Evidence.intersect(Reasons) else Set()
   val Unchecked = if (Visible and not(gitRead)) Set("BASE_EXPRESSION") else Set()

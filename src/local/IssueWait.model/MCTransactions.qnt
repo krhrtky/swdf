@@ -2,6 +2,14 @@ module MCTransactions {
   import Transactions.* from "./Transactions"
   export Transactions.*
 
+  val FreshInput = match t {
+    | Monitor(r) => and {
+      r.committedAt < 2,
+      r.checked implies (enabled(CommitInput(r)) == (r.age < 2)),
+    }
+    | _ => true
+  }
+
   // R68. Later revocations cannot invalidate a right already issued.
   val NoLateGrant = match t {
     | Issuer(p) => and {

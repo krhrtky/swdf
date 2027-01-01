@@ -10,6 +10,7 @@ pub use host::{monitor, scan, status, watch};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 pub(crate) use source::{FetchedIssue, IssueRef, IssueSnapshot, repository_parts};
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -106,12 +107,15 @@ impl Policy {
         );
         let mut ids = BTreeSet::new();
         let mut locations = BTreeSet::new();
+        let mut repositories = BTreeSet::new();
         for s in &p.sources {
             ensure!(
                 identifier(&s.id)
                     && ids.insert(&s.id)
                     && !s.location.trim().is_empty()
-                    && locations.insert(&s.location),
+                    && locations.insert(&s.location)
+                    && (s.role != Role::Github
+                        || repositories.insert(s.location.to_ascii_lowercase())),
                 "INVALID_SOURCE"
             );
         }
@@ -260,6 +264,22 @@ fn assessment(
     ("PROPOSE", Eligibility::Eligible, "CONFIRMED_GAP")
 }
 
+fn origin_key(origin: &str) -> Cow<'_, str> {
+    let Some((repo, number)) = origin
+        .strip_prefix("github:")
+        .and_then(|s| s.rsplit_once('#'))
+    else {
+        return Cow::Borrowed(origin);
+    };
+    let Ok(number) = number.parse::<u64>() else {
+        return Cow::Borrowed(origin);
+    };
+    if number == 0 || repository_parts(repo).is_err() {
+        return Cow::Borrowed(origin);
+    }
+    Cow::Owned(format!("github:{}#{number}", repo.to_ascii_lowercase()))
+}
+
 fn proposals(policy: &Policy, rows: &[Evidence<'_>]) -> Result<(Vec<Draft>, Vec<Value>)> {
     let mut groups = BTreeMap::<&str, Vec<Evidence>>::new();
     let mut unknown = vec![];
@@ -267,7 +287,10 @@ fn proposals(policy: &Policy, rows: &[Evidence<'_>]) -> Result<(Vec<Draft>, Vec<
     for &(source, record) in rows {
         let key = &record.rule;
         if let Event::Metric { origin, .. } | Event::Report { origin, .. } = &record.event {
-            let identity = json!([key, record.event]);
+            let origin = origin_key(origin);
+            let mut event = json!(record.event);
+            event["origin"] = json!(origin);
+            let identity = (key, event);
             ensure!(
                 origins
                     .insert(origin, identity.clone())
@@ -320,13 +343,13 @@ fn proposals(policy: &Policy, rows: &[Evidence<'_>]) -> Result<(Vec<Draft>, Vec<
                         "PERIOD_MISMATCH"
                     );
                     window = Some(period);
-                    if !seen.insert(origin) {
+                    if !seen.insert(origin_key(origin)) {
                         continue;
                     }
                     (*samples, *failures)
                 }
                 Event::Report { origin, status, .. } => {
-                    if !seen.insert(origin) {
+                    if !seen.insert(origin_key(origin)) {
                         continue;
                     }
                     reports += 1;

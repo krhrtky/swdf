@@ -35,6 +35,8 @@ enum Clock {
     System,
     #[cfg(test)]
     Fixed(u64),
+    #[cfg(test)]
+    Fixture(fn() -> u64),
 }
 impl Clock {
     fn now(self) -> u64 {
@@ -44,6 +46,8 @@ impl Clock {
                 .map_or(0, |t| t.as_secs()),
             #[cfg(test)]
             Self::Fixed(t) => t,
+            #[cfg(test)]
+            Self::Fixture(now) => now(),
         }
     }
 }
@@ -250,10 +254,11 @@ type IssueReader = fn(&IssueRef, u64) -> Result<FetchedIssue>;
 
 impl Host<'_> {
     fn allowed(&self) -> Result<()> {
-        let now = self.clock.now();
+        self.allowed_at(self.clock.now())
+    }
+    fn allowed_at(&self, now: u64) -> Result<()> {
         ensure!(now < self.deadline, "SLOT_EXPIRED");
-        self.db.allowed(&self.authority, now)?;
-        Ok(())
+        self.db.allowed(&self.authority, now)
     }
     fn safety(&self) -> Result<()> {
         ensure!(
@@ -727,7 +732,11 @@ fn cycle_with_publisher(
     if finished >= deadline || finished < now {
         host.db.stop(finished, "SLOT_EXPIRED")?;
     }
-    let next = host.next_cycle(finished, &report)?;
+    let next = if manual && report["decision"] == "RECONCILE" && report["wake"].is_u64() {
+        host.db.due()?
+    } else {
+        host.next_cycle(finished, &report)?
+    };
     host.db.finish(slot, finished, next, &report)?;
     host.db.summary()
 }

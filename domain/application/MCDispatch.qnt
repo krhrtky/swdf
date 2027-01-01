@@ -2,7 +2,7 @@ module DispatchSpec {
   import Dispatch.* from "./Dispatch"
   export Dispatch.*
 
-  pure val FinalOutcomes = Set("OBSERVED", "UNMET", "INCONCLUSIVE")
+  pure val FinalOutcomes = Set("OBSERVED", "UNMET", "INCONCLUSIVE", "REVIEW")
   val Integrated = FinalOutcomes.contains(phase) or phase == "MERGED"
   val Delivered = Integrated or phase == "HANDED_OFF"
 
@@ -61,7 +61,13 @@ module DispatchSpec {
     (next(observed) > observed) implies (phase == "MERGED" and FinalOutcomes.contains(next(phase))),
     (phase == "HANDED_OFF") implies Set("MERGED", "HANDED_OFF").contains(next(phase)),
     (phase == "MERGED") implies FinalOutcomes.union(Set("MERGED")).contains(next(phase)),
-    FinalOutcomes.union(Set("HELD")).contains(phase) implies (next(Row) == Row),
+    Set("HELD", "REVIEW").contains(phase) implies (next(Row) == Row),
+    FinalOutcomes.contains(phase) implies and {
+      next(attempt) == attempt, next(proof) == proof, next(merge) == merge,
+      next(handoffs) == handoffs, next(observed) == observed,
+      FinalOutcomes.contains(next(phase)),
+      (phase != "INCONCLUSIVE") implies (next(phase) == phase or next(phase) == "REVIEW"),
+    },
   }, Vars))
 
   val NoRepair = not(phase == "OBSERVED" and attempt == 2 and handoffs == 1)

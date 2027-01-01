@@ -13,8 +13,22 @@ module Transactions {
   type Slot = { pc: str, original: Cause, saved: Cause, report: Cause, wake: int, scans: int }
   type Issue = { closed: bool, assigned: bool, blockedBy: int, declared: bool, source: bool }
   type Status = { pc: str, issue: Issue, state: str }
-  type Scenario = Reader(Summary) | Issuer(Publication) | Restart(Slot) | Waiting(Status)
+  type Input = { pc: str, checked: bool, age: int, committedAt: int }
+  type Scenario = Reader(Summary) | Issuer(Publication) | Restart(Slot) | Waiting(Status) | Monitor(Input)
   var t: Scenario
+
+  // Approval is still valid. A lock wait can outlast the source snapshot alone.
+  action CheckInput(r: Input): bool = all {
+    r.pc != "done", not(r.checked), r.age < 2, t' = Monitor(r.with("checked", true)),
+  }
+  action AgeInput(r: Input): bool = all {
+    r.age < 2, t' = Monitor(r.with("age", r.age + 1)),
+  }
+  action CommitInput(r: Input): bool = all {
+    r.checked, Legacy or r.age < 2,
+    t' = Monitor(r.with("checked", false).with("committedAt", r.age).with("pc",
+      if (r.pc == "reserve") "claim" else if (r.pc == "claim") "send" else "done")),
+  }
 
   // A concurrent Store::record_scan commits the decision and order together.
   // Store::summary must read one version across all three queries.
@@ -88,6 +102,7 @@ module Transactions {
   }
 
   action init = any {
+    t' = Monitor({ pc: "reserve", checked: false, age: 0, committedAt: 0 }),
     t' = Reader({ pc: "start", db: 0, snapshot: 0, scan: 0, count: 0, reserved: 0, listed: 0 }),
     {
       nondet stop = Set("none", "ISSUE_BLOCKED", "ISSUE_ESCALATED").oneOf()
@@ -119,6 +134,7 @@ module Transactions {
 
   action step = any {
     match t {
+      | Monitor(r) => any { CheckInput(r), AgeInput(r), CommitInput(r) }
       | Reader(r) => any { ReadScan(r), Book(r), ReadUsage(r), ReadOrders(r) }
       | Issuer(p) => any { Check(p), Revoke(p), Expire(p), Claim(p), Send(p), LoseReply(p) }
       | Restart(s) => any { Record(s), Crash(s), Recover(s), Finish(s) }

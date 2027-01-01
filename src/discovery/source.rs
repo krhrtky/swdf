@@ -661,12 +661,33 @@ mod tests {
     }
 
     #[test]
+    fn d12_duplicate_github_repositories_are_rejected_before_fetching() -> Result<()> {
+        let mut config: Value = serde_json::from_str(include_str!(
+            "../../domain/discovery/discovery.example.json"
+        ))?;
+        config["sources"] = json!([
+            {"id":"first","role":"github","location":"Owner/Product"},
+            {"id":"second","role":"github","location":"owner/product"}
+        ]);
+        let file = tempfile::NamedTempFile::new()?;
+        std::fs::write(file.path(), config.to_string())?;
+        let err = crate::discovery::Policy::read(file.path()).err().unwrap();
+        assert_eq!(err.to_string(), "INVALID_SOURCE");
+        config["sources"][1]["location"] = json!("owner/other");
+        std::fs::write(file.path(), config.to_string())?;
+        crate::discovery::Policy::read(file.path())?;
+        Ok(())
+    }
+
+    #[test]
     fn github_collects_both_pages_and_keeps_assignment_separate_from_text() -> Result<()> {
         let source = github_source();
         let mut calls = 0;
         let feed = github(&source, &Connection::open_in_memory()?, |query| {
             calls += 1;
-            Ok(page(query))
+            let mut response = page(query);
+            response["data"]["repository"]["nameWithOwner"] = json!("Owner/Product");
+            Ok(response)
         })?;
         let through = feed.through;
         let batch = feed.verify(&source, through + 1, 10)?;

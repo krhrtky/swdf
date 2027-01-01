@@ -11,6 +11,12 @@ pub(super) struct Publisher {
     pub send: fn(&Post<'_>, u64) -> Result<u64>,
 }
 
+#[derive(Clone, Copy)]
+enum Trigger<'a> {
+    Selection(&'a Value),
+    Suspension(&'a Value),
+}
+
 impl Publisher {
     pub fn github() -> Self {
         Self {
@@ -164,27 +170,27 @@ impl Host<'_> {
         entry: &Entry,
         key: &str,
         kind: &str,
-        suspended: bool,
+        trigger: Trigger<'_>,
     ) -> Result<()> {
         let target = self.grant.target()?;
         let before = self.clock.now();
         // 読取後に書込を待つと、その間に確定した取消しを見落とす。
         let tx = Transaction::new_unchecked(&self.db.0, TransactionBehavior::Immediate)?;
+        let source = match trigger {
+            Trigger::Selection(proof) if kind == "CREATE" => Some(self.db.recheck_source(proof)),
+            _ => None,
+        };
         let now = self.clock.now();
         ensure!(now >= before, "CLOCK_ROLLBACK");
-        ensure!(now < self.deadline, "SLOT_EXPIRED");
-        ensure!(
-            self.grant.issued <= now && now < self.grant.expires,
-            "DELEGATION_EXPIRED"
-        );
-        ensure!(
-            hash(&self.db.sealed()?) == self.authority,
-            "DELEGATION_CHANGED"
-        );
-        if suspended {
+        if matches!(trigger, Trigger::Suspension(_)) {
+            ensure!(now < self.deadline, "SLOT_EXPIRED");
+            self.db.verify_authority(&self.authority, now)?;
             self.check_suspension_notification()?;
-        } else if let Some(reason) = self.db.reason()? {
-            bail!("{reason}");
+        } else {
+            self.allowed_at(now)?;
+        }
+        if let Some(snapshot) = source {
+            snapshot?.check_age(now, self.grant.settings.max_age_seconds)?;
         }
         tx.execute(
             "INSERT INTO publications(key,profile,kind,repository,repository_id) VALUES(?,?,?,?,?)",
@@ -194,11 +200,15 @@ impl Host<'_> {
         Ok(())
     }
 
-    fn publish(&self, entry: &Entry, issue: &Value, suspended: bool) -> Result<bool> {
+    fn publish(&self, entry: &Entry, trigger: Trigger<'_>) -> Result<bool> {
         let Some(mode) = entry.github_write else {
             return Ok(false);
         };
         let target = self.grant.target()?;
+        let (issue, suspended) = match trigger {
+            Trigger::Selection(proof) => (&proof["issues"][&entry.rule.id], false),
+            Trigger::Suspension(issue) => (issue, true),
+        };
         let create = issue.is_null();
         let (kind, key) = if create {
             ensure!(
@@ -272,7 +282,7 @@ impl Host<'_> {
             }
             self.check_publication(suspended)?;
             // 応答を失った場合はマーカーを照会する。二重投稿を防ぐため送信権を再発行しない。
-            self.claim_publication(entry, &key, kind, suspended)?;
+            self.claim_publication(entry, &key, kind, trigger)?;
             (self.publisher.send)(&post, deadline)
                 .map_err(|_| anyhow::anyhow!("GITHUB_POST_UNKNOWN"))?
         };
@@ -312,7 +322,7 @@ impl Host<'_> {
             if !should_publish {
                 continue;
             }
-            let report = match self.publish(entry, &proof["issues"][id], false) {
+            let report = match self.publish(entry, Trigger::Selection(proof)) {
                 Ok(false) => continue,
                 Ok(true) => json!({"decision":"IDLE","github":{"profile":id,"status":"CONFIRMED"}}),
                 Err(error) => {
@@ -351,7 +361,7 @@ impl Host<'_> {
             .grant
             .settings
             .entry(check["id"].as_str().context("MISSING_PROFILE")?)?;
-        self.publish(entry, &check["issue"], true)
+        self.publish(entry, Trigger::Suspension(&check["issue"]))
     }
 
     pub fn notify_suspension(&self, report: &mut Value) {

@@ -84,7 +84,7 @@ module Autonomy {
 
   // R11 bounds automatic inquiries. Manual reads cannot renew the automatic budget.
   action Query = all { polls < 4, Lookup(polls + 1) }
-  action Manual = all { polls == 4, Lookup(polls) }
+  action Manual = Lookup(polls)
 
   // Time is relative to the observation deadline. A late ordinary report is
   // retained without allowing it to reopen a missed deadline.

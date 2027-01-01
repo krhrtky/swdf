@@ -121,6 +121,7 @@ pub(in crate::local) struct Permit {
     pub(super) deadline: u64,
     pub(super) expires: u64,
     pub(super) selection: String,
+    max_age_seconds: u64,
     pub(super) read_issue: IssueReader,
 }
 
@@ -339,19 +340,33 @@ impl Permit {
     pub fn while_active(&self, since: u64, write: impl FnOnce(u64) -> Result<()>) -> Result<u64> {
         Store::open(&self.root)?.while_active(self, since, write)
     }
-    pub(super) fn active_order(&self, db: &Store, since: u64) -> Result<(u64, Assignment)> {
-        let at = self.now();
+    fn check_time(&self, since: u64, at: u64) -> Result<()> {
         ensure!(
             at >= since && at < self.expires && at < self.deadline,
             "OUT_OF_TIME"
         );
+        Ok(())
+    }
+    fn active_order(&self, db: &Store, since: u64) -> Result<(u64, Assignment, Value)> {
+        let at = self.now();
+        self.check_time(since, at)?;
         db.allowed(&self.authority, at)?;
         let row = db.active()?.context("NO_RESERVATION")?;
         ensure!(
             row.number == self.number && row.selection == self.selection,
             "STALE_SELECTION"
         );
-        Ok((at, row))
+        let original = db.scan(Some(row.number))?;
+        ensure!(hash(&original) == self.selection, "SELECTION_CHANGED");
+        Ok((at, row, original))
+    }
+    pub(super) fn write_time(&self, db: &Store, since: u64) -> Result<u64> {
+        let (time, _, original) = self.active_order(db, since)?;
+        let source = db.recheck_source(&original);
+        let checked = self.now();
+        self.check_time(time, checked)?;
+        source?.check_age(checked, self.max_age_seconds)?;
+        Ok(checked)
     }
     fn lists(&self, grant: &Grant, row: &Assignment, tests: &Value, mutations: &Value) -> Value {
         let s = &grant.settings;
@@ -366,13 +381,11 @@ impl Permit {
     }
     pub fn guard(&self, now: u64) -> Result<profile::Live> {
         let db = Store::open(&self.root)?;
-        let (time, row) = self.active_order(&db, now)?;
+        let (time, row, original) = self.active_order(&db, now)?;
         let signed = db.sealed()?;
         ensure!(hash(&signed) == self.authority, "DELEGATION_CHANGED");
         let grant: Grant = serde_json::from_value(signed["data"].clone())?;
         self.origin.check(&grant, self.deadline.min(self.expires))?;
-        let original = db.scan(Some(row.number))?;
-        ensure!(hash(&original) == self.selection, "SELECTION_CHANGED");
         let entry = grant.settings.entry(&row.id)?;
         ensure!(
             self.api == entry.api && grant.assets == grant.settings.assets(),
@@ -394,10 +407,7 @@ impl Permit {
             db.recheck_issue(&row, &original, current, self.now())?;
         }
         let checked = self.now();
-        ensure!(
-            checked >= time && checked < self.expires && checked < self.deadline,
-            "OUT_OF_TIME"
-        );
+        self.check_time(time, checked)?;
         db.allowed(&self.authority, checked)?;
         let rules = grant
             .settings
@@ -453,6 +463,7 @@ impl Host<'_> {
             deadline: self.deadline,
             expires: self.grant.expires.min(row.at + 1800),
             selection: row.selection.clone(),
+            max_age_seconds: s.max_age_seconds,
             read_issue: self.read_issue,
         };
         let order = json!({"v":1,"repo":s.repo,"target":s.target,"workId":row.work,"base":row.base,

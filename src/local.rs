@@ -142,9 +142,10 @@ impl Factory {
     }
 
     fn reserve(&self, job: &mut Job) -> Result<()> {
-        self.authorize(job)?;
+        let live = self.authorize(job)?;
         if !job.trials.is_empty() {
             job.repair()?;
+            self.candidate_evidence(job)?;
         }
         ensure!(job.cost() + CAP <= BUDGET, "BUDGET");
         let input = self.input(job, job.trials.len() + 1)?;
@@ -154,7 +155,7 @@ impl Factory {
             ..Default::default()
         };
         job.trials.push(trial);
-        self.ledger.record(job, self.now, "RESERVE")
+        self.ledger.record(job, live.now, "RESERVE")
     }
 
     fn reserved_input(&self, job: &Job) -> Result<Vec<u8>> {
@@ -260,18 +261,24 @@ impl Factory {
         self.ledger.record(job, self.now, "HANDOFF")
     }
 
-    fn proof(&self, job: &Job) -> Result<Value> {
+    fn candidate_evidence(&self, job: &Job) -> Result<(String, Value)> {
         let (binding, source) = self.binding(job)?;
-        let root = job
-            .trials
-            .last()
-            .and_then(|t| t.evidence.as_deref())
-            .context("NO_EVIDENCE")?;
+        let trial = job.trials.last().context("NO_TRIAL")?;
+        let root = trial.evidence.as_deref().context("NO_EVIDENCE")?;
         let evidence = self.ledger.evidence(&binding, root)?;
         ensure!(
             evidence["measured"]["source"] == source,
             "CANDIDATE_MISMATCH"
         );
+        ensure!(
+            evidence["measured"]["failures"] == json!(trial.failures),
+            "EVIDENCE_MISMATCH"
+        );
+        Ok((binding, evidence))
+    }
+
+    fn proof(&self, job: &Job) -> Result<Value> {
+        let (binding, evidence) = self.candidate_evidence(job)?;
         let proof = self.profile.proof(&binding, &evidence)?;
         let expected = profile::receipt(&binding, &contract::receipt_digest(&proof));
         profile::confirm_receipt(job.receipt.as_ref().context("MISSING_RECEIPT")?, &expected)?;
@@ -325,7 +332,8 @@ impl Factory {
             _ => "HELD",
         };
         job.stopped = Some(reason);
-        self.ledger.record(job, self.now, event)
+        let at = self.profile.permit.as_ref().map_or(self.now, |p| p.now());
+        self.ledger.record(job, at, event)
     }
 
     fn drive(&mut self, answers: &[Value]) -> Result<Job> {

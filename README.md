@@ -199,7 +199,7 @@ target/debug/swdf run "$sample/job" "$sample/first.json" "$sample/second.json"
 git --git-dir="$sample/job/product.git" log --oneline --parents main
 ```
 
-`run` には試行番号順に1〜3ファイルを渡す。修正可能な違反で次の回答がなければ `BUILD` で待つ。`input` で次の指摘を取得し、確定済みの回答を先頭に含めて再度 `run` する。確定分は台帳から復元する。`input` の後に `run` で担当を引き継ぐと、通し実行と比べて担当世代と監査番号が1ずつ増える。費用予約と送信は重複しない。未確定操作は4枠の自動照会後に `reconcile DIR` で同じ操作だけを照会できる。
+`run` には試行番号順に1〜3ファイルを渡す。修正可能な違反で次の回答がなければ `BUILD` で待つ。`input` で次の指摘を取得し、確定済みの回答を先頭に含めて再度 `run` する。確定分は台帳から復元する。`input` の後に `run` で担当を引き継ぐと、通し実行と比べて担当世代と監査番号が1ずつ増える。費用予約と送信は重複しない。未確定操作は自動照会の残り枠数にかかわらず、自動枠を消費せずに `reconcile DIR` で同じ操作だけを照会できる。
 
 終了値は正常終了0、拒否・エラー・停止1、回答待ちなどの途中状態2、操作未確定3。効果の達否は `outcome` で確認する。
 
@@ -267,20 +267,20 @@ cargo test --locked --test adr_0023 -- --include-ignored --nocapture
 
 | 有限設定 | 到達状態数 | 操作・引数別の遷移数 |
 |---|---:|---:|
-| Factory | 5,561 | 13,777 |
-| FactorySpots | 3,216 | 7,722 |
+| Factory | 5,561 | 13,467 |
+| FactorySpots | 3,216 | 7,629 |
 | Certification | 27,652 | 108,942 |
 | Readiness | 926 | 3,554 |
 | Admission | 2,455 | 7,403 |
-| Autonomy | 1,304 | 2,956 |
-| Dispatch | 2,023 | 20,859 |
-| Release | 9,097 | 97,863 |
-| Application | 10,394 | 43,839 |
-| IssueWait | 11,784 | 38,723 |
-| Transactions | 137 | 312 |
+| Autonomy | 1,610 | 3,727 |
+| Dispatch | 2,077 | 21,777 |
+| Release | 9,745 | 106,451 |
+| Application | 14,387 | 61,683 |
+| IssueWait | 11,784 | 34,817 |
+| Transactions | 168 | 378 |
 | Campaign | 259 | 945 |
-| Replay（外部定数 Trace に8件、通常の step） | 4,226 | 34,487 |
-| **13設定の合計** | **79,034** | **381,382** |
+| Replay（外部定数 Trace に8件、通常の step） | 4,266 | 34,927 |
+| **13設定の合計** | **84,106** | **405,700** |
 
 遷移数は遷移元、引数を含む操作の呼出列、遷移先の組で数え、同じ組は一度だけ数える。モデルや設定間で状態は重なる。対象は各設定の `init` から到達できる全状態と `step` の全選択肢。補助操作単体への任意の引数、実際の外部操作・並行実行は別に検査する。[生成規則と限界](docs/adr/0026-quint-rust.md) を参照。
 
@@ -294,8 +294,8 @@ cargo test --locked --lib --test conformance -- --ignored
 
 | モデル | Rust と照合する観測 |
 |---|---|
-| [Discovery](domain/discovery/Discovery.qnt) | 96条件で巡回の確定、SQLite に残る ID、推薦と選定 |
-| [Readiness](domain/admission/Readiness.qnt) | 個別提案96条件 × 閲覧可否2通りで、工程・状態、理由、次の担当と契機、基点の読取可否、申請・受付可否 |
+| [Discovery](domain/discovery/Discovery.qnt) | 96条件で巡回の確定、SQLite に残る ID、推薦と選定。別途5条件で GitHub Issue の影響件数 |
+| [Readiness](domain/admission/Readiness.qnt) | 個別提案96条件 × 閲覧可否2通りで、工程・状態、理由、次の担当と契機・予定時刻、基点の読取可否、申請・受付可否 |
 | [Application](domain/application/Application.qnt) | 2試行目の証拠10件と、マージ権の消費前の観測18件で、引き渡し・送信権取得の可否 |
 | [Certification](domain/factory/Certification.qnt) | 288条件で認定世代、監視間隔、予定実績、時計・対象・証拠の異常による書込可否 |
 | [Pager](verification/pager/Pager.qnt) | 端数と NaN を含む66 × 66組で正常候補の真偽値 |
@@ -324,7 +324,7 @@ Quint の解析結果から状態や操作と検査項目の定義場所を確�
 
 ### Quint の型検査とシナリオ
 
-Quint 0.35.1 を用意し、リポジトリのルートで実行する。全ファイルを型検査し、状態遷移10件・ページ送り5件・複数案件24件・[課題発見](domain/discovery/discovery.md)3件を試験する。最後のコマンドは [Campaign](domain/autonomy/Campaign.qnt) の最大30遷移を500系列サンプリングする。
+Quint 0.35.1 を用意し、リポジトリのルートで実行する。全ファイルを型検査し、状態遷移16件・ページ送り5件・複数案件24件・[課題発見](domain/discovery/discovery.md)4件を試験する。最後のコマンドは [Campaign](domain/autonomy/Campaign.qnt) の最大30遷移を500系列サンプリングする。
 
 ```sh
 (
@@ -355,8 +355,11 @@ Quint に加えて Java 21、TLA+ tools 1.7.4、`unzip` を用意し、環境変
 
 ### SQLite の履歴再生
 
+通常試験の [A59](src/local/tests/a59.rs) は診断・署名と、受付待ちから観測までの監査を Readiness・Admission・Autonomy で再生する。承認登録に対応する行を欠く履歴では受付前の読取を拒否する。
+
 全探索と同じ環境で、ローカルの SQLite 履歴を [Dispatch](domain/application/Dispatch.md#履歴との接続) に投影する。実行した一件は8状態目に到達し、統合確認を抜いた履歴は到達できないことを要求する。全実行経路について実装との同値性を示す検査ではない。Codex の起動や GitHub への書き込みは発生しない。
 
 ```sh
+cargo test --locked --lib a59_
 cargo test --locked --test replay -- --ignored
 ```

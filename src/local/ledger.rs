@@ -2,7 +2,7 @@ use super::{
     git::Commit,
     profile::{BUDGET, CAP},
 };
-use crate::quint::{V, application::State};
+use crate::quint::application::State;
 use crate::{assessment::observation, contract};
 use anyhow::{Context, Result, ensure};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
@@ -65,6 +65,8 @@ pub struct Ci {
 pub struct Job {
     #[serde(skip)]
     pub application: State,
+    #[serde(skip)]
+    pub interrupted_claim: Option<State>,
     pub phase: Phase,
     pub version: u64,
     pub generation: u64,
@@ -179,7 +181,7 @@ impl Ledger {
 
     pub fn register(&mut self, envelope: &Value, now: u64) -> Result<()> {
         let mut job = Job::default();
-        job.advance("QUEUE", now, false)?;
+        job.advance("QUEUE", now)?;
         let tx = self.db.transaction()?;
         tx.execute(
             "INSERT INTO approval VALUES (1,?)",
@@ -238,33 +240,32 @@ impl Ledger {
                 "LEDGER_GAP"
             );
             if let Some(old) = last {
+                ensure!(
+                    job.operations.len() >= old.operations.len()
+                        && old
+                            .operations
+                            .iter()
+                            .zip(&job.operations)
+                            .all(|(before, after)| {
+                                before.kind == after.kind
+                                    && before.body == after.body
+                                    && before.claimed_at == after.claimed_at
+                            }),
+                    "OPERATION_HISTORY {event}"
+                );
                 job.application = old.application;
+                job.interrupted_claim = old.interrupted_claim;
             }
             let phase = job.phase;
-            self.advance(&mut job, row.get(2)?, &event)?;
+            job.advance(&event, row.get(2)?)?;
             ensure!(job.phase == phase, "APPLICATION_PHASE_MISMATCH {event}");
             last = Some(job);
         }
         last.context("MISSING_QUEUE")
     }
 
-    fn advance(&self, job: &mut Job, now: u64, event: &str) -> Result<()> {
-        let sent_before_crash = job.application.stage == V::from("CLAIMED")
-            && (matches!(event, "CONFIRM" | "DENIED" | "INCIDENT")
-                || (event == "TAKEOVER" && job.pending().is_some()))
-            && {
-                let op = job.operations.last().context("MISSING_CLAIM")?;
-                self.remote.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM sends WHERE kind=? AND body=?)",
-                    params![op.kind, op.body],
-                    |row| row.get::<_, bool>(0),
-                )?
-            };
-        job.advance(event, now, sent_before_crash)
-    }
-
     pub fn record(&self, job: &mut Job, now: u64, event: &str) -> Result<()> {
-        self.advance(job, now, event)?;
+        job.advance(event, now)?;
         if job.phase == Phase::Unknown {
             job.operations
                 .last_mut()

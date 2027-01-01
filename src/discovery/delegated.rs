@@ -51,7 +51,7 @@ struct Reading {
     resolved: bool,
 }
 
-struct Snapshot {
+pub(crate) struct Snapshot {
     at: u64,
     records: BTreeMap<String, Reading>,
     duplicates: usize,
@@ -100,6 +100,21 @@ impl Snapshot {
         ensure!(
             self.at != previous.at || self.records == previous.records,
             "SNAPSHOT_CONFLICT"
+        );
+        Ok(())
+    }
+
+    pub(crate) fn recheck(raw: &Value, expected: &Value) -> Result<Self> {
+        let source = expected["source"].as_str().context("MISSING_SOURCE")?;
+        let current = Self::read(raw, source)?;
+        ensure!(current.canonical(source) == *expected, "SOURCE_CHANGED");
+        Ok(current)
+    }
+
+    pub(crate) fn check_age(&self, now: u64, max_age: u64) -> Result<()> {
+        ensure!(
+            self.at > 0 && now >= self.at && now - self.at < max_age,
+            "STALE_SOURCE"
         );
         Ok(())
     }
@@ -259,10 +274,7 @@ pub(crate) fn collect_with(
     validate_rules(rules)?;
     ensure!(identifier(source), "INVALID_SOURCE");
     let current = Snapshot::read(raw, source)?;
-    ensure!(
-        current.at > 0 && now >= current.at && now - current.at < max_age,
-        "STALE_SOURCE"
-    );
+    current.check_age(now, max_age)?;
     if !previous.is_null() {
         current.follows(&Snapshot::read(previous, source)?)?;
     }

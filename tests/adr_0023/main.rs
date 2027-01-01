@@ -30,10 +30,10 @@ impl Case {
 
 #[rustfmt::skip]
 const CASES: &[Case] = &[
-    Case { config: "domain/factory/MCFactory.cfg", generated: 13906, distinct: 5561,
+    Case { config: "domain/factory/MCFactory.cfg", generated: 13472, distinct: 5561,
         invariants: "TypeOK Complete Once ExactRefs Truthful Capability",
         properties: "Authorized Stable Validity" },
-    Case { config: "domain/factory/FactorySpots.cfg", generated: 7755, distinct: 3216,
+    Case { config: "domain/factory/FactorySpots.cfg", generated: 7631, distinct: 3216,
         invariants: "NoOldPass LostIsUnknown NoSendAfterStop WrongParentBlocked NoStaleEvidence",
         properties: "" },
     Case { config: "domain/factory/MCCertification.cfg", generated: 108943, distinct: 27652,
@@ -45,21 +45,21 @@ const CASES: &[Case] = &[
     Case { config: "domain/admission/MCAdmission.cfg", generated: 7404, distinct: 2455,
         invariants: "AdmissionType QueueAtomic AdmitOnce Exclusive PendingReadable",
         properties: "BoundSignature ValidAdmission DelegatedOrder ScanDeadline JustifiedHold ScanProgress QueueProgress" },
-    Case { config: "domain/autonomy/MCAutonomy.cfg", generated: 3438, distinct: 1304,
+    Case { config: "domain/autonomy/MCAutonomy.cfg", generated: 4329, distinct: 1610,
         invariants: "AutonomyType CostAfterCheck HaltOnMiss OutcomeEvidence NextResponse AlternativeOnly",
         properties: "RepairOnly PendingReadOnly FixedOutcome QueryProgress ObservationProgress" },
-    Case { config: "domain/application/MCDispatch.cfg", generated: 20860, distinct: 2023,
+    Case { config: "domain/application/MCDispatch.cfg", generated: 21778, distinct: 2077,
         invariants: "Bounded Once CurrentProof Version MergeEvidence",
         properties: "Approval Idempotent Trial Decision Order" },
-    Case { config: "domain/application/MCRelease.cfg", generated: 97864, distinct: 9097,
+    Case { config: "domain/application/MCRelease.cfg", generated: 106452, distinct: 9745,
         invariants: "Ordered Applied", properties: "Authorized NoResend" },
-    Case { config: "domain/application/MCApplication.cfg", generated: 43840, distinct: 10394,
+    Case { config: "domain/application/MCApplication.cfg", generated: 61684, distinct: 14387,
         invariants: "BoundApproval CurrentAnswer FrozenCandidate VerifiedHandoff",
         properties: "PinnedTrial Repairable FreshWrite" },
-    Case { config: "src/local/IssueWait.model/MCIssueWait.cfg", generated: 39165, distinct: 11784,
+    Case { config: "src/local/IssueWait.model/MCIssueWait.cfg", generated: 35259, distinct: 11784,
         invariants: "TypeOK Reservation Consistent Available", properties: "Safety" },
-    Case { config: "src/local/IssueWait.model/MCTransactions.cfg", generated: 329, distinct: 137,
-        invariants: "NoLateGrant Snapshot OriginalCause Priority", properties: "" },
+    Case { config: "src/local/IssueWait.model/MCTransactions.cfg", generated: 396, distinct: 168,
+        invariants: "NoLateGrant Snapshot OriginalCause Priority FreshInput", properties: "" },
 ];
 
 fn collect(root: &Path, dir: &Path, files: &mut BTreeSet<PathBuf>) -> Result<()> {
@@ -215,6 +215,17 @@ fn check_tree(root: &Path) -> Result<Vec<PathBuf>> {
         .into_iter()
         .filter(|p| p.extension().is_some_and(|e| e == "qnt"))
         .collect())
+}
+
+#[test]
+fn r03_repair_requires_current_inputs() {
+    use swdf::quint::{Machine, V, factory::State};
+    let initial = State::initial().pop().unwrap();
+    assert_eq!(initial.repair()[0].attempt.json(), 2);
+    for input in ["base", "head", "policy", "profile", "evidence"] {
+        let stale = initial.invalidate(V::from(input)).pop().unwrap();
+        assert!(stale.repair().is_empty(), "{input}");
+    }
 }
 
 #[test]

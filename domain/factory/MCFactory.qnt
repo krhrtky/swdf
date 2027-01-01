@@ -19,8 +19,11 @@ module MCFactory {
   val Complete = (phase == "PUBLISHED" or sends > 0) implies
     (Checks != Set() and Checks.forall(c => passed.get(c) == attempt))
   val Once = sends <= 1
-  temporal Authorized = always(orKeep((next(sends) > sends) implies and {
-    phase == "PUBLISHED", readers != Set(), fresh.contains("policy"),
+  temporal Authorized = always(orKeep(and {
+    (next(attempt) > attempt) implies (fresh == Inputs),
+    (next(sends) > sends) implies and {
+      phase == "PUBLISHED", readers != Set(), fresh.contains("policy"),
+    },
   }, vars))
   val ExactRefs = (remote == "applied") implies
     (Set("base", "head").subseteq(fresh) and sends == 1)

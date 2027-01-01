@@ -28,6 +28,7 @@ module MCIssueWait {
 
   val Consistent = and {
     rejected implies stopped,
+    stopped implies not(enabled(Commit(0))),
     Ids.forall(i => and {
       (State(i) == "COMPLETED") == completed.contains(i),
       (State(i) == "SUSPENDED") == (stopped and not(completed.contains(i))),
@@ -54,7 +55,9 @@ module MCIssueWait {
 
   temporal Safety = always(orKeep(and {
     completed.subseteq(next(completed)),
-    stopped implies and { next(stopped), next(active).subseteq(active), next(merged) implies merged },
+    stopped implies and {
+      next(stopped), next(facts) == facts, next(active).subseteq(active), next(merged) implies merged,
+    },
     (Ids.exists(i => pending.get(i).kind != "unread") and
         (next(facts) != facts or next(active) != active)) implies
       Ids.forall(i => and {

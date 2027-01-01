@@ -38,7 +38,7 @@ module Factory {
 
   // Keep old passes so that reusing one after repair remains observable.
   action Repair = all {
-    phase == "VERIFY", attempt < Limit,
+    phase == "VERIFY", attempt < Limit, fresh == Inputs,
     Checks.exists(c => passed.get(c) != attempt),
     attempt' = attempt + 1,
     phase' = phase, passed' = passed, fresh' = fresh, readers' = readers,

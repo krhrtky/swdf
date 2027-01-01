@@ -50,6 +50,9 @@ fn resolve(s: &State, result: &str) -> Result<State> {
 }
 
 fn phase(s: &State) -> Result<Phase> {
+    if s.stage == V::from("INCIDENT") {
+        return Ok(Phase::Incident);
+    }
     match s.phase.json().as_str() {
         Some("EMPTY") => Ok(Phase::Queued),
         Some("READY") => Ok(Phase::Admitted),
@@ -59,7 +62,6 @@ fn phase(s: &State) -> Result<Phase> {
         Some("HANDED_OFF") => match s.stage.json().as_str() {
             Some("UNKNOWN") => Ok(Phase::Unknown),
             Some("HELD") => Ok(Phase::Held),
-            Some("INCIDENT") => Ok(Phase::Incident),
             Some("CLAIMED" | "FLIGHT")
                 if s.issued.json().as_array().is_some_and(|ops| ops.len() == 4) =>
             {
@@ -76,7 +78,7 @@ fn phase(s: &State) -> Result<Phase> {
             Some("IDLE" | "PREPARED" | "CLAIMED" | "FLIGHT") => Ok(Phase::Publishing),
             _ => bail!("APPLICATION_STAGE"),
         },
-        Some("MERGED" | "OBSERVED" | "UNMET" | "INCONCLUSIVE") => Ok(Phase::Merged),
+        Some("MERGED" | "OBSERVED" | "UNMET" | "INCONCLUSIVE" | "REVIEW") => Ok(Phase::Merged),
         _ => bail!("APPLICATION_PHASE"),
     }
 }
@@ -109,6 +111,19 @@ impl Job {
 
     pub(super) fn guard_transmit(&self) -> Result<State> {
         write(&self.application, "FLIGHT")
+    }
+
+    fn readback(&self, result: &str) -> Result<State> {
+        let s = &self.application;
+        if s.remote == V::from("PENDING") {
+            return resolve(s, result);
+        }
+        // CLAIM と SENT の間の中断では、同じ要求の確定結果を得るまで送信を仮定できない。
+        if let Some(claim) = &self.interrupted_claim {
+            let flight = write(claim, "FLIGHT")?;
+            return resolve(&uncertain(&flight)?, result);
+        }
+        resolve(&self.guard_transmit()?, result)
     }
 
     pub(super) fn prepare_write(&mut self) -> Result<()> {
@@ -179,29 +194,31 @@ impl Job {
     fn observe(&self, at: u64) -> Result<State> {
         let s = &self.application;
         let outcome = self.outcome(at).context("MISSING_OBSERVATION")?;
-        if outcome == Outcome::Suspended && s.live == V::from(true) {
-            return only(s, "Revoke");
-        }
-        if s.phase != V::from("MERGED") {
-            return only(s, "Read");
-        }
         let symbol = match outcome {
             Outcome::Observed => "OBSERVED",
             Outcome::Reevaluate => "UNMET",
             Outcome::NoExpansion | Outcome::Overdue => "INCONCLUSIVE",
-            _ => return only(s, "Read"),
+            Outcome::Review => "REVIEW",
+            Outcome::Suspended
+                if s.phase == V::from("MERGED") || s.phase == V::from("INCONCLUSIVE") =>
+            {
+                "UNMET"
+            }
+            Outcome::Suspended if s.live.truth() => return only(s, "Revoke"),
+            Outcome::Suspended | Outcome::Wait => return only(s, "Read"),
         };
-        select(s, "Observe", |next| next.phase == V::from(symbol))
+        if s.phase == V::from(symbol) {
+            return only(s, "Read");
+        }
+        let observed = select(s, "Observe", |next| next.phase == V::from(symbol))?;
+        if outcome == Outcome::Suspended && observed.live.truth() {
+            return only(&observed, "Revoke");
+        }
+        Ok(observed)
     }
 
-    fn successor(&self, event: &str, at: u64, sent_before_crash: bool) -> Result<State> {
-        let restored;
-        let s = if sent_before_crash {
-            restored = self.guard_transmit()?;
-            &restored
-        } else {
-            &self.application
-        };
+    fn successor(&self, event: &str, at: u64) -> Result<State> {
+        let s = &self.application;
         match event {
             "QUEUE" => match State::initial().as_slice() {
                 [initial] => Ok(initial.clone()),
@@ -228,10 +245,11 @@ impl Job {
             "CLAIM" if s.stage == V::from("IDLE") => write(&write(s, "PREPARED")?, "CLAIMED"),
             "CLAIM" => write(s, "CLAIMED"),
             "SENT" => self.guard_transmit(),
-            "CONFIRM" => resolve(s, "APPLIED"),
-            "DENIED" => resolve(s, "DENIED"),
+            "CONFIRM" => self.readback("APPLIED"),
+            "DENIED" => self.readback("DENIED"),
             "INCIDENT" if s.remote == V::from("PENDING") => resolve(s, "CONFLICT"),
-            "INCIDENT" | "HELD" => self.rejected(),
+            "INCIDENT" => only(s, "DetectConflict"),
+            "HELD" => self.rejected(),
             "UNRESOLVED" if self.stopped.is_some() && s.stage == V::from("CLAIMED") => {
                 self.rejected()
             }
@@ -243,8 +261,8 @@ impl Job {
         }
     }
 
-    pub(super) fn advance(&mut self, event: &str, at: u64, sent_before_crash: bool) -> Result<()> {
-        let next = self.successor(event, at, sent_before_crash)?;
+    pub(super) fn advance(&mut self, event: &str, at: u64) -> Result<()> {
+        let next = self.successor(event, at)?;
         let issued = self
             .operations
             .iter()
@@ -275,11 +293,15 @@ impl Job {
         );
         let projected = phase(&next)?;
         self.phase = match event {
-            "INCIDENT" => Phase::Incident,
             "HELD" if projected == Phase::Queued => Phase::Held,
             _ => projected,
         };
-        self.application = next;
+        let previous = std::mem::replace(&mut self.application, next);
+        if projected != Phase::Unknown {
+            self.interrupted_claim = None;
+        } else if previous.stage == V::from("CLAIMED") && self.application.live.truth() {
+            self.interrupted_claim = Some(previous);
+        }
         Ok(())
     }
 }

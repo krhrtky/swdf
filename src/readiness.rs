@@ -172,6 +172,7 @@ pub struct Facts<'a> {
     pub allowed_files: &'a [&'a str],
     pub head: Option<Head<'a>>,
     pub now: u64,
+    pub next_at: Option<u64>,
     pub findings: &'a [Finding],
     pub profile_checked: bool,
     pub reproduction_checked: bool,
@@ -409,6 +410,12 @@ pub fn diagnose(facts: &Facts<'_>) -> Value {
         "nextAction":{"code":action,"actor":actor,"trigger":trigger,"message":message},
         "diagnostics":diagnostics, "unchecked":unchecked,
     });
+    if let Some(at) = facts
+        .next_at
+        .filter(|_| matches!(trigger, "POLL" | "RELEASE" | "REFRESH"))
+    {
+        result["nextAction"]["nextAt"] = json!(at);
+    }
     if let Some(order) = facts.order.filter(|order| valid_order(order)) {
         result["orderDigest"] = json!(hash(order));
     }
@@ -446,6 +453,7 @@ mod tests {
                 config_matches: true,
             }),
             now: 159,
+            next_at: None,
             findings: &[],
             profile_checked: true,
             reproduction_checked: true,
@@ -528,6 +536,73 @@ mod tests {
         f.order = None;
         assert_eq!(hidden, diagnose(&f));
         assert!(!may_inspect(&f));
+    }
+
+    #[test]
+    fn f14_host_requests_the_signature_then_the_maintainer_reviews_it() {
+        let feature = include_str!("../domain/features/03-admission.feature");
+        let examples = feature
+            .split_once("@F14")
+            .unwrap()
+            .1
+            .split_once("@F15")
+            .unwrap()
+            .0;
+        let rows = examples
+            .lines()
+            .map(str::trim)
+            .filter(|line| line.starts_with('|'));
+        let order = example()["order"].take();
+        let mut f = facts(&order);
+        for (stage, when, actor, label, request, allowed) in [
+            (Stage::Adopted, "署名申請前", "host", "ホスト", true, "可能"),
+            (
+                Stage::SignatureRequested,
+                "署名申請後",
+                "maintainer",
+                "保守者",
+                false,
+                "不可",
+            ),
+        ] {
+            assert!(rows.clone().any(|row| {
+                row.trim_matches('|')
+                    .split('|')
+                    .map(str::trim)
+                    .eq([when, label, allowed])
+            }));
+            f.stage = stage;
+            let result = diagnose(&f);
+            assert_eq!(result, diagnose(&f));
+            assert_eq!(result["stage"], "APPROVAL");
+            assert_eq!(result["nextAction"]["actor"], actor);
+            assert_eq!(result["canRequestApproval"], request);
+        }
+    }
+
+    #[test]
+    fn r38_schedule_belongs_only_to_the_visible_host_action() {
+        let order = example()["order"].take();
+        let mut f = facts(&order);
+        f.stage = Stage::Approved;
+        f.findings = &[Finding::Pending];
+        assert!(diagnose(&f)["nextAction"].get("nextAt").is_none());
+        f.next_at = Some(459);
+        for (reason, action) in &[
+            (Finding::Pending, "RECONCILE"),
+            (Finding::Busy, "WAIT_FOR_SLOT"),
+            (Finding::Unavailable, "FETCH"),
+        ] {
+            f.findings = std::slice::from_ref(reason);
+            let result = diagnose(&f);
+            assert_eq!(result["nextAction"]["code"], *action);
+            assert_eq!(result["nextAction"]["nextAt"], 459);
+        }
+        f.findings = &[Finding::Stopped, Finding::Pending];
+        assert!(diagnose(&f)["nextAction"].get("nextAt").is_none());
+        f.findings = &[Finding::Pending];
+        f.visible = false;
+        assert!(diagnose(&f).get("nextAction").is_none());
     }
 
     #[test]

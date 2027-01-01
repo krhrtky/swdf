@@ -18,7 +18,7 @@ module ReleaseSpec {
   }
 
   val Applied = and {
-    Set("MERGED", "OBSERVED", "UNMET", "INCONCLUSIVE").contains(phase) == (confirmed == Required),
+    Integrated == (confirmed == Required),
     (confirmed == Required) implies (merge.verified and merge.version == attempt),
   }
 
@@ -40,16 +40,21 @@ module ReleaseSpec {
   temporal NoResend = always(orKeep(and {
     (stage == "UNKNOWN") implies and {
       next(issued) == issued, next(sent) == sent,
-      not(Set("APPLIED", "DENIED", "CONFLICT").contains(remote)) implies (next(stage) == stage),
+      not(Set("APPLIED", "DENIED", "CONFLICT").contains(remote)) implies
+        (next(stage) == stage or next(stage) == "INCIDENT"),
     },
     Set("HELD", "INCIDENT").contains(stage) implies and {
       next(stage) == stage, next(issued) == issued, next(sent) == sent, next(confirmed) == confirmed,
     },
-    (next(stage) == "INCIDENT") implies (remote == "CONFLICT" and not(next(live))),
+    (next(stage) == "INCIDENT") implies and {
+      Set("NONE", "CONFLICT").contains(remote), next(remote) == "CONFLICT", not(next(live)),
+      next(issued) == issued, next(sent) == sent, next(confirmed) == confirmed,
+    },
+    (remote == "NONE" and next(remote) == "CONFLICT") implies next(stage) == "INCIDENT",
     (next(stage) == "HELD") implies (remote == "DENIED" or (remote == "NONE" and not(live))),
     (Set("FLIGHT", "UNKNOWN").contains(stage) and not(Set("FLIGHT", "UNKNOWN").contains(next(stage))))
       implies or {
-        remote == "CONFLICT" and next(stage) == "INCIDENT",
+        next(remote) == "CONFLICT" and next(stage) == "INCIDENT",
         remote == "DENIED" and next(stage) == "HELD",
         remote == "APPLIED" and next(stage) == "IDLE" and next(confirmed) == sent,
       },

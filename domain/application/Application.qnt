@@ -206,7 +206,7 @@ module Application {
     Violation,
     { nondet v = Views.oneOf()
       Recheck(v) },
-    all { any { Revoke, Uncertain, Resolve, Record, Stop, Fenced }, keepWork, snapshot' = snapshot },
+    all { any { Revoke, Uncertain, Resolve, Record, Stop, DetectConflict, Fenced }, keepWork, snapshot' = snapshot },
     { nondet outcome = Outcomes.oneOf()
       all { Observe(attempt, outcome), keepNetwork, keepWork, snapshot' = snapshot } },
   }
