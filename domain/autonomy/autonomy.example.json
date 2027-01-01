@@ -1,0 +1,39 @@
+{
+  "mode": "qualification",
+  "repo": 101,
+  "target": "main",
+  "version": 1,
+  "generation": 1,
+  "source": "lab-monitor",
+  "interval_seconds": 1,
+  "max_delay_seconds": 120,
+  "timeout_seconds": 90,
+  "max_age_seconds": 86400,
+  "ttl_seconds": 86400,
+  "observation_seconds": 30,
+  "ci_timeout_seconds": 60,
+  "max_orders": 4,
+  "budget": 60,
+  "profiles": [
+    {
+      "rule": {
+        "id": "list", "goal": "navigation", "priority": 1, "min_samples": 100, "limit": 0,
+        "audience": "一覧を閲覧する人",
+        "hypothesis": "最終ページで次への操作を無効にすると無効遷移がなくなる",
+        "refute": "最終ページから移動できるか、その手前から移動できない"
+      },
+      "api": {"file": "src/pager.ts", "method": "canNext", "behavior": "next"},
+      "initial": {"samples": 100, "failures": 12}
+    },
+    {
+      "rule": {
+        "id": "search", "goal": "navigation", "priority": 1, "min_samples": 100, "limit": 0,
+        "audience": "検索結果を閲覧する人",
+        "hypothesis": "検索結果の末尾を正しく判別すると余分な検索を防げる",
+        "refute": "最終ページを最終と判定しないか、その手前を最終と判定する"
+      },
+      "api": {"file": "src/search.ts", "method": "isLastResultPage", "behavior": "last"},
+      "initial": {"samples": 100, "failures": 5}
+    }
+  ]
+}

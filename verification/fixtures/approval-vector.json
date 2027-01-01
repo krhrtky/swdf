@@ -1,0 +1,147 @@
+{
+  "testPublicKey": "DhM08XQUdW9g2rSE0P++BbV6N7WnuW3h0HeqAuZul/4=",
+  "dataDigest": "dd2925c56ab0fbf4c23576750fc7776bb49e335938a5b9fd503ee2922d5c266c",
+  "envelope": {
+    "data": {
+      "type": "approval",
+      "order": {
+        "v": 1,
+        "repo": 101,
+        "workId": "SIGN-01",
+        "target": "main",
+        "base": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "problem": "一覧の最終ページで「次へ」が有効。B の (page,total)=(2,2) で true を再現。",
+        "goal": "署名形式の照合教材。指定した6組で次ページの有無を判定する。",
+        "nonGoals": "元の入力ガードと公開シグネチャを維持する。未列挙の組に期待値を設けない。",
+        "files": [
+          "src/pager.ts"
+        ],
+        "criteria": [
+          {
+            "id": "AC-1",
+            "given": "有効な最終ページ",
+            "when": "canNext(page,total) を呼ぶ",
+            "then": "false を返す"
+          },
+          {
+            "id": "AC-2",
+            "given": "有効な最終ページより前のページ",
+            "when": "canNext(page,total) を呼ぶ",
+            "then": "true を返す"
+          }
+        ]
+      },
+      "plan": {
+        "qualification": {
+          "changeClass": "navigation",
+          "generation": 3,
+          "configDigest": "0606060606060606060606060606060606060606060606060606060606060606",
+          "issuedAt": 1800000000,
+          "expiresAt": 1800003600,
+          "maxGap": 120,
+          "schedule": [
+            {
+              "id": "slot-1",
+              "start": 1800000300,
+              "deadline": 1800000600
+            },
+            {
+              "id": "slot-2",
+              "start": 1800001800,
+              "deadline": 1800002100
+            }
+          ]
+        },
+        "epoch": 7,
+        "inputs": {
+          "spec": "08edc89c78e0c1a2349fef341ff8cafaacd60680b470d1b8f41abdcb672f80e3",
+          "tests": "c0c1c9b297b5f9596a0d4df0f60390495ab4a6199b71fa927920c9a0cabe1e47",
+          "verifier": "5941dc05e327187ff37fd1aace547ef2e6f256d6e6a3a6b759b66f1cd6b717ee",
+          "dependencies": "3193ca96deb6df94aee6c19a400fef03b55740a8d390cf971c28274ef0b33a09",
+          "environment": "b96a003af323cb25ece30c1f14fea5c6b48fdc6468875b55b8f4763f1e3d3e3b"
+        },
+        "mutations": {
+          "bad-boundary": {
+            "suite": "private-AC-1",
+            "caseId": "last-twenty"
+          },
+          "always-off": {
+            "suite": "private-AC-2",
+            "caseId": "penultimate"
+          }
+        },
+        "orderDigest": "cb591a23244dad4eb13d94e0f807e0a5a16f796780297988c6187d9f93706b30",
+        "profileDigest": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "policyDigest": "4de740b841fb80da03e20e05c56808b5e930e6c7efb362680aff594c8eac42af",
+        "allow": [
+          "src/pager.ts"
+        ],
+        "app": 42,
+        "tests": {
+          "static": [
+            "type",
+            "lint",
+            "scope",
+            "build"
+          ],
+          "regression": [
+            "first-page",
+            "prev",
+            "out-of-range"
+          ],
+          "runtime": [
+            "last-disabled",
+            "forward-enabled"
+          ],
+          "control": [
+            "red-before",
+            "bad-boundary",
+            "always-off",
+            "good-reference"
+          ],
+          "public-AC-1": [
+            "last-two"
+          ],
+          "private-AC-1": [
+            "single",
+            "last-twenty"
+          ],
+          "public-AC-2": [
+            "first-of-two"
+          ],
+          "private-AC-2": [
+            "penultimate",
+            "middle"
+          ]
+        }
+      },
+      "mode": "local",
+      "owner": "fixture-owner",
+      "expiresAt": 1800001200,
+      "lists": {
+        "spec": {
+          "fixture": "e95791019eb0c8482a3fc96ca6682f1852b74a76dabeca8b6930e60e8712058c"
+        },
+        "tests": {
+          "2": "b85d38dc71a8027700bebd3c30d39424852cf532883d88f0a0d992d3bf0eba9b",
+          "10": "406bfb5c4dcf34d021d9351763f700e7d93791220726c7645a829d13b8e1c6d9",
+          "01": "49e9fcfb5617aad332d56d58ffd0c7020d29ec1d0d0a03b7d7c47f268820acf3"
+        },
+        "verifier": {
+          "fixture": "21ec31b3140e223fc25bdac6de13863b41009fa92299b5895b185a2ea9f4f77a"
+        },
+        "dependencies": {
+          "fixture": "6b1581d03f1755927f60f23f7b4de1e2726498bd86cda90e2afec1e9e0f78c30"
+        },
+        "environment": {
+          "fixture": "77c14283c58bbf3de1ec75e1c4d5544522fe0438c0869f4ffd6a7ef091da4838"
+        }
+      },
+      "revision": "d4a057bb0019067f3ffab88f1b835c949df570e7f75e717c784bc3f1d4766895",
+      "previous": null,
+      "ticket": "SOURCE-1",
+      "start": "onApproval"
+    },
+    "signature": "4KnbRUqYY6BvV6Z8vBWGVpkaF3/V4aboJWwL8mH37d4oPnqWDEqop+2G2p2YumJeOV4leBD2fiTH2eeXYOMeAw=="
+  }
+}

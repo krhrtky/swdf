@@ -1,321 +1,303 @@
-# SWDF — 承認された変更を検証し、GitHub PR をマージする工場
+# SWDF — Rust で動かす Software Factory
 
-SWDF は、観測した課題から一件を選び、修正・検証・PR・マージを経て、反映後の効果を確かめる。既定で [Rust リポジトリの開発と保守](#rust-リポジトリを保守する)を扱う。SWDF 自身にも同じワーカーを使う。
+[設計との差と対応範囲](domain/autonomy/autonomy.md#設計と実装の差) ・ [設定例](domain/autonomy/autonomy.example.json) ・ [設計判断](docs/adr/0015-autonomous-host.md)
 
-TypeScript の開発を委任するには Cargo の `typescript` 機能を有効にする。[ローカルの模擬試験](#ローカルで自律運転を試す)で二件の修正と残件確認を試せる。実運用は[保護されたホスト](docs/operation.md)での個別承認が既定で、[事前委任](docs/autonomy.md)には署名が必要になる。`mode=auto` の指定だけでは起動しない。
+## 複数案件を自律運転する
 
-[本体](src/lib.rs)は外部連携を含めて Rust で実装している。ビルド、ローカルの模擬実行、通常の CI に Node.js と npm は不要。TypeScript の `qualification` と `auto` では[静的検査用イメージ](docs/candidate.md)に Node.js と TypeScript 5.9.3 を用意する。
-
-## 開発環境と変更中の検査
-
-[mise](https://mise.jdx.dev/installing-mise.html)、Git、C コンパイラ、リンカーを用意する。[mise.toml](mise.toml) を確認し、初回はリポジトリのルートで次を実行する。CI も同じファイルから Rust 1.97.1、Python 3.11.18、Temurin 21.0.13.1、Quint 0.35.1、Apalache 0.62.4、TLA+ tools 1.7.4 を導入する。
-
-```sh
-mise trust mise.toml
-mise install
-mise run spec
-```
-
-| タイミング | コマンド | 検査範囲 |
-|---|---|---|
-| モデルを編集したら | `mise run quick` | Quint 5モデルの型検査、送信・失効・受付の10シナリオ、主・認定モデルの正常系と障害系各100回のシミュレーションと到達判定 |
-| 実装前 | `mise run spec` | `quick` に加えて独立仕様の G01〜G55・Q01〜Q13 と自律選定・観測の判定例を検査し、TLC で7設定を全探索 |
-| 仕様を確定する前 | `mise exec -- ./spec/verify.sh` | 一時コピーで全探索・成立例の反例検査・変異試験を実行し、検査対象のハッシュを照合 |
-| 実装中 | `mise run check` | 上記に加えて本体にも同じ68件を適用し、書式と Clippy を検査 |
-| 保存するたび | `mise run watch` | 起動時と保存後に `check` を実行。検査中の変更は終了後に再検査。Ctrl+C で停止 |
-| マージ前 | `mise run verify` | CI と同じ全検証。変異、履歴再生、検査対象のハッシュ照合を含む |
-
-`quick` は [通常の遷移で到達すべき状態](spec/acceptance.md#quick-で必須とする到達状態) を検査する。正常系は全100回でマージと4操作の照会が完了し、障害系は失効・応答喪失・未達・拒否などの指定状態にそれぞれ1回以上到達する必要がある。到達数はモデルと環境ごとに表示する。
-
-モデルの正本は [Quint](spec/Factory.model) の `.qnt` ファイル。全探索では `quint compile --target=tlaplus` が生成した TLA+ を使う。5モデルの生成物を実装の履歴再生にも使う。変換は一時ディレクトリで行う。[ADR 0004](docs/adr/0004-quint.md) に検査の分担と移行の判断基準を記載した。
-
-仕様を変えるときは、先に [契約の判定例](spec/contract_cases.rs)・[認定の判定例](spec/qualification_cases.rs) や [Quint の性質](spec/Factory.model/MCFactory.qnt)・[送信・失効・受付のテスト](spec/Factory.model/Scenarios.qnt) に期待結果を加える。`spec` で仕様の整合性を確認し、`check` で本体の不一致を再現してから実装を直す。個別の Rust テストは `mise exec -- cargo test --locked --features typescript -p swdf a13` のように絞り込める。
-
-`watch` は初回に watchexec 2.10.0 を取り込む。Git フックの登録は不要。変更中の検査は Cargo のビルド成果物を再利用する。別の作業ツリーで作った実行ファイルの再利用を避けるため、`CARGO_TARGET_DIR` はツリーごとに分ける。[全検証](#検証を実行する)は毎回新しいディレクトリでビルドする。
-
-## ビルドと判定
-
-mise をシェルで有効にしていない場合は、以下の `cargo` コマンドの前に `mise exec --` を付ける。既定のビルドには SQLite を組み込む。TypeScript の解析と実行に使う Oxc と QuickJS は `--features typescript` を指定すると加わる。
+Rust 1.87.0、Git、Node.js 26 を使う。`auto-init` は空のローカルディレクトリに、試験用の署名付き委任、監視元、共有 Git リポジトリを用意する。`auto` は対象を観測し、案件を選んで承認・実装・検証・模擬公開・統合後の観測まで進める。既定の設定では外部の資格を使わない。
 
 ```sh
 cargo build --locked
-./target/debug/swdf worker --capabilities
-./target/debug/swdf gate < spec/example.json
+lab=$(mktemp -d)
+target/debug/swdf auto-init "$lab"
+target/debug/swdf auto "$lab" 3
+target/debug/swdf auto-status "$lab"
+git --git-dir="$lab/product.git" log --oneline --parents --first-parent main
 ```
 
-`worker --capabilities` は既定で `{"default":"rust","languages":["rust"]}` を返す。`gate` の仕様例の出力は `"ALLOW_INTENT"`。このコマンドは観測済みのスナップショットを評価するだけで、送信権の発行も通信も行わない。`cargo run --locked -- order` は標準入力に依頼単体の UTF-8 JSON を受け取り、受理できる形式なら整形した JSON を返す。
+| 巡回 | 期待する結果 | 累計予約 | 累計支出 |
+|---|---|---:|---:|
+| 1 | 影響12件の `list` を統合し `OBSERVED` | 15 | 5 |
+| 2 | 1件目のマージを基点に、影響5件の `search` を統合し `OBSERVED` | 30 | 10 |
+| 3 | 2件とも処理済みで `IDLE`。追加送信なし | 30 | 10 |
 
-## ワーカーのプロファイルを選ぶ
+`orders[0].job.merge.head` と `orders[1].job.base` は一致する。各 `mockSends` は `createRef, createPR, publishStatus, merge` の順で各1回。再起動は同じディレクトリを指定する。回数を省略した `target/debug/swdf auto "$lab"` は `IDLE` でも定期巡回を続ける。新しい測定値は [monitor.json の契約](domain/autonomy/autonomy.md#入力と正解) に沿って配信する。
 
-`worker --profile FILE` に対象の JSON を渡す。Rust と TypeScript で[順位付け・選定・台帳に基づく実行・観測判定](src/autonomy/product.rs)と[割当・予約・承認後の受付・精算](src/autonomy/delegation.rs)を共有する。[ADR 0011](docs/adr/0011-rust-delegation.md) に権限の違いを記す。
-
-| 対象 | 起動方法と権限 |
+| 運用操作 | コマンド |
 |---|---|
-| [Rust の開発・保守](#rust-リポジトリを保守する) | `worker --profile examples/rust/swdf.json` で探索。`--apply BASE` で指定した SHA に対し最大一件、一試行の開発を委任する |
-| [TypeScript のローカル試験](#ローカルで自律運転を試す) | `typescript` 機能を有効にして `worker --profile examples/typescript/local.json` で A39 を3巡。外部への書き込みなし |
-| [TypeScript の実運用](docs/autonomy.md#実運用のプロファイル) | 保護されたホストが署名済みの委任を照合し、`Worker::tick_profile` で一巡する。機能を有効にしても CLI 単体では `HOST_REQUIRED` で停止 |
+| 初期設定を選ぶ | `swdf auto-init DIR CONFIG`。ファイル、関数、優先度、目標、監視条件を指定。ページ送りのほか在庫警告 `threshold-5` などが使える |
+| 巡回・停止を監視する | 別プロセスで `swdf auto-monitor DIR --watch`。`--watch` を省くと1回だけ検査 |
+| 委任を取り消す | `swdf auto-stop DIR`。停止理由を保存し、新規の選定・送信を停止する |
+| 応答喪失後に照会する | `swdf auto-reconcile DIR`。消費した操作を再送せず、対象の結果だけを照会する |
 
-TypeScript のプロファイルは機能が無効なら `TYPESCRIPT_DISABLED` で停止する。`--apply` は Rust のプロファイル専用。`--self` は従来の CLI 診断用、`--plan` は個別の変更計画をローカルで検証する補助手順である。
+[在庫警告と検索の設定例](domain/autonomy/autonomy.md#在庫警告と検索を同じ対象で試す) では、1件目の初回候補にだけ欠陥を入れ、再試行時の判定と費用まで確認できる。
 
-## 別の端末でワーカーを見る
+ローカルの `qualification` 専用。承認範囲は登録済みの2引数 TypeScript 関数と比較式に限る。Git と Node.js の実行、SQLite での台帳管理は実物を使う。モデル回答、PR の公開とマージ、課金、CI と運用者の権限分離は模擬する。試験用委任から [実案件 PAGER-17-R2](verification/fixtures/pager-revision.json) の再承認は発行しない。
 
-Unix では `--record` を先頭に付けると、ワーカーの実行を記録できる。例えばリポジトリのルートで次を実行する。
+### 開発リポジトリごとにインスタンスを分ける
 
-```sh
-./target/debug/swdf --record worker --self
-```
+**1つの状態ディレクトリにつき開発対象は1リポジトリ。** 設定の最上位に `"repository": "owner/repo"` を指定する。すべての規則が同じリポジトリのソースと Issue を使う。アプリごとに DIR と `auto` プロセスを分けることで、予算、台帳、停止を独立して管理できる。
 
-同じユーザー、同じ起動ディレクトリの別の端末で `./target/debug/swdf tui` を開く。実行中でも終了後でも閲覧できる。特定の記録を開くには `swdf tui <実行ID>` に小文字の16進数32桁を渡す。
+- `auto-init` は GitHub.com の `main` を `DIR/product.git` に取得し、リポジトリの数値 ID、ノード ID、コミット SHA を委任に固定する。実リポジトリでは試験用の数値 `repo` を設定例から削除する。残す場合は GitHub の数値 ID と一致する必要がある。
+- `auto-status DIR` の `development` で開発対象と初期 SHA を確認できる。`auto` は巡回時と操作前にリモートを再確認する。GitHub の `main` が動いたら新しい委任が必要になる。対象ファイルの欠落は `sourceChecks` に `SOURCE_MISSING`、登録した元の内容との違いは `SOURCE_MISMATCH` と表示する。いずれも該当規則は見送る。
+- 同じ HOME で同一リポジトリに有効な登録は1つ。登録は `~/.local/state/swdf/instances/` に保存する。再起動には同じ DIR を使う。別の DIR へ移す場合は `swdf auto-stop DIR` で登録を解放する。期限到達後も引き継げる。別ホスト・別 HOME 間の重複は防止しない。
+- 旧設定はアプリごとに分割して新しい DIR で初期化する。`issue.repository` と `report_repository` は開発先と同名の場合のみ指定可能。オフライン試験の数値 `repo` だけの設定からは GitHub を操作できない。[要件と受入条件](domain/autonomy/autonomy.md#インスタンスと開発対象) ・ [設計判断](docs/adr/0020-single-repository.md)
 
-- `Tab` で領域を移動し、`↑` `↓` で選択する。`Enter` で実行を切り替えるか詳細を開く。`f` で末尾の追従に戻る。`q` または `Ctrl+C` で画面だけを閉じる。
-- `--self` では対照確認・引数検査・入力検査の結果を追える。`--record worker --profile examples/rust/swdf.json` では探索の工程や直接起動した子の PID・役割・終了結果を確認できる。委任時には CI 待ちとマージの確認も表示する。
-- 記録先は `$HOME/.local/state/swdf/watch/<起動ディレクトリのSHA-256>/<実行ID>.jsonl`。引数や環境変数、コマンドの入出力は保存しない。記録は1実行あたり最大16 MiB で、不要になった終了済みのファイルは手動で削除できる。
-- 保存先の権限に問題がある場合もワーカーは実行を続ける。記録が途切れたら、結果はワーカーの出力や台帳、GitHub で確認する。[観測範囲と制約](docs/adr/0008-worker-watch.md)を参照。
+### GitHub Issue を直接読んで着手と継続を判断する
 
-## Rust リポジトリを保守する
+`profiles[].issue.number` を指定すると、`auto` が開発リポジトリから状態・本文・未解決の依存件数を取得する。別の `watch` プロセスや `monitor.json` への転記は不要。GitHub への書き込みは既定で無効。
 
-`worker --profile` は、指定した Cargo パッケージの実行結果と Clippy の診断から一件を選ぶ。SWDF 自身も他の Rust プロジェクトと同じ手順で [JSON プロファイル](examples/rust/swdf.json)を渡す。
+[Issue 本文の記入例](domain/autonomy/autonomy.md#issue-本文の判定) に沿って、目的、対象ファイルと関数、再現手順、真偽両方の入出力例を記載する。本文だけで実行範囲や権限は増えない。
 
-**信頼できる基点とプロファイルを選ぶ。** 探索だけでも対象の Rust コードをホスト上でビルド・実行する。Unix 環境で Git、Clippy とオフラインでビルドできる依存一式を用意し、変更のない作業ツリーのルートから実行する。
-
-### 改善箇所を探す
-
-SWDF での実行例を示す。ローカルの `HEAD` を一時ディレクトリにクローンし、Cargo をオフラインで使う。探索時は Codex を呼び出さず、GitHub に書き込まない。
+次は一覧のプロファイルだけを残し、このリポジトリの[検証用 Issue #13](https://github.com/krhrtky/swdf/issues/13) を1巡確認する例。未担当の Open 状態で受入条件が欠けていれば、`issues.list.readiness.decision` は `BLOCKED` となり、予約は0件になる。ソースと Issue を読み取れる資格を環境変数 `SWDF_GITHUB_TOKEN` に設定し、`curl` と `jq` を用意する。
 
 ```sh
-mise exec -- cargo run --locked --offline -- worker --profile examples/rust/swdf.json
+cargo build --locked
+run=$(mktemp -d)
+jq 'del(.repo) | .repository = "krhrtky/swdf" |
+    .profiles = .profiles[:1] | .interval_seconds = 60 |
+    .profiles[0].issue = {"number":13}' \
+    domain/autonomy/autonomy.example.json > "$run/config.json"
+target/debug/swdf auto-init "$run/state" "$run/config.json"
+target/debug/swdf auto "$run/state" 1
+target/debug/swdf auto-status "$run/state" | jq '{development,decision,reason,issueStates,issueReads,issues,lastIssueCheck,sourceChecks,excluded,count}'
 ```
 
-[探索処理](src/autonomy/development/repository.rs)は、[受入例](src/autonomy/development/acceptance.rs)の期待値と異なる出力を優先する。次に、許可ファイル内の一か所を置換できる Clippy の診断を比較する。SWDF の設定例では `worker --capabilities` を実行し、`/default` と `/languages` が保たれることを確認する。さらに Rust ソースを指定した依頼を `order` に渡し、対象・ファイル・受入条件を照合する。
+- 検証を終えるときは `target/debug/swdf auto-stop "$run/state"` で登録を解放する。
+- 回数の `1` を省くと常駐する。着手前のクローズは `RESOLVED`、担当ありは `ALREADY_ASSIGNED`。適格な候補がない間は `IDLE`、取得できない間は `HELD` で次の巡回を待つ。
+- `issues.list.readiness` の `decision` が `READY` なら既存の検査に進む。情報不足や依存未了は `BLOCKED`、委任内容との矛盾や追加権限の要求は `ESCALATE` になる。`reasons` と `missing` を確認し、着手前なら、修正後にその Issue の確認時刻を迎えた巡回で再評価される。
+- 着手後は選定時の `issues` と再取得した `lastIssueCheck.issue` を比較する。クローズ、担当の追加、本文の不備、依存の追加、版の変化、取得失敗で `SUSPENDED` となり、再起動しても新しい送信を止める。[判定条件と確認方法](domain/autonomy/autonomy.md#github-issue-による着手と継続の判定)
 
-| 出力 | 読み方 |
+### SWDF 内で Issue ごとの待機状態を確認する
+
+`auto` は実行できない Issue の判定と次回確認時刻を `DIR/factory.db` に保存する。同じ DIR で再起動すると待機を引き継ぐ。待機のために GitHub のラベル、担当者、Open・Closed を変更する必要はない。
+
+```sh
+target/debug/swdf auto-status "$run/state" |
+  jq '{issue: .issueStates["13"], wait: .issueWaits.list, issueReads, next}'
+```
+
+| `issueStates["13"].state` | 次に確認すること |
 |---|---|
-| `result` | `SELECT` なら `selected` が今回の候補。適格な候補がなければ `IDLE`。計測できなければエラーで停止 |
-| `base`、`profile` | 探索したコミット SHA と、読み込んだプロファイルのダイジェスト |
-| `before.goals` | 受入例ごとの実測値 `actual`、期待値 `expected`、一致の有無 `met` |
-| `before.sites`、`before.profile.counters` | 同じ順序で参照箇所と実測値を記録。`some` は既に値があった回数、`fallback` は既定値を評価した回数 |
-| `before.candidates` | `reason` が `PROPOSE` の候補を順位付けする。`rationale` は提案または保留の理由。セミコロンの位置や数値の桁区切りなど表記だけの変更は除外する |
-| `before.ranking` | 未達の受入例を先に選ぶ。Clippy の候補では省ける評価回数が多いものを優先する。同順位なら候補 ID の昇順 |
+| `UNREAD` | 初回取得の前。取得できない場合は `reason` を確認 |
+| `WAITING_FOR_UPDATE` | `issues.list.readiness` の不足事項、担当、Open・Closed を確認 |
+| `WAITING_FOR_DEPENDENCIES` | GitHub の未解決依存件数、または本文の「依存関係」を確認 |
+| `WAITING_FOR_SOURCE` | 本文は適格。対象ファイルと登録した元のコードを `sourceChecks` で確認 |
+| `READY`、`IN_PROGRESS`、`COMPLETED` | Issue の条件充足、作業中、処理済み |
+| `SUSPENDED` | インスタンスの停止理由を `reason` で確認 |
 
-[JSON 参照の計測](src/autonomy/development/profile.rs)では、指定した入力で既定値の評価が何回減ったかを実測する。ほかの Clippy 修正では対象の静的診断が一件減ったことと、指定した出力が保たれたことを確認する。どちらも実運用の処理時間の短縮を保証しない。
+クローズ済み・担当ありの Issue は、未解決依存があっても `WAITING_FOR_UPDATE` と表示する。未担当の Open になった時点で依存が残っていれば、再確認時に `WAITING_FOR_DEPENDENCIES` に変わる。[全状態の優先順位と復旧条件](domain/autonomy/autonomy.md#issue-の確定と表示順)
 
-### 他の Rust リポジトリで使う
+確認間隔の既定値は60秒。本文、状態、担当者数、未解決依存件数に変更がなければ120秒、240秒と倍増し、最大1時間になる。変更を検知しても条件を満たさない場合は初期値に戻る。設定の最上位で `issue_retry_seconds` と `issue_retry_max_seconds` を指定できる。
 
-ビルド済みの `swdf` を使い、対象リポジトリのルートで `swdf worker --profile <プロファイルのパス>` を実行する。[設定例](examples/rust/swdf.json)の各項目を対象に合わせる。[設定の検査](src/autonomy/development/config.rs)も参照。
+`nextCheckAt` は再確認できる最初の時刻（Unix 秒）。検知はこの時刻以降の新規選定時になる。全件待機中は最も早い再確認時刻まで巡回を休み、他の候補があれば通常の巡回を続ける。`issueReads` は最新の確定済み選定で実際に読み取った規則 ID の一覧。作業中の Issue は引き続き操作前に確認する。[要件と受入条件](domain/autonomy/autonomy.md#issue-ごとの待機と再確認) ・ [設計判断](docs/adr/0021-issue-wait.md)
 
-| 項目 | 指定内容 |
+### Issue の起票者に保留理由を知らせる
+
+`auto-status` の `guidance` に、保留・要確認の理由、修正方法、再確認を待てばよいか新しい委任が必要かを規則別に表示する。例えば上の実行例では `target/debug/swdf auto-status "$run/state" | jq -r '.guidance.list'` で確認できる。
+
+通知を保留したときは `last.github.error` を確認する。選定後に巡回が中断しても、同じ DIR から再開すれば元の通知結果を復元する。復旧時に読み取りも失敗した場合は `last.recheckError` に表示する。取消しが先に確定した場合は新しい投稿を行わない。送信権の確定後に取り消した場合は、取得済みの1回が届く可能性がある。
+
+**報告先はインスタンスの開発リポジトリに固定される。** 書き込みを有効にした規則では実際に GitHub に投稿する。
+
+| `profiles[].github_write` | 動作 |
 |---|---|
-| `kind` | `"rust"`。従来の Rust 設定では省略可 |
-| `package`、`binary` | Cargo のパッケージ名と、計測時に実行するバイナリ名 |
-| `files` | 変更を許可する `src/` 配下の既存 `.rs` ファイルをリポジトリ相対パスで一つずつ列挙。重複、シンボリックリンク、`tests/` 配下、`tests.rs`、`*_tests.rs` は許可しない |
-| `workloads` | 実行例を1〜16件。各例に引数配列 `args` と比較対象の JSON Pointer 配列 `fields` を指定。任意の文字列 `stdin` を標準入力として各例で `binary` を実行 |
-| `goals` | 任意の受入例を最大16件。`file` は `files` 内の既存ファイルを指定する |
-| `lazyJsonLookups` | 省略時は `false`。`true` にすると、型が `serde_json::Value` と確認できる既定値の参照を遅延させる修正も候補に加える |
-| `github` | `repo` に `owner/repository`、`id` に数値のリポジトリ ID、`branch` に依頼の `target` と同じ形式の既定ブランチ（英数字で始まる英数字・`_`・`-` の1〜64文字、`HEAD` を除く）、`workflow` に数値のワークフロー ID、`path` に `.github/workflows/` 配下のファイルのパス、`job` に検査ジョブ名を指定 |
+| 省略 | 投稿は行わない。`issue` があれば読み取りと判定だけを行う |
+| `"comment"` | `issue.number` で指定した既存 Issue に保留理由と修正方法を返信する |
+| `"create_and_comment"` | `issue` を省く。監視値が目標未達で再現・選定の条件を満たすと検証用 Issue を作成する。次の巡回からその Issue を取得して判定・通知する。初期監視値も判定対象になる |
 
-`workloads` は修正後も維持する対照である。`fields` が空なら空でない標準出力全体をバイト単位で比較する。JSON Pointer を指定した場合は全項目が存在し、各値が `null` でないことを求める。各実行例は正常終了し、計測用の出力を除き標準エラーが空でなければならない。
-
-### 期待する動作を指定する
-
-例えば、ページ番号と最終ページを引数にとる Rust 製の CLI で、最終ページに次のページがないことを検査するには、プロファイルに次の `goals` を加える。`workloads` には維持したい動作を指定し、変更したい出力は比較対象から外す。
-
-```json
-{
-  "goals": [
-    {
-      "id": "last-page",
-      "file": "src/main.rs",
-      "title": "最終ページで次のページを案内しない",
-      "args": ["2", "2"],
-      "stdin": "",
-      "pointer": "/hasNext",
-      "expected": false
-    }
-  ]
-}
-```
-
-`id` と `args`・`stdin`・`pointer` の組をそれぞれ一意にする。`args` と `stdin` は省略時に空になる。`binary` の標準出力を JSON として読み、`pointer` の値を `expected` と比較する。空の `pointer` は JSON 全体を表す。実行失敗、標準エラーへの出力、JSON の解析失敗、指定項目の欠落は計測エラーとして停止する。
-
-受入例の修正対象は、ファイル直下に定義した、整数または `bool` を引数と戻り値に使う関数である。本体が一つの式で、置換前後の式が各512バイト以内であることを求める。引数、整数・真偽値、括弧、比較、論理演算、加減乗算を使える。関数呼び出しや代入は許可しない。
-
-### 保守 PR 一件の公開とマージを許可する
-
-**`--apply` を指定すると実際に GitHub へ書き込む。** [適用条件と制約](docs/adr/0011-rust-delegation.md)を確認し、手元の `HEAD` と対象ブランチの先端が一致し、並行更新がない状態で実行する。SWDF の例では `krhrtky/swdf` の `main` が対象になる。
+次の例は、ストアの既存 Issue に返信する設定と、検索アプリに新しく起票する設定を別々に作る。投稿は行わない。
 
 ```sh
-mise exec -- cargo run --locked --offline -- worker --profile examples/rust/swdf.json --apply "$(git rev-parse HEAD)"
+apps=$(mktemp -d)
+jq 'del(.repo) | .repository = "example/store" | .profiles = [.profiles[0]] |
+    .profiles[0] += {"github_write":"comment","issue":{"number":42}}' \
+    domain/autonomy/autonomy.example.json > "$apps/store.json"
+jq 'del(.repo) | .repository = "example/search" | .profiles = [.profiles[1]] |
+    .profiles[0].github_write = "create_and_comment"' \
+    domain/autonomy/autonomy.example.json > "$apps/search.json"
 ```
 
-指定した基点で再び探索し、一位の候補を一件だけ修正する。受入例が未達なら、Codex が指定した既存ファイル内の純粋な式の置換を提案する。対象の実測値が期待値と一致し、ほかの受入例の実測値・診断・対照が変わらないことを検査する。Clippy の `MachineApplicable` は置換案を直接適用し、`clippy::or_fun_call` は副作用のない JSON 参照の遅延に限り Codex の回答と Clippy の提案の一致を求める。
+運転するときは `auto-init` と `auto` に読取用 `SWDF_GITHUB_TOKEN` を渡す。投稿を許可する `auto` には、対象アプリの Issues への書込権限を持つ `SWDF_GITHUB_WRITE_TOKEN` も渡す。アプリごとにアクセス範囲を絞った資格を使う。資格は設定ファイルに書かない。
 
-候補を再計測し、対象パッケージで `cargo check --all-targets`、`cargo clippy --all-targets`、`cargo test` を通過したら PR を公開する。候補ブランチの `push` と `pull_request` の両方で CI の成功を確認する。仮マージと実際のマージの親・ツリーをそれぞれ照合し、反映版の再計測が候補と一致すると `OBSERVED` を返す。`next` は残った候補の一位で、候補がなければ `null`。一回の適用で次の PR は作成しない。
+`auto-status` の `github[]` に投稿先、リポジトリ ID、投稿結果を表示し、`last.github.error` に直近の投稿エラーを表示する。同じ本文と診断には繰り返しコメントしない。メールやアプリへの配信は起票者の GitHub 通知設定に依存する。[判定条件・再送と復旧](domain/autonomy/autonomy.md#github-への自動起票とコメント)
 
-`target/swdf-worker/` が Git の無視対象ならその中に、対象外なら `git rev-parse --git-path swdf-worker` の下に、基点ごとの記録 `<base>.jsonl` と台帳 `ledger.sqlite` を残す。送信結果が不明なら `RECONCILE` で停止する。再送せず、記録を残したまま GitHub と照合する。反映後の再計測値が候補と異なる場合は `REEVALUATE`、計測不能または期限外なら `UNVERIFIED` を記録する。マージ確認後の観測期限は1時間である。中断して結果が残らなかった場合は、適用を繰り返さず台帳と反映版を確認する。
+## SWDF 本体の保守差分を検証して監視する
 
-### 計画を指定して候補の型判定を修正する
+`swdf maintenance-watch SOURCE DIR BASE SHA256` は保守者が指定した差分を1回だけ適用し、検証後も常駐する。[保守用の実行範囲](docs/adr/0008-worker-watch.md#保守差分の検証)に従い、`auto` の委任や `scan` の推薦からは起動しない。
 
-Unix のリポジトリ直下で [型判定の計画](docs/candidate-type-plan.md) を `--plan` に渡す。現在扱えるのは `candidate-type-v1` の1件で、対象は `src/candidate.rs` と `tests/candidate.rs`。計画モードから GitHub への書き込みは行わない。
+- `SOURCE` は信頼するローカル Git リポジトリ、`BASE` はそのコミットの40桁の ID。`DIR` はリポジトリ外の新しい専用ディレクトリ。確認済みの Git 差分を `DIR/change.patch` に置き、ファイルの SHA-256 を小文字16進で渡す。
+- `DIR/checkout` に複製し、リモートを削除してから指定コミットに差分を適用する。`cargo test --locked --offline` の出力は `DIR/test.log` に残る。テストは実行ユーザーの権限で動くため、ソースと差分の両方を事前に確認する。
+- `DIR/status.json` の `VERIFIED` はテスト合格と候補の一致を示す。以後30秒ごとにコミット、ステージしたツリー、作業ツリーの変更と未追跡ファイル（Git の除外対象を除く）を確認し、確認時刻 `at` を更新する。変更を検出すると `FAILED` で終了する。
+- 監視を終えるには `DIR/stop` を作成する。実行中のテストは終了まで待つ。次の差分には新しい `DIR` を使う。元の作業ツリーへの適用、コミット、プッシュは行わない。
 
-```sh
-plan=docs/candidate-type-plan.md
-base=$(git rev-parse HEAD)
-mise exec -- cargo build --locked --offline
-mise exec -- ./target/debug/swdf worker --plan "$plan"
-```
+## 課題を自動で探す
 
-`SELECT` で基点、対象、計画のダイジェストを確認する。この段階ではモデルを呼ばない。型の移行と検査の追加を確認できる基点では `IDLE` を返し、`--base` を指定してもモデルを呼ばない。
+[課題の発見と定期巡回](domain/discovery/discovery.md#手元で再現する) では、GitHub Issues、監視値、障害報告、別の検証元の再現記録を読み、目標との差から審査用の課題を生成する。チケットがなくても実測に基づき推薦できる。[設定例](domain/discovery/discovery.example.json) と手順中の JSON でネットワークなしで試せる。
 
-`SELECT` の場合、次のコマンドは読み取り専用の `codex exec` に計画本文と基点の2ファイルを渡し、置換案を1回取得する。ログイン済みの Codex CLI が必要で、モデルの利用料が発生し得る。
-
-```sh
-mise exec -- ./target/debug/swdf worker --plan "$plan" --base "$base"
-```
-
-用意済みの置換案を使う場合は同じコマンドの末尾に `--edits FILE` を付ける。モデル呼び出しを省き、JSON `{"edits":[{"file":"対象パス","old":"元の文字列","new":"置換後の文字列"}]}` を読み込む。各 `old` は基点で一意かつ互いに重ならないこと。テストは既存の関数内への行の挿入だけを扱う。
-
-`PROPOSED` の `patch` にある差分を読み、信頼できる基点・変更内容であることを確認する。検証は一時クローンで行うが、ビルドとテストはホストの権限で動く。確認後、返された `review` の64桁を指定する。
-
-```sh
-review='<確認した review の値>'
-mise exec -- ./target/debug/swdf worker --plan "$plan" --base "$base" --verify "$review"
-```
-
-基点とテスト追加後の `cargo test --all-features --test candidate`、全変更後の `./verify.sh` が通ると `REVIEW_READY` を返す。実行には開発用ツールとオフラインで使える Cargo 依存が必要。結果と差分は `target/swdf-plan/<review>/report.json` と `candidate.patch` に保存する。
-
-**作業ツリーへ反映する場合**は検証コマンドの末尾に `--write` を付ける。検証をすべて実行し、成功後に2ファイルを更新して `WRITTEN` を返す。ステージングとコミットは行わない。基点・計画・差分が変わった場合や対象にローカル変更がある場合は停止する。対象外の未コミット変更は検証に含まれない。[判断の背景と制約](docs/adr/0009-candidate-type-plan.md)
-
-### SWDF 自身の CLI を計測する
-
-従来の `worker --self` は、SWDF の CLI に不正な UTF-8 を渡す固定例との互換性のために残している。`worker --profile` の選定や計測にはこの固定例を使わない。
-
-```sh
-mise exec -- cargo run --locked -- worker --self
-```
-
-`before.arguments` は `inspect-merge` の9例、`before.input` は `order` と `gate` の計6例のうち、期待どおりに拒否できなかった件数。`before.controls` は対照5件の成功数。失敗件数が多い方を選び、同数で1件以上なら `arguments` を優先する。両方が0なら `IDLE` を返す。
-
-`--self` は診断専用。`--self --apply BASE` は `SELF_APPLY_REMOVED` で停止する。開発を委任するときは [Rust のプロファイル](#rust-リポジトリを保守する)を使う。
-
-## SWDF 自身の PR を検査する
-
-このリポジトリの PR では、CI がビルドした SWDF で GitHub の仮マージの親が基点・候補の順になっているかを調べる。候補が基点の直後の1コミットなら、ファイル内容とモードを含む Git ツリーも候補と照合する。同じ検査はローカルでも実行できる。
-
-```sh
-./target/debug/swdf inspect-merge "$BASE" "$HEAD_SHA" "$MERGE"
-```
-
-3つの引数は順に基点、候補、仮マージの完全なコミット SHA。[取得手順と結果の読み方](docs/github.md#swdf-自身の-pr-での照合)を参照。この照合で承認や送信権は発行しない。SWDF 自身の変更は通常の PR で扱う。
-
-## ローカルで自律運転を試す
-
-```sh
-mise exec -- cargo run --locked --features typescript -- worker --profile examples/typescript/local.json
-```
-
-[設定例](examples/typescript/local.json) は `{"kind":"typescript","mode":"local"}`。従来の `worker --local` でも同じ試験を実行できる。一時リポジトリに、一覧と検索の最終ページで起きる二つの不具合を用意する。[ローカルの接続例](src/autonomy/local.rs) は時刻、監視データ、モデル回答、GitHub を模擬し、署名、SQLite、Git のコミット、対象版の API 実行を実際に検査する。利用者の作業ツリーや GitHub のブランチは更新しない。
-
-| JSON の出力 | 正常時の確認点 |
+| コマンド | 動作 |
 |---|---|
-| `cycles` | `listing`、`search` の順で `MERGED`、3巡目は `IDLE`。1件目の `merge` が2件目の `base` に一致 |
-| `cycles[].candidates` | 1巡目は影響12件の一覧が1位、5件の検索が2位。2巡目は一覧が処理済みで検索が1位。3巡目は両方が `PROCESSED` で `rank` は null。選んだ候補だけ `selected` が true |
-| `observations` | 各件で `OBSERVED`、`failures` は0。ref・PR・status・merge の各操作が1回。各 `merge` で `confirmedAt ≤ observedAt ≤ receivedAt < deadline` が成立 |
-| `usage` | 2件着手、費用40、予約残額0。費用は試験用の単位 |
+| `swdf scan DIR CONFIG` | 全件を収集し、根拠・除外理由・順位・次の一件を表示 |
+| `swdf watch DIR CONFIG` | 起動後に自動巡回。中断した場合も元の期限と確定済みの記録を保持 |
+| `swdf patrol-status DIR` ・ `swdf monitor DIR` | 最新結果を確認、または別プロセスで未起動・停滞を監視 |
 
-試験は3巡で終了し、一時リポジトリと台帳を削除する。実運用のスケジュール登録や資格発行は行わない。継続実行と接続先の責務は [運用手順](docs/operation.md#事前委任での起動と停止) に記す。
+推薦は `REVIEW_ONLY`。外部課題の登録、実装の起動、マージの権限は与えない。下記の一件用コマンドとは別の状態ディレクトリで動かす。
 
-## ローカルで一件を試す
+## 一件を動かす
 
-デモには `typescript` 機能と Git が必要。デモはビルド済みの実行ファイルだけを別の場所にコピーしても動作する。[単体配布の試験](tests/runtime.rs) では、空のディレクトリに実行ファイルと Git へのリンクだけを置いて両方の例を実行する。
+[改訂依頼 PAGER-17-R2](verification/fixtures/pager-revision.json) の承認から候補の修正、独立検査、模擬マージ、利用結果の判定までをローカルで再現できる。**実案件は再承認待ち**。旧依頼の上限20を21に広げ、総数22や小数などの範囲外は従来の挙動を守る。[判断の根拠と比較例](docs/adr/0013-pager-revision.md)
 
-```sh
-cargo build --locked --features typescript
-./target/debug/swdf demo
-./target/debug/swdf demo --multi
-cargo test --locked --features typescript
-```
-
-`demo` は一時ディレクトリ内に台帳と Git リポジトリを作る。1回目は公開例だけに合わせた案が非公開例で失敗する。2回目の合格後に ref、PR、status、merge を各1回発行し、模擬マージの確認後に `MERGED` と各 SHA を出力する。終了時に一時データを削除する。GitHub の認証情報やモデル利用料は不要。
-
-`--multi` ではページ送りに残りページ数の計算を加え、2ファイルを1コミットで変更する。通常検査221件と必須変異3件を実行する。モデルの回答と GitHub を模擬し、Git の実オブジェクト、別台帳の証拠、API の実測値を照合する。
-
-## 最初に読む箇所
-
-| 目的 | 入口 |
-|---|---|
-| Rust の開発を委任する | [設定例](examples/rust/swdf.json)・[共通の委任処理](src/autonomy/delegation.rs)・[ADR 0011](docs/adr/0011-rust-delegation.md) |
-| TypeScript の実行や復旧の手順を確認する | [運用手順](docs/operation.md)・[候補の検査](docs/candidate.md)・[GitHub 接続](docs/github.md) |
-| 採否、利用後の結果、再認定を扱う | [要求と認定の管理](docs/governance.md)・[ADR 0003](docs/adr/0003-runtime.md) |
-| 調査から設計までの根拠を追う | [書籍・Lauren Tan 氏・公開事例・公式仕様の比較](docs/research.md) → [ADR 0001](docs/adr/0001-autonomous-merge.md)・[ADR 0002](docs/adr/0002-verification.md) |
-| 実装の契約と受入条件を確認する | [実装契約 R01〜R36](spec/factory.md) → [構築後の受入試験 A01〜A54](spec/acceptance.md#4-構築後の受入試験) |
-| 個別の指示なしで課題を選ぶ条件を確認する | [事前委任の決定](docs/adr/0005-delegated-autonomy.md) → [設計](docs/autonomy.md)・[選定と観測の判定例](spec/autonomy.rs)・[受入試験 A39〜A54](spec/acceptance.md#委任による自律運転) |
-| 提案を診断し、保守者の署名で自動起動する | [R37〜R40 と受入試験 A55〜A66](spec/readiness.md)・[R37〜R40 の形式検証](spec/readiness.md#実装前の形式検証)・[実装設計](docs/readiness.md)・[ADR 0006](docs/adr/0006-approval-readiness.md) |
-| 入力と判断結果を確かめる | [ページ送りの不具合例](spec/example.json) → [JSON Schema](spec/contract.schema.json) → [判定テスト G01〜G55](spec/contract_cases.rs) |
-| 二重送信や古い証拠の流用を検討する | [状態遷移](spec/Factory.model/Factory.qnt) → [求める性質](spec/Factory.model/MCFactory.qnt) → [反例検査](spec/check_model.py) |
-| 工場が外部へ書き込める条件を確認する | [認定・期限・監視と送信の競合](spec/Factory.model/Certification.qnt) → [認定の性質](spec/Factory.model/MCCertification.qnt)・[要求と工場の判定例 Q01〜Q13](spec/qualification_cases.rs) |
-| 検証を再実行する | [依存関係・コマンド・期待結果・限界](spec/acceptance.md) |
-
-[工場の認定と自動停止](spec/factory.md#7-工場の認定と自動停止)では、検査の未起動、認定期限切れ、環境差異、要求と期待値の共通の誤りを扱う。[要求を選ぶ判断と検証](spec/factory.md#8-要求を選ぶ判断と検証)では、原則と目標に基づく提案と採否の根拠を扱う。ローカル試験と実環境の認定は別に管理する。
-
-## 検証を実行する
+Rust 1.87.0、Git、Node.js 26 を使う。動作確認環境は macOS。作業先には自分が管理する空のローカルディレクトリを指定する。下記の `mktemp` はリポジトリ外で独立した試験環境を一つ作る。
 
 ```sh
-mise run verify
+cargo build --locked
+work=$(mktemp -d)
+target/debug/swdf demo "$work"
+target/debug/swdf inspect "$work"
+target/debug/swdf observe "$work" 100 0 true
 ```
 
-[統合検査](verify.sh) は一時コピーで既定の依存関係に Oxc と QuickJS が含まれないことを確認する。既定と全機能の両方でビルド、Clippy、テストを実行し、全機能の試験結果で件数と A01〜A66 の網羅を検査する。既存の判定例との比較、Quint モデルへの履歴再生、[仕様単体の検査](spec/verify.sh) も行う。仕様だけの全検証は `mise exec -- ./spec/verify.sh` で実行できる。必要なツールを用意済みなら `./verify.sh` でも実行できる。専用イメージが必要な [Docker 接続試験](docs/candidate.md#隔離と-codex-cli-の接続試験) は通常テストの対象から外し、`./test/docker.sh` で個別に実行する。
+- `demo` の初回候補は公開例に合うが、最終位置20件と実動1件で失敗する。2回目は動的検査4,360件と対照・変異を通過する。`mockSends` は `createRef, createPR, publishStatus, merge` が順に各1回。`phase=MERGED`、利用結果は `outcome=WAIT` となる。
+- `inspect` は保存した承認、受領証、検査原本と確定済みの操作を再照合する。同じディレクトリで `demo` を再実行しても完了済みの仕事は増えない。別の空ディレクトリは別の試験環境であり、二重実行の防止はディレクトリ内に限る。
+- `observe` は観測期限に、期限前に届いた修正版の集計を模擬する。引数は最終ページ表示数、無効遷移数、途中からの移動成功。`100 0 true` で `OBSERVED`、`99 0 true` だけなら `NO_EXPANSION`、`100 1 true` だけなら `REEVALUATE`。検査原本の欠落や観測対象のマージ先の不一致があれば、既存の統合記録を保って報告を拒否する。達成・未達の確定報告が衝突すれば `REVIEW`。最後が `false` なら `SUSPENDED` で既存の統合記録を保持する。
 
-[受入基準と実行環境](spec/acceptance.md) に従い、一時コピーで契約テスト55件、認定などの判定例13件、[判定式の変異42件](spec/lib.rs)、送信遷移を外す試験2件、Quint モデル7設定の全探索・成立例49件・モデルの変異77件を検査する。このうち [R37〜R40](spec/readiness.md#実装前の形式検証) は3設定・成立例24件・変異44件を占める。[GitHub Actions](.github/workflows/verify-spec.yml) は PR、push、手動、毎週月曜 12:17（日本時間）に同じ入口を使う。実行中に必須検査が欠けたら不合格とする。CI 自体の未起動は独立した監視報告と検査予定の期限で検知する。
-
-- **R13 検証能力の保証**　正常対照の成功に加え、必須の変異が指定した理由で全て検出されることを要求する。例えば G36 は親が1個でも承認した基点と異なれば拒否し、M04 で親の個数だけを比べる判定器に差し替えると失敗する。
-- **R14 検証結果の有効性の保証**　公開・送信前に候補、仕様、テスト、検証器、依存、環境、承認世代と証拠を再照合する。変更を元に戻しても一度失効した合格は使えない。
-- **R15〜R16 工場の認定**　予定した検査の完了記録と、独立した監視者の報告に別々の期限を設ける。事前確認後に一方でも期限に達したら未消費の送信権を使わない。発行済みの操作は結果を照会する。
-- **R17〜R22 要求・検証環境の妥当性**　検査と仕様に共通の誤りを独立した業務例で調べ、実環境との違い、停滞、構成変更、未開示例の漏えい、利用後の結果を再評価する。
-- **R23〜R29 要求の選定**　原則と目標の版を固定し、入力の欠落と分類漏れを別々に測る。Agent は仮説を検証して提案する。個別承認では人が採否を決める。規則の変更は常に人が決める。
-- **R30 複合障害**　別試行の不明や欠落で、確認済みの不良通過を覆わない。Q04 では6試行の全4,096通りを通常順と逆順で調べる。
-- **R31〜R36 事前委任**　5候補の全120順列、処理済みの除外、観測の期限・矛盾などを独立仕様で検査する。本体のローカル試験で A39〜A54 を扱い、専用環境での受入証拠と分けて管理する。
-- **R37〜R40 個別承認と診断**　[A55〜A66](spec/readiness.md#受入例) で、診断の読取専用性、署名と受付待ちの同時保存、通知欠落・競合・失効、利用結果と次の対応を確認する。ローカルの試験は模擬 GitHub、試験鍵、実際の Git と SQLite を使う。
-
-[仕様の判定器](spec/check_contract.rs)・[認定の判定器](spec/check_qualification.rs) と [本体](test/mutants/main.rs) に同じ G01〜G55、Q01〜Q13 を適用する。[変異試験](spec/build.rs) は Rust ソースの指定箇所だけを変更した M01〜M42 を試験専用の実行ファイルにコンパイルし、検出したケースと理由を照合する。[履歴の再生](test/tlc/trace.rs)では、成功、競合、応答喪失を主・認定モデルに、A59 の診断から利用結果までを追加の3モデルに投影する。専用 repo での強制と [A01〜A38 と委任時の A39〜A54](spec/acceptance.md#4-構築後の受入試験) の受入は別途必要になる。
-
-## 個別承認した一件の流れ
+ローカルでの判定と再開の流れを示す。各操作の厳密な遷移は [R11](domain/factory/contract.md) に従う。
 
 ```mermaid
 flowchart TD
-  start["人が目的・非目標・検査計画を承認"] --> intake{"同じ依頼があるか"}
-  intake -->|同一内容| existing["現在の状態と結果を返す"]
-  intake -->|内容が違う| stop["停止して根拠を提示"]
-  intake -->|新規| before["修正前の不具合を確認"]
-  before -->|再現| build["Codex が実装して候補を固定"]
-  before -->|不明| stop
-  build --> test{"実物・全ケース・正常対照・必須変異を検査"}
-  test -->|修正可能で予算内| build
-  test -->|不明・上限到達| stop
-  test -->|全件合格| health{"認定・監視・予定実績は有効か"}
-  health -->|いいえ・不明| stop
-  health -->|各書込で確認| pr["GitHub PR と必須ステータスを作成"]
-  pr --> gate{"対象・証拠・承認世代・認定・保護・権限を再照合"}
-  gate -->|不一致| stop
-  gate -->|一致| once["失効がないことを確認して送信権を一度だけ消費しマージ要求"]
-  once --> read{"GitHub で適用を確認"}
-  read -->|親と内容が一致| done["MERGED と証拠を保存"]
-  read -->|不明| unknown["UNKNOWN のまま再送を禁止"]
-  read -->|拒否・矛盾| stop
+    A["改訂依頼・模擬署名を照合"] --> B["基点で不具合を再現"]
+    B --> C["試行を予約・入力を固定"]
+    C --> D["回答を検査し候補を Git に固定"]
+    D --> E{"独立検査と対照"}
+    E -->|"修正可能・残枠あり・同じ失敗の反復なし"| C
+    E -->|"範囲外を変更・不明・上限到達"| F["停止"]
+    E -->|"全件合格"| G["受領証と検査原本を照合"]
+    G --> H["次の操作の権利を消費し一度だけ送信"]
+    H --> I{"送信先で適用を確認"}
+    I -->|"未確定"| J["UNKNOWN・照会のみ"]
+    J -->|"照会結果"| I
+    I -->|"拒否・矛盾"| F
+    I -->|"適用済み・残りあり"| G
+    I -->|"マージを確認"| K["MERGED・効果は WAIT"]
+    K --> L["証拠と対象版を再照合し利用結果を判定"]
 ```
 
-例えば最終ページで「次へ」を無効にする依頼に対し、常に無効にする変更も、最終ページだけを試せば合格する。[例題](spec/acceptance.md#2-一件の具体例) では有効な210通りを列挙し、その変更が190通りで間違うことを示す。工場は事前に正常系・境界例・既知不良を用意し、検査そのものが欠陥を検出できることも確かめる。
+### 回答案を検査する
 
-## 実装の変更と導入の順序
+`verify` は [許可した戻り式](verification/pager/verification-cases.md#候補式の文法) を Rust で評価する。例として `target/debug/swdf verify 'p < n'` は有効域の231組を通過しても域外42組で失敗し、終了値1になる。式単独の検査では案件を作らない。同じ式を回答として `run` で試すと、`phase=HELD`、`reason=OUTSIDE_CHANGE`、模擬送信0件で基点を維持する。
 
-1. R01〜R40 を規範、JSON Schema を既存の依頼・判定の形式、判定テストを期待例、Quint を限定した競合モデルとして読む。調査資料の事例から権限を追加しない。相互に食い違ったら、反例と影響する要件 ID を示して該当箇所の実装を止める。テストを弱めて合わせない。
-2. 最初に依頼の受理・重複検出と純粋な合否判定を作る。G01〜G55 と Q01〜Q13 と同じ入出力を本体でも確かめる。検証済みフラグは保護された証拠から導出し、依頼者に指定させない。
-3. 次に隔離した実装・修正・検証と、永続台帳、模擬 GitHub を接続する。並行実行、クラッシュ、応答喪失を再現し、実装トレースと状態モデルの対応を確かめる。
-4. その後、専用の検証リポジトリで実際の Codex と GitHub を接続する。対象プロジェクトでは事前に受入試験と並行評価を行い、認定した範囲でのみ自動マージを有効にする。委任には [追加の導入条件](spec/acceptance.md#5-段階的な導入と解除) を適用する。
+次は [回答形式](domain/factory/codex-answer.schema.json) に従うファイルを扱う例。例示データの分割に jq を使う。`input` は初回の承認・受付と模擬費用の予約を行い、[標準入力](domain/factory/codex-execution.md#ローカルで再現する改訂依頼)のバイト列を出力する。実モデルは起動しない。
 
-**導入前に確定すべき環境値**は、対象 repo とブランチ、許可ファイルと影響範囲、固定したビルド・検査・既知不良の一式、承認者、モデルと費用上限、証拠保管先、App と保護ルール、認定の対象・期限、独立監視の経路・予定・期限、判断原則、上位と個別の目標、比較条件、利用後の確認方法である。例の数値や識別子を導入先に流用しない。未設定でもローカルの模擬検証は可能。実環境への書込は有効化しない。
+```sh
+sample=$(mktemp -d)
+target/debug/swdf input "$sample/job" > "$sample/prompt"
+target/debug/swdf answers | jq '.[0]' > "$sample/first.json"
+target/debug/swdf answers | jq '.[1]' > "$sample/second.json"
+target/debug/swdf run "$sample/job" "$sample/first.json" "$sample/second.json"
+git --git-dir="$sample/job/product.git" log --oneline --parents main
+```
 
-## 保証範囲
+`run` には試行番号順に1〜3ファイルを渡す。修正可能な違反で次の回答がなければ `BUILD` で待つ。`input` で次の指摘を取得し、確定済みの回答を先頭に含めて再度 `run` する。確定分は台帳から復元する。`input` の後に `run` で担当を引き継ぐと、通し実行と比べて担当世代と監査番号が1ずつ増える。費用予約と送信は重複しない。未確定操作は4枠の自動照会後に `reconcile DIR` で同じ操作だけを照会できる。
 
-- **解釈と整合性**　入力を構造化し、成功・拒否・保留の実例を持つ。要件の意味が正しいかは承認と独立した期待値に依存する。
-- **冪等性**　同じ依頼の再送では既存結果を返す。一度使った外部操作の送信権は再発行しない。障害時に処理が止まる場合がある。
-- **偽陰性**　欠陥がある変更を合格させる見逃しを指す。既知不良が意図した理由で落ち、正常例が通ることを要求する。未知の欠陥をすべて排除したという意味ではない。
+終了値は正常終了0、拒否・エラー・停止1、回答待ちなどの途中状態2、操作未確定3。効果の達否は `outcome` で確認する。
+
+## 確かめられる範囲
+
+| 境界 | ローカルで動くもの | 実運用に残る条件 |
+|---|---|---|
+| [入力と判定](src/contract.rs) | 厳密な JSON、署名・世代・期限、受付・公開の判定、[診断](src/readiness.rs) | 認証済みの実台帳、業務上の判断、専用の鍵と権限分離 |
+| [候補作成と検証](src/local.rs) | テスト鍵、模擬回答または指定ファイル、実際の Git オブジェクト、[Rust の式評価](src/pager.rs)と [Node.js の API 実行](src/local/checks.rs)の全件照合 | 実モデル、隔離 VM、課金の強制、製品用の型検査・ビルド、未開示例と独立した検証環境 |
+| [永続化](src/local/ledger.rs)・[公開](src/local/release.rs) | SQLite の監査履歴、検証原本、模擬 GitHub を別 DB に保存。模擬時計、送信権と照会、実 Git の親・ツリー・履歴 | 実 GitHub への PR 公開、保護と認証の強制、実際の利用結果・監視・障害復旧 |
+| [収集と課題化](src/discovery.rs)・[選定](src/assessment/selection.rs)・[観測](src/assessment/observation.rs) | 定期巡回、取得の完全性、目標との比較、順位付け、除外・停止、重複・矛盾・期限の判定 | 外部収集元からの委任実行、実環境での独立認可と監視 |
+
+GitHub のソース取得と Issue の収集には [読取資格](domain/discovery/discovery.md#github-issues) を使う。起票・コメントは明示したプロファイルで専用の書込資格を使う。実装・統合はローカル試験環境で動かす。テスト鍵は公開情報から再現できる。本番の署名鍵や秘密を状態ディレクトリに置かない。試験環境で取り扱えるソースだけを指定する。[導入条件](verification/acceptance.md#5-段階的な導入と解除) を満たした扱いにはできない。
+
+## Rust の試験
+
+書式と静的解析には Rust の `rustfmt` と `clippy` コンポーネントを使う。
+
+```sh
+cargo test --locked
+cargo test --locked --test mutations -- --ignored --nocapture
+cargo fmt --all -- --check
+cargo clippy --locked --all-targets -- -D warnings
+```
+
+通常試験は [ADR 0023 のファイル構成と検査設定](#adr-0023-の準拠検査)、[複数案件の CLI 試験](tests/autonomy.rs)、[委任の中断・停止](src/local/autonomy/tests.rs)、[G・Q の347入力](tests/decisions.rs)、Q04 の4,096通りを2順、選定の全120順列、[中断・競合・改ざんの例](src/local/tests.rs) を含む。時間のかかる [M01〜M42 の変異試験](tests/mutations.rs) は上記2行目、Java が必要な [監査履歴の再生](tests/replay.rs) は下記で明示実行する。変異試験は一時コピーで判定を1か所ずつ変更し、指定したテストだけが想定の値で失敗することを要求する。
+
+## 設計を確認する
+
+まず [全体設計](docs/design.md) で実装範囲と未決事項を確認する。[ページ送りの例](docs/software-factory.md#ページ送りの不具合を一巡させる) では、「最終ページでも『次へ』が押せる」という報告から、候補の修正、模擬マージ、修正版の利用結果までを追える。
+
+| 確認したいこと | 読む箇所 |
+|---|---|
+| どの工程を SWDF に任せるか | [参照仕様と SWDF の対応](docs/software-factory.md#swdf-との対応) ・ [振る舞いの例 F01〜F48](docs/software-factory.md#gherkin-仕様) |
+| 何を根拠に進め、どこで止めるか | [実装契約 R01〜R36](domain/factory/contract.md) ・ [診断と起動 R37〜R40](domain/admission/readiness.md) |
+| 承認した一件と公開する候補がどう結び付くか | [アプリケーション契約とモデル間の対応](domain/application/application-contract.md) ・ [形式モデルの設計判断](docs/adr/0024-application-contract.md) |
+| 誰が承認し、Codex に何を渡すか | [署名と起動経路](domain/admission/approval.md) ・ [Codex の入力と回答](domain/factory/codex-execution.md) |
+| 正常な候補と不良を区別できるか | [候補の検査例](verification/pager/verification-cases.md#正常例と不良例を区別できるか) ・ [判定データの読み方](verification/acceptance.md#2-一件の具体例) |
+| 応答を失っても二重に送信しないか | [再開時の判定](docs/design.md#再開時に照合する例) ・ [中断なしの対照との比較](docs/design.md#中断なしの対照と比較する) |
+| 何をどの順で実装し、どう確かめるか | [実装順](docs/design.md#6-実装順と受入条件) ・ [受入基準](verification/acceptance.md) |
+| この設計を選んだ理由 | [ADR 0012](docs/adr/0012-factory-boundaries.md) ・ [調査資料と採否](docs/research.md) |
+
+## 形式仕様を検査する
+
+状態遷移と性質は [Quint で記述する](docs/adr/0023-quint-models.md)。たとえば受付の遷移は [Dispatch.qnt](domain/application/Dispatch.qnt)、守るべき性質と成立例は [MCDispatch.qnt](domain/application/MCDispatch.qnt)、全探索の定数と検査項目は [MCDispatch.cfg](domain/application/MCDispatch.cfg) にある。TLA+ は TLC を実行する際に一時ディレクトリへ生成する。
+
+### ADR 0023 の準拠検査
+
+[準拠検証器](tests/adr_0023/main.rs) は Rust の通常試験に含まれる。以下でファイルと設定の検査だけを実行できる。Quint と Java は不要。
+
+```sh
+cargo test --locked --test adr_0023
+```
+
+- リポジトリ内の `.tla`、モデル・性質・設定の欠落、未登録の検査用モデルや設定を検出する。`.git` と `target` は走査しない。
+- `INIT init` と `NEXT step` の変更や重複、必須の不変条件・遷移性質・活性条件の削除やコメントアウトを検出する。Release に Dispatch の全検査を、Application に両方の全検査を要求する。
+
+[TLC の実行環境](#tlc-による全探索) も用意したら、次の1コマンドで [Quint の定義と依存関係](tests/adr_0023/quint.rs)、全探索、[SQLite の履歴再生](#sqlite-の履歴再生) まで検査する。ツールの起動失敗や探索の中断は検査失敗になる。
+
+```sh
+cargo test --locked --test adr_0023 --test replay -- --include-ignored --nocapture
+```
+
+Quint の解析結果から状態や操作と検査項目の定義場所を確認し、応答喪失の5経路と履歴再生が通常の遷移を絞る形になっているかを調べる。性質が要求を十分に表しているかは、[成立例と変異](verification/acceptance.md#対象と期待結果) や [復旧経路の照合](domain/application/Dispatch.md#応答を失った経路と対照の比較) でも確認する。
+
+### Quint の型検査とシナリオ
+
+Quint 0.35.1 を用意し、リポジトリのルートで実行する。全ファイルを型検査し、状態遷移10件・ページ送り5件・複数案件24件・[課題発見](domain/discovery/discovery.md)3件を試験する。最後のコマンドは [Campaign](domain/autonomy/Campaign.qnt) の最大30遷移を500系列サンプリングする。
+
+```sh
+(
+  set -eu
+  for model in domain/*/*.qnt verification/Scenarios.qnt verification/pager/*.qnt src/local/*.model/*.qnt; do
+    quint typecheck "$model"
+  done
+  for suite in verification/Scenarios.qnt verification/pager/Pager.qnt \
+               domain/autonomy/Campaign.qnt domain/discovery/Discovery.qnt; do
+    quint test "$suite" --backend=typescript --seed=42
+  done
+  quint run domain/autonomy/Campaign.qnt --backend=typescript --seed=42 --max-samples=500 --max-steps=30 --invariant=Safe --verbosity=1
+)
+```
+
+### TLC による全探索
+
+Quint に加えて Java 21、TLA+ tools 1.7.4、`unzip` を用意し、環境変数 `TLA2TOOLS_JAR` に `tla2tools.jar` の絶対パスを設定する。[変換スクリプト](tools/compile.sh) は Quint から Apalache 0.62.4 を呼び出す。Quint は `localhost:8822` のサーバーを再利用するため、起動済みなら同じ版を使う。初回はダウンロードが必要になる場合がある。標準モジュールの取得元が `~/.quint/apalache-dist-0.62.4/apalache/lib/apalache.jar` と異なる場合は `APALACHE_JAR` にその絶対パスを設定する。
+
+[準拠検査](#adr-0023-の準拠検査) は10モデルの標準設定と [FactorySpots](domain/factory/FactorySpots.cfg) の計11設定を一時ディレクトリで全探索する。各回で120秒以内の正常終了、違反なし、残キュー0を要求し、生成数・到達数を下表の期待値と自動照合する。拡張設定、成立例、変異は別に実行する。
+
+| 対象 | 期待値と追加検査 |
+|---|---|
+| Factory、Certification、Readiness、Admission、Autonomy | [到達条件・成立例・変異](verification/acceptance.md#対象と期待結果) |
+| Dispatch、Release | [受付と公開の結合](domain/application/Dispatch.md#結合検査の再現) ・ [応答喪失4経路と対照の比較](domain/application/Dispatch.md#応答を失った経路と対照の比較) |
+| Application | [承認・試行・証拠と送信条件の全探索](domain/application/application-contract.md#全探索と成立例) |
+| IssueWait、Transactions | [待機・予約・確定境界の全探索と旧方式の反例](domain/autonomy/autonomy.md#issue-状態とトランザクションの検査) |
+
+### SQLite の履歴再生
+
+全探索と同じ環境で、ローカルの SQLite 履歴を [Dispatch](domain/application/Dispatch.md#履歴との接続) に投影する。実行した一件は8状態目に到達し、統合確認を抜いた履歴は到達できないことを要求する。全実行経路について実装との同値性を示す検査ではない。Codex の起動や GitHub への書き込みは発生しない。
+
+```sh
+cargo test --locked --test replay -- --ignored
+```

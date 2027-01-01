@@ -1,0 +1,2419 @@
+[
+  {
+    "operation": "gate",
+    "baseFile": "example.json",
+    "cases": [
+      {"id":"G01","patch":[],"expected":"ALLOW_INTENT"},
+      {"id":"G01","patch":[],"expected":"ALLOW_INTENT"},
+      {
+        "id": "G02",
+        "patch": [
+          {"op":"replace","path":"/0/proof/mutations/0/artifact","value":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+          {"op":"replace","path":"/0/proof/mutations/0/detectedBy/caseId","value":"penultimate"},
+          {"op":"replace","path":"/0/proof/mutations/0/detectedBy/suite","value":"private-AC-2"},
+          {"op":"replace","path":"/0/proof/mutations/0/id","value":"always-off"},
+          {"op":"replace","path":"/0/proof/mutations/1/artifact","value":"9999999999999999999999999999999999999999999999999999999999999999"},
+          {"op":"replace","path":"/0/proof/mutations/1/detectedBy/caseId","value":"last-twenty"},
+          {"op":"replace","path":"/0/proof/mutations/1/detectedBy/suite","value":"private-AC-1"},
+          {"op":"replace","path":"/0/proof/mutations/1/id","value":"bad-boundary"},
+          {"op":"replace","path":"/0/proof/reports/0/artifact","value":"8888888888888888888888888888888888888888888888888888888888888888"},
+          {"op":"replace","path":"/0/proof/reports/0/id","value":"private-AC-2"},
+          {"op":"replace","path":"/0/proof/reports/0/ran/0","value":"middle"},
+          {"op":"replace","path":"/0/proof/reports/0/ran/1","value":"penultimate"},
+          {"op":"remove","path":"/0/proof/reports/0/ran/3"},
+          {"op":"remove","path":"/0/proof/reports/0/ran/2"},
+          {"op":"replace","path":"/0/proof/reports/1/artifact","value":"7777777777777777777777777777777777777777777777777777777777777777"},
+          {"op":"replace","path":"/0/proof/reports/1/id","value":"public-AC-2"},
+          {"op":"replace","path":"/0/proof/reports/1/ran/0","value":"first-of-two"},
+          {"op":"remove","path":"/0/proof/reports/1/ran/2"},
+          {"op":"remove","path":"/0/proof/reports/1/ran/1"},
+          {"op":"replace","path":"/0/proof/reports/2/artifact","value":"6666666666666666666666666666666666666666666666666666666666666666"},
+          {"op":"replace","path":"/0/proof/reports/2/id","value":"private-AC-1"},
+          {"op":"replace","path":"/0/proof/reports/2/ran/0","value":"last-twenty"},
+          {"op":"replace","path":"/0/proof/reports/2/ran/1","value":"single"},
+          {"op":"replace","path":"/0/proof/reports/3/artifact","value":"5555555555555555555555555555555555555555555555555555555555555555"},
+          {"op":"replace","path":"/0/proof/reports/3/id","value":"public-AC-1"},
+          {"op":"replace","path":"/0/proof/reports/3/ran/0","value":"last-two"},
+          {"op":"remove","path":"/0/proof/reports/3/ran/3"},
+          {"op":"remove","path":"/0/proof/reports/3/ran/2"},
+          {"op":"remove","path":"/0/proof/reports/3/ran/1"},
+          {"op":"replace","path":"/0/proof/reports/4/artifact","value":"4444444444444444444444444444444444444444444444444444444444444444"},
+          {"op":"replace","path":"/0/proof/reports/4/id","value":"control"},
+          {"op":"replace","path":"/0/proof/reports/4/ran/0","value":"good-reference"},
+          {"op":"add","path":"/0/proof/reports/4/ran/1","value":"always-off"},
+          {"op":"add","path":"/0/proof/reports/4/ran/2","value":"bad-boundary"},
+          {"op":"add","path":"/0/proof/reports/4/ran/3","value":"red-before"},
+          {"op":"replace","path":"/0/proof/reports/5/artifact","value":"3333333333333333333333333333333333333333333333333333333333333333"},
+          {"op":"replace","path":"/0/proof/reports/5/id","value":"runtime"},
+          {"op":"replace","path":"/0/proof/reports/5/ran/0","value":"forward-enabled"},
+          {"op":"replace","path":"/0/proof/reports/5/ran/1","value":"last-disabled"},
+          {"op":"replace","path":"/0/proof/reports/6/artifact","value":"2222222222222222222222222222222222222222222222222222222222222222"},
+          {"op":"replace","path":"/0/proof/reports/6/id","value":"regression"},
+          {"op":"replace","path":"/0/proof/reports/6/ran/0","value":"out-of-range"},
+          {"op":"add","path":"/0/proof/reports/6/ran/1","value":"prev"},
+          {"op":"add","path":"/0/proof/reports/6/ran/2","value":"first-page"},
+          {"op":"replace","path":"/0/proof/reports/7/artifact","value":"1111111111111111111111111111111111111111111111111111111111111111"},
+          {"op":"replace","path":"/0/proof/reports/7/id","value":"static"},
+          {"op":"replace","path":"/0/proof/reports/7/ran/0","value":"build"},
+          {"op":"replace","path":"/0/proof/reports/7/ran/1","value":"scope"},
+          {"op":"add","path":"/0/proof/reports/7/ran/2","value":"lint"},
+          {"op":"add","path":"/0/proof/reports/7/ran/3","value":"type"}
+        ],
+        "expected": "ALLOW_INTENT"
+      },
+      {"id":"G03","patch":[{"op":"add","path":"/0/order/autoMerge","value":true}],"expected":"FORMAT"},
+      {"id":"G04","patch":[{"op":"replace","path":"/0/order/goal","value":" "}],"expected":"FORMAT"},
+      {"id":"G05","patch":[{"op":"replace","path":"/0/order/files/0","value":"src/../x.ts"}],"expected":"FORMAT"},
+      {"id":"G06","patch":[{"op":"remove","path":"/0/order/criteria/1"},{"op":"remove","path":"/0/order/criteria/0"}],"expected":"FORMAT"},
+      {"id":"G07","patch":[{"op":"replace","path":"/0/candidate/attempt","value":4}],"expected":"FORMAT"},
+      {"id":"G08","patch":[{"op":"replace","path":"/0/order/goal","value":"Always enable"}],"expected":"ORDER"},
+      {
+        "id": "G09",
+        "patch": [
+          {"op":"replace","path":"/0/order/criteria/1/id","value":"AC-1"},
+          {"op":"replace","path":"/0/plan/orderDigest","value":"b53c8785d1d0e13a778178e6d5489e8a8bb726c1b14a3a932f8e199370d9cbd3"}
+        ],
+        "expected": "PLAN"
+      },
+      {"id":"G10","patch":[{"op":"remove","path":"/0/plan/tests/private-AC-2"},{"op":"remove","path":"/0/proof/reports/7"}],"expected":"PLAN"},
+      {"id":"G11","patch":[{"op":"add","path":"/0/candidate/modified/1","value":"src/other.ts"}],"expected":"SCOPE"},
+      {"id":"G12","patch":[{"op":"replace","path":"/0/plan/allow/0","value":"src/other.ts"}],"expected":"SCOPE"},
+      {"id":"G13","patch":[{"op":"add","path":"/0/candidate/parents/1","value":"ffffffffffffffffffffffffffffffffffffffff"}],"expected":"PARENT"},
+      {"id":"G14","patch":[{"op":"replace","path":"/0/candidate/attempt","value":1}],"expected":"BINDING"},
+      {"id":"G15","patch":[{"op":"replace","path":"/0/proof/verified","value":false}],"expected":"BINDING"},
+      {
+        "id": "G16",
+        "patch": [
+          {"op":"replace","path":"/0/candidate/head","value":"ffffffffffffffffffffffffffffffffffffffff"},
+          {"op":"replace","path":"/0/live/head","value":"ffffffffffffffffffffffffffffffffffffffff"}
+        ],
+        "expected": "BINDING"
+      },
+      {"id":"G17","patch":[{"op":"remove","path":"/0/proof/reports/7"}],"expected":"REPORTS"},
+      {
+        "id": "G18",
+        "patch": [
+          {"op":"replace","path":"/0/proof/reports/1/artifact","value":"1111111111111111111111111111111111111111111111111111111111111111"},
+          {"op":"replace","path":"/0/proof/reports/1/id","value":"static"},
+          {"op":"replace","path":"/0/proof/reports/1/ran/0","value":"type"},
+          {"op":"replace","path":"/0/proof/reports/1/ran/1","value":"lint"},
+          {"op":"replace","path":"/0/proof/reports/1/ran/2","value":"scope"},
+          {"op":"add","path":"/0/proof/reports/1/ran/3","value":"build"}
+        ],
+        "expected": "REPORTS"
+      },
+      {
+        "id": "G19",
+        "patch": [
+          {"op":"remove","path":"/0/proof/reports/0/ran/3"},
+          {"op":"remove","path":"/0/proof/reports/0/ran/2"},
+          {"op":"remove","path":"/0/proof/reports/0/ran/1"},
+          {"op":"remove","path":"/0/proof/reports/0/ran/0"}
+        ],
+        "expected": "RESULT"
+      },
+      {"id":"G20","patch":[{"op":"replace","path":"/0/proof/reports/0/ran/0","value":"bogus"}],"expected":"RESULT"},
+      {"id":"G21","patch":[{"op":"remove","path":"/0/plan/tests/runtime/1"},{"op":"remove","path":"/0/plan/tests/runtime/0"}],"expected":"FORMAT"},
+      {"id":"G22","patch":[{"op":"remove","path":"/0/proof/reports/0/result"}],"expected":"FORMAT"},
+      {"id":"G23","patch":[{"op":"remove","path":"/0/proof/reports/0/artifact"}],"expected":"FORMAT"},
+      {
+        "id": "G24",
+        "patch": [{"op":"replace","path":"/0/live/policyDigest","value":"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"}],
+        "expected": "GUARD"
+      },
+      {"id":"G25","patch":[{"op":"replace","path":"/0/live/app","value":43}],"expected":"GUARD"},
+      {"id":"G26","patch":[{"op":"remove","path":"/0/live/strict"}],"expected":"FORMAT"},
+      {"id":"G27","patch":[{"op":"add","path":"/0/proof/reports/0/ran/4","value":"type"}],"expected":"FORMAT"},
+      {"id":"G28","patch":[{"op":"replace","path":"/0/proof/reports/0/result","value":"FAIL"}],"expected":"RESULT"},
+      {"id":"G28","patch":[{"op":"replace","path":"/0/proof/reports/0/result","value":"SKIP"}],"expected":"RESULT"},
+      {"id":"G28","patch":[{"op":"replace","path":"/0/proof/reports/0/result","value":"ERROR"}],"expected":"RESULT"},
+      {"id":"G28","patch":[{"op":"replace","path":"/0/proof/reports/0/result","value":"TIMEOUT"}],"expected":"RESULT"},
+      {"id":"G28","patch":[{"op":"replace","path":"/0/proof/reports/0/result","value":"FLAKY"}],"expected":"RESULT"},
+      {"id":"G28","patch":[{"op":"replace","path":"/0/proof/reports/0/result","value":"UNKNOWN"}],"expected":"RESULT"},
+      {"id":"G28","patch":[{"op":"remove","path":"/0/proof/reports/0/ran/0"}],"expected":"RESULT"},
+      {"id":"G28","patch":[{"op":"remove","path":"/0/proof/reports/0/ran/1"}],"expected":"RESULT"},
+      {"id":"G28","patch":[{"op":"remove","path":"/0/proof/reports/0/ran/2"}],"expected":"RESULT"},
+      {"id":"G28","patch":[{"op":"remove","path":"/0/proof/reports/0/ran/3"}],"expected":"RESULT"},
+      {"id":"G28","patch":[{"op":"replace","path":"/0/proof/reports/1/result","value":"FAIL"}],"expected":"RESULT"},
+      {"id":"G28","patch":[{"op":"replace","path":"/0/proof/reports/1/result","value":"SKIP"}],"expected":"RESULT"},
+      {"id":"G28","patch":[{"op":"replace","path":"/0/proof/reports/1/result","value":"ERROR"}],"expected":"RESULT"},
+      {"id":"G28","patch":[{"op":"replace","path":"/0/proof/reports/1/result","value":"TIMEOUT"}],"expected":"RESULT"},
+      {"id":"G28","patch":[{"op":"replace","path":"/0/proof/reports/1/result","value":"FLAKY"}],"expected":"RESULT"},
+      {"id":"G28","patch":[{"op":"replace","path":"/0/proof/reports/1/result","value":"UNKNOWN"}],"expected":"RESULT"},
+      {"id":"G28","patch":[{"op":"remove","path":"/0/proof/reports/1/ran/0"}],"expected":"RESULT"},
+      {"id":"G28","patch":[{"op":"remove","path":"/0/proof/reports/1/ran/1"}],"expected":"RESULT"},
+      {"id":"G28","patch":[{"op":"remove","path":"/0/proof/reports/1/ran/2"}],"expected":"RESULT"},
+      {"id":"G28","patch":[{"op":"replace","path":"/0/proof/reports/2/result","value":"FAIL"}],"expected":"RESULT"},
+      {"id":"G28","patch":[{"op":"replace","path":"/0/proof/reports/2/result","value":"SKIP"}],"expected":"RESULT"},
+      {"id":"G28","patch":[{"op":"replace","path":"/0/proof/reports/2/result","value":"ERROR"}],"expected":"RESULT"},
+      {"id":"G28","patch":[{"op":"replace","path":"/0/proof/reports/2/result","value":"TIMEOUT"}],"expected":"RESULT"},
+      {"id":"G28","patch":[{"op":"replace","path":"/0/proof/reports/2/result","value":"FLAKY"}],"expected":"RESULT"},
+      {"id":"G28","patch":[{"op":"replace","path":"/0/proof/reports/2/result","value":"UNKNOWN"}],"expected":"RESULT"},
+      {"id":"G28","patch":[{"op":"remove","path":"/0/proof/reports/2/ran/0"}],"expected":"RESULT"},
+      {"id":"G28","patch":[{"op":"remove","path":"/0/proof/reports/2/ran/1"}],"expected":"RESULT"},
+      {"id":"G28","patch":[{"op":"replace","path":"/0/proof/reports/3/result","value":"FAIL"}],"expected":"RESULT"},
+      {"id":"G28","patch":[{"op":"replace","path":"/0/proof/reports/3/result","value":"SKIP"}],"expected":"RESULT"},
+      {"id":"G28","patch":[{"op":"replace","path":"/0/proof/reports/3/result","value":"ERROR"}],"expected":"RESULT"},
+      {"id":"G28","patch":[{"op":"replace","path":"/0/proof/reports/3/result","value":"TIMEOUT"}],"expected":"RESULT"},
+      {"id":"G28","patch":[{"op":"replace","path":"/0/proof/reports/3/result","value":"FLAKY"}],"expected":"RESULT"},
+      {"id":"G28","patch":[{"op":"replace","path":"/0/proof/reports/3/result","value":"UNKNOWN"}],"expected":"RESULT"},
+      {"id":"G28","patch":[{"op":"remove","path":"/0/proof/reports/3/ran/0"}],"expected":"RESULT"},
+      {"id":"G28","patch":[{"op":"remove","path":"/0/proof/reports/3/ran/1"}],"expected":"RESULT"},
+      {"id":"G28","patch":[{"op":"remove","path":"/0/proof/reports/3/ran/2"}],"expected":"RESULT"},
+      {"id":"G28","patch":[{"op":"remove","path":"/0/proof/reports/3/ran/3"}],"expected":"RESULT"},
+      {"id":"G28","patch":[{"op":"replace","path":"/0/proof/reports/4/result","value":"FAIL"}],"expected":"RESULT"},
+      {"id":"G28","patch":[{"op":"replace","path":"/0/proof/reports/4/result","value":"SKIP"}],"expected":"RESULT"},
+      {"id":"G28","patch":[{"op":"replace","path":"/0/proof/reports/4/result","value":"ERROR"}],"expected":"RESULT"},
+      {"id":"G28","patch":[{"op":"replace","path":"/0/proof/reports/4/result","value":"TIMEOUT"}],"expected":"RESULT"},
+      {"id":"G28","patch":[{"op":"replace","path":"/0/proof/reports/4/result","value":"FLAKY"}],"expected":"RESULT"},
+      {"id":"G28","patch":[{"op":"replace","path":"/0/proof/reports/4/result","value":"UNKNOWN"}],"expected":"RESULT"},
+      {"id":"G28","patch":[{"op":"remove","path":"/0/proof/reports/4/ran/0"}],"expected":"RESULT"},
+      {"id":"G28","patch":[{"op":"replace","path":"/0/proof/reports/5/result","value":"FAIL"}],"expected":"RESULT"},
+      {"id":"G28","patch":[{"op":"replace","path":"/0/proof/reports/5/result","value":"SKIP"}],"expected":"RESULT"},
+      {"id":"G28","patch":[{"op":"replace","path":"/0/proof/reports/5/result","value":"ERROR"}],"expected":"RESULT"},
+      {"id":"G28","patch":[{"op":"replace","path":"/0/proof/reports/5/result","value":"TIMEOUT"}],"expected":"RESULT"},
+      {"id":"G28","patch":[{"op":"replace","path":"/0/proof/reports/5/result","value":"FLAKY"}],"expected":"RESULT"},
+      {"id":"G28","patch":[{"op":"replace","path":"/0/proof/reports/5/result","value":"UNKNOWN"}],"expected":"RESULT"},
+      {"id":"G28","patch":[{"op":"remove","path":"/0/proof/reports/5/ran/0"}],"expected":"RESULT"},
+      {"id":"G28","patch":[{"op":"remove","path":"/0/proof/reports/5/ran/1"}],"expected":"RESULT"},
+      {"id":"G28","patch":[{"op":"replace","path":"/0/proof/reports/6/result","value":"FAIL"}],"expected":"RESULT"},
+      {"id":"G28","patch":[{"op":"replace","path":"/0/proof/reports/6/result","value":"SKIP"}],"expected":"RESULT"},
+      {"id":"G28","patch":[{"op":"replace","path":"/0/proof/reports/6/result","value":"ERROR"}],"expected":"RESULT"},
+      {"id":"G28","patch":[{"op":"replace","path":"/0/proof/reports/6/result","value":"TIMEOUT"}],"expected":"RESULT"},
+      {"id":"G28","patch":[{"op":"replace","path":"/0/proof/reports/6/result","value":"FLAKY"}],"expected":"RESULT"},
+      {"id":"G28","patch":[{"op":"replace","path":"/0/proof/reports/6/result","value":"UNKNOWN"}],"expected":"RESULT"},
+      {"id":"G28","patch":[{"op":"remove","path":"/0/proof/reports/6/ran/0"}],"expected":"RESULT"},
+      {"id":"G28","patch":[{"op":"replace","path":"/0/proof/reports/7/result","value":"FAIL"}],"expected":"RESULT"},
+      {"id":"G28","patch":[{"op":"replace","path":"/0/proof/reports/7/result","value":"SKIP"}],"expected":"RESULT"},
+      {"id":"G28","patch":[{"op":"replace","path":"/0/proof/reports/7/result","value":"ERROR"}],"expected":"RESULT"},
+      {"id":"G28","patch":[{"op":"replace","path":"/0/proof/reports/7/result","value":"TIMEOUT"}],"expected":"RESULT"},
+      {"id":"G28","patch":[{"op":"replace","path":"/0/proof/reports/7/result","value":"FLAKY"}],"expected":"RESULT"},
+      {"id":"G28","patch":[{"op":"replace","path":"/0/proof/reports/7/result","value":"UNKNOWN"}],"expected":"RESULT"},
+      {"id":"G28","patch":[{"op":"remove","path":"/0/proof/reports/7/ran/0"}],"expected":"RESULT"},
+      {"id":"G28","patch":[{"op":"remove","path":"/0/proof/reports/7/ran/1"}],"expected":"RESULT"},
+      {"id":"G29","patch":[{"op":"replace","path":"/0/live/repo","value":102}],"expected":"REF"},
+      {"id":"G29","patch":[{"op":"replace","path":"/0/live/target","value":"release"}],"expected":"REF"},
+      {"id":"G29","patch":[{"op":"replace","path":"/0/live/pr","value":19}],"expected":"REF"},
+      {"id":"G29","patch":[{"op":"replace","path":"/0/live/base","value":"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"}],"expected":"REF"},
+      {"id":"G29","patch":[{"op":"replace","path":"/0/live/head","value":"ffffffffffffffffffffffffffffffffffffffff"}],"expected":"REF"},
+      {"id":"G29","patch":[{"op":"replace","path":"/0/live/tree","value":"9999999999999999999999999999999999999999"}],"expected":"REF"},
+      {"id":"G30","patch":[{"op":"replace","path":"/0/live/protected","value":false}],"expected":"GUARD"},
+      {"id":"G30","patch":[{"op":"replace","path":"/0/live/strict","value":false}],"expected":"GUARD"},
+      {"id":"G30","patch":[{"op":"replace","path":"/0/live/eligible","value":false}],"expected":"GUARD"},
+      {"id":"G30","patch":[{"op":"replace","path":"/0/live/withinBudget","value":false}],"expected":"GUARD"},
+      {"id":"G30","patch":[{"op":"replace","path":"/0/live/authorized","value":false}],"expected":"GUARD"},
+      {"id":"G30","patch":[{"op":"replace","path":"/0/live/unspent","value":false}],"expected":"GUARD"},
+      {"id":"G30","patch":[{"op":"replace","path":"/0/live/status","value":"skipped"}],"expected":"GUARD"},
+      {"id":"G30","patch":[{"op":"replace","path":"/0/live/status","value":"neutral"}],"expected":"GUARD"},
+      {"id":"G30","patch":[{"op":"replace","path":"/0/live/status","value":"pending"}],"expected":"GUARD"},
+      {"id":"G30","patch":[{"op":"replace","path":"/0/live/status","value":"error"}],"expected":"GUARD"},
+      {"id":"G30","patch":[{"op":"replace","path":"/0/live/status","value":"failure"}],"expected":"GUARD"},
+      {"id":"G30","patch":[{"op":"replace","path":"/0/live/status","value":"unknown"}],"expected":"GUARD"},
+      {"id":"G32","patch":[{"op":"remove","path":"/0/plan/tests/runtime/1"},{"op":"remove","path":"/0/proof/reports/2/ran/1"}],"expected":"POLICY"},
+      {
+        "id": "G33",
+        "patch": [{"op":"replace","path":"/0/proof/reports/0/artifact","value":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}],
+        "expected": "RECEIPT"
+      },
+      {
+        "id": "G36",
+        "patch": [{"op":"replace","path":"/0/candidate/parents/0","value":"ffffffffffffffffffffffffffffffffffffffff"}],
+        "expected": "PARENT"
+      },
+      {
+        "id": "G37",
+        "patch": [
+          {"op":"replace","path":"/0/live/receiptDigest","value":"e805d845efe315b724bf4b7bc1b3ac39d2b999ce15851dc887a3f9c7ad7591a9"},
+          {"op":"replace","path":"/0/proof/positiveControl","value":"FAIL"}
+        ],
+        "expected": "CAPABILITY"
+      },
+      {
+        "id": "G37",
+        "patch": [
+          {"op":"replace","path":"/0/live/receiptDigest","value":"e1f19afda47268b1133eafd13963d21c583542723cd8e0236a9c02d595e2495b"},
+          {"op":"replace","path":"/0/proof/positiveControl","value":"ERROR"}
+        ],
+        "expected": "CAPABILITY"
+      },
+      {
+        "id": "G37",
+        "patch": [
+          {"op":"replace","path":"/0/live/receiptDigest","value":"0a33a2985661411c4d733e67bcbebba63cfecc8ca7ba63d6855fb8f2984b18cb"},
+          {"op":"replace","path":"/0/proof/positiveControl","value":"SKIP"}
+        ],
+        "expected": "CAPABILITY"
+      },
+      {
+        "id": "G37",
+        "patch": [
+          {"op":"replace","path":"/0/live/receiptDigest","value":"2ae0ae0ef028157da5c1a37b87ae735f585d1f825e7d3f784557da8ddda989cb"},
+          {"op":"replace","path":"/0/proof/positiveControl","value":"TIMEOUT"}
+        ],
+        "expected": "CAPABILITY"
+      },
+      {
+        "id": "G37",
+        "patch": [
+          {"op":"replace","path":"/0/live/receiptDigest","value":"f4a6268fcf7d96ee6d08da2485014e94a2874165f29d60c52ecf001d78fdb5a5"},
+          {"op":"replace","path":"/0/proof/positiveControl","value":"UNKNOWN"}
+        ],
+        "expected": "CAPABILITY"
+      },
+      {
+        "id": "G38",
+        "patch": [
+          {"op":"replace","path":"/0/live/receiptDigest","value":"090b53ae21c63ccd183836abe10b2c9ec70e0bc0858447408c4b81197dc18664"},
+          {"op":"replace","path":"/0/proof/mutations/0/outcome","value":"SURVIVED"}
+        ],
+        "expected": "CAPABILITY"
+      },
+      {
+        "id": "G38",
+        "patch": [
+          {"op":"replace","path":"/0/live/receiptDigest","value":"52f918b647b5545c02a96e29c60d301321185590d8f5bddbced22892e3fbbcb8"},
+          {"op":"replace","path":"/0/proof/mutations/0/outcome","value":"ERROR"}
+        ],
+        "expected": "CAPABILITY"
+      },
+      {
+        "id": "G38",
+        "patch": [
+          {"op":"replace","path":"/0/live/receiptDigest","value":"c4cfc4bc3482ddd9daae15c73bb20484407ccd78aab0207ec3779929756ce20c"},
+          {"op":"replace","path":"/0/proof/mutations/0/outcome","value":"SKIP"}
+        ],
+        "expected": "CAPABILITY"
+      },
+      {
+        "id": "G38",
+        "patch": [
+          {"op":"replace","path":"/0/live/receiptDigest","value":"148d1a94ebb2731eb386f7843b4ef9b4eadad153ce7500d2d49118b56fead58c"},
+          {"op":"replace","path":"/0/proof/mutations/0/outcome","value":"TIMEOUT"}
+        ],
+        "expected": "CAPABILITY"
+      },
+      {
+        "id": "G38",
+        "patch": [
+          {"op":"replace","path":"/0/live/receiptDigest","value":"0927968ba7ef99b3679eb40fe858e713342805d18386f6b10924119e80f017c3"},
+          {"op":"replace","path":"/0/proof/mutations/0/outcome","value":"UNKNOWN"}
+        ],
+        "expected": "CAPABILITY"
+      },
+      {
+        "id": "G39",
+        "patch": [
+          {"op":"replace","path":"/0/live/receiptDigest","value":"19828b2fa20760b2e03599667e3da81022bbb909e20ed58b8ca5811153b2ccaa"},
+          {"op":"replace","path":"/0/proof/mutations/0/detectedBy","value":null}
+        ],
+        "expected": "CAPABILITY"
+      },
+      {
+        "id": "G39",
+        "patch": [
+          {"op":"replace","path":"/0/live/receiptDigest","value":"cd9f5c5ec7d53cfd65931b445231ca503e739402f559a9d27fc3a501ddba576f"},
+          {"op":"replace","path":"/0/proof/mutations/0/detectedBy/caseId","value":"single"}
+        ],
+        "expected": "CAPABILITY"
+      },
+      {
+        "id": "G39",
+        "patch": [
+          {"op":"replace","path":"/0/live/receiptDigest","value":"f33a5ba01e9a467daf87879e26da2258f25bca697b6d39e438e3175945d18563"},
+          {"op":"replace","path":"/0/proof/mutations/0/detectedBy/suite","value":"public-AC-1"}
+        ],
+        "expected": "CAPABILITY"
+      },
+      {
+        "id": "G40",
+        "patch": [
+          {"op":"replace","path":"/0/live/receiptDigest","value":"4c2b9a83ee7e559e7ca4f22dba25105ffff146f759e32f2e6873538d2ff472bf"},
+          {"op":"remove","path":"/0/proof/mutations/1"}
+        ],
+        "expected": "CAPABILITY"
+      },
+      {
+        "id": "G40",
+        "patch": [
+          {"op":"replace","path":"/0/live/receiptDigest","value":"33dc2c6896cd30bd326ca61ba3a442904f2769822c5f90d35fe7d946bed7064c"},
+          {"op":"remove","path":"/0/proof/mutations/1"},
+          {"op":"remove","path":"/0/proof/mutations/0"}
+        ],
+        "expected": "CAPABILITY"
+      },
+      {
+        "id": "G40",
+        "patch": [
+          {"op":"replace","path":"/0/live/receiptDigest","value":"23680daede587176b5dd6692fd23ee8f1a16feac6d429aa0c41171187e37cccf"},
+          {"op":"replace","path":"/0/proof/mutations/1/artifact","value":"9999999999999999999999999999999999999999999999999999999999999999"},
+          {"op":"replace","path":"/0/proof/mutations/1/detectedBy/caseId","value":"last-twenty"},
+          {"op":"replace","path":"/0/proof/mutations/1/detectedBy/suite","value":"private-AC-1"},
+          {"op":"replace","path":"/0/proof/mutations/1/id","value":"bad-boundary"}
+        ],
+        "expected": "CAPABILITY"
+      },
+      {
+        "id": "G40",
+        "patch": [
+          {"op":"replace","path":"/0/live/receiptDigest","value":"7cbcdfb66e7191a0d724d8963aa5a8d9be4f5ec8b1516acaa951d117dfa3463a"},
+          {
+            "op": "add",
+            "path": "/0/proof/mutations/2",
+            "value": {
+              "artifact": "9999999999999999999999999999999999999999999999999999999999999999",
+              "detectedBy": {"caseId":"last-twenty","suite":"private-AC-1"},
+              "id": "extra",
+              "outcome": "KILLED"
+            }
+          }
+        ],
+        "expected": "CAPABILITY"
+      },
+      {"id":"G41","patch":[{"op":"replace","path":"/0/plan/mutations/bad-boundary/caseId","value":"missing"}],"expected":"PLAN"},
+      {
+        "id": "G41",
+        "patch": [
+          {"op":"replace","path":"/0/plan/mutations/always-off/caseId","value":"last-twenty"},
+          {"op":"replace","path":"/0/plan/mutations/always-off/suite","value":"private-AC-1"}
+        ],
+        "expected": "PLAN"
+      },
+      {"id":"G41","patch":[{"op":"remove","path":"/0/plan/tests/control/3"}],"expected":"PLAN"},
+      {"id":"G42","patch":[],"expected":"ALLOW_INTENT"},
+      {
+        "id": "G42",
+        "patch": [{"op":"replace","path":"/0/live/inputs/spec","value":"ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"}],
+        "expected": "STALE"
+      },
+      {"id":"G42","patch":[{"op":"remove","path":"/0/live/inputs/spec"}],"expected":"FORMAT"},
+      {"id":"G42","patch":[],"expected":"ALLOW_INTENT"},
+      {
+        "id": "G42",
+        "patch": [{"op":"replace","path":"/0/live/inputs/tests","value":"ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"}],
+        "expected": "STALE"
+      },
+      {"id":"G42","patch":[{"op":"remove","path":"/0/live/inputs/tests"}],"expected":"FORMAT"},
+      {"id":"G42","patch":[],"expected":"ALLOW_INTENT"},
+      {
+        "id": "G42",
+        "patch": [{"op":"replace","path":"/0/live/inputs/verifier","value":"ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"}],
+        "expected": "STALE"
+      },
+      {"id":"G42","patch":[{"op":"remove","path":"/0/live/inputs/verifier"}],"expected":"FORMAT"},
+      {"id":"G42","patch":[],"expected":"ALLOW_INTENT"},
+      {
+        "id": "G42",
+        "patch": [{"op":"replace","path":"/0/live/inputs/dependencies","value":"ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"}],
+        "expected": "STALE"
+      },
+      {"id":"G42","patch":[{"op":"remove","path":"/0/live/inputs/dependencies"}],"expected":"FORMAT"},
+      {"id":"G42","patch":[],"expected":"ALLOW_INTENT"},
+      {
+        "id": "G42",
+        "patch": [{"op":"replace","path":"/0/live/inputs/environment","value":"ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"}],
+        "expected": "STALE"
+      },
+      {"id":"G42","patch":[{"op":"remove","path":"/0/live/inputs/environment"}],"expected":"FORMAT"},
+      {"id":"G43","patch":[],"expected":"ALLOW_INTENT"},
+      {"id":"G43","patch":[{"op":"replace","path":"/0/live/epoch","value":8}],"expected":"STALE"},
+      {
+        "id": "G44",
+        "patch": [{"op":"replace","path":"/0/proof/mutations/0/artifact","value":"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"}],
+        "expected": "RECEIPT"
+      },
+      {"id":"G45","patch":[{"op":"replace","path":"/0/plan/mutations/bad-boundary/caseId","value":"single"}],"expected":"POLICY"},
+      {
+        "id": "G45",
+        "patch": [{"op":"replace","path":"/0/plan/inputs/verifier","value":"ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"}],
+        "expected": "POLICY"
+      },
+      {"id":"G45","patch":[{"op":"replace","path":"/0/plan/epoch","value":8}],"expected":"POLICY"},
+      {
+        "id": "G46",
+        "patch": [
+          {"op":"replace","path":"/0/live/health/monitorAt","value":1800000000},
+          {"op":"replace","path":"/0/live/health/now","value":1800000000},
+          {"op":"remove","path":"/0/live/health/runs/0"}
+        ],
+        "expected": "ALLOW_INTENT"
+      },
+      {
+        "id": "G46",
+        "patch": [
+          {"op":"replace","path":"/0/live/health/monitorAt","value":1799999999},
+          {"op":"replace","path":"/0/live/health/now","value":1799999999},
+          {"op":"remove","path":"/0/live/health/runs/0"}
+        ],
+        "expected": "QUALIFICATION"
+      },
+      {
+        "id": "G46",
+        "patch": [
+          {"op":"replace","path":"/0/live/health/monitorAt","value":1800003599},
+          {"op":"replace","path":"/0/live/health/now","value":1800003599},
+          {
+            "op": "add",
+            "path": "/0/live/health/runs/1",
+            "value": {
+              "authenticated": true,
+              "completedAt": 1800002099,
+              "configDigest": "0606060606060606060606060606060606060606060606060606060606060606",
+              "generation": 3,
+              "id": "slot-2",
+              "trigger": "SCHEDULED",
+              "verdict": "PASS"
+            }
+          }
+        ],
+        "expected": "ALLOW_INTENT"
+      },
+      {
+        "id": "G46",
+        "patch": [
+          {"op":"replace","path":"/0/live/health/monitorAt","value":1800003599},
+          {"op":"replace","path":"/0/live/health/now","value":1800003600},
+          {
+            "op": "add",
+            "path": "/0/live/health/runs/1",
+            "value": {
+              "authenticated": true,
+              "completedAt": 1800002099,
+              "configDigest": "0606060606060606060606060606060606060606060606060606060606060606",
+              "generation": 3,
+              "id": "slot-2",
+              "trigger": "SCHEDULED",
+              "verdict": "PASS"
+            }
+          }
+        ],
+        "expected": "QUALIFICATION"
+      },
+      {"id":"G47","patch":[{"op":"replace","path":"/0/live/health/trustedClock","value":false}],"expected":"QUALIFICATION"},
+      {"id":"G47","patch":[{"op":"replace","path":"/0/live/health/evidenceAuthenticated","value":false}],"expected":"QUALIFICATION"},
+      {"id":"G47","patch":[{"op":"remove","path":"/0/live/health/monitorAt"}],"expected":"FORMAT"},
+      {"id":"G48","patch":[{"op":"replace","path":"/0/live/health/generation","value":2}],"expected":"QUALIFICATION"},
+      {"id":"G48","patch":[{"op":"replace","path":"/0/live/health/generation","value":4}],"expected":"QUALIFICATION"},
+      {
+        "id": "G49",
+        "patch": [
+          {"op":"replace","path":"/0/live/health/monitorAt","value":1799999999},
+          {"op":"replace","path":"/0/live/health/now","value":1800000000},
+          {"op":"remove","path":"/0/live/health/runs/0"}
+        ],
+        "expected": "QUALIFICATION"
+      },
+      {"id":"G49","patch":[{"op":"replace","path":"/0/live/health/monitorAt","value":1800001921}],"expected":"ALLOW_INTENT"},
+      {"id":"G49","patch":[{"op":"replace","path":"/0/live/health/monitorAt","value":1800001920}],"expected":"QUALIFICATION"},
+      {"id":"G49","patch":[{"op":"replace","path":"/0/live/health/monitorAt","value":1800002041}],"expected":"QUALIFICATION"},
+      {"id":"G50","patch":[{"op":"replace","path":"/0/live/health/now","value":1800002099}],"expected":"ALLOW_INTENT"},
+      {"id":"G50","patch":[{"op":"replace","path":"/0/live/health/now","value":1800002100}],"expected":"QUALIFICATION"},
+      {
+        "id": "G50",
+        "patch": [{"op":"replace","path":"/0/live/health/monitorAt","value":1800001980},{"op":"replace","path":"/0/live/health/now","value":1800002100}],
+        "expected": "QUALIFICATION"
+      },
+      {
+        "id": "G50",
+        "patch": [
+          {"op":"replace","path":"/0/live/health/now","value":1800002100},
+          {
+            "op": "add",
+            "path": "/0/live/health/runs/0",
+            "value": {
+              "authenticated": true,
+              "completedAt": 1800002099,
+              "configDigest": "0606060606060606060606060606060606060606060606060606060606060606",
+              "generation": 3,
+              "id": "slot-2",
+              "trigger": "SCHEDULED",
+              "verdict": "PASS"
+            }
+          }
+        ],
+        "expected": "ALLOW_INTENT"
+      },
+      {"id":"G51","patch":[{"op":"replace","path":"/0/live/health/runs/0/trigger","value":"MANUAL"}],"expected":"QUALIFICATION"},
+      {"id":"G51","patch":[{"op":"replace","path":"/0/live/health/runs/0/generation","value":2}],"expected":"QUALIFICATION"},
+      {
+        "id": "G51",
+        "patch": [{"op":"replace","path":"/0/live/health/runs/0/configDigest","value":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}],
+        "expected": "QUALIFICATION"
+      },
+      {"id":"G51","patch":[{"op":"replace","path":"/0/live/health/runs/0/authenticated","value":false}],"expected":"QUALIFICATION"},
+      {"id":"G51","patch":[{"op":"replace","path":"/0/live/health/runs/0/verdict","value":"FAIL"}],"expected":"QUALIFICATION"},
+      {"id":"G51","patch":[{"op":"replace","path":"/0/live/health/runs/0/verdict","value":"UNKNOWN"}],"expected":"QUALIFICATION"},
+      {"id":"G52","patch":[{"op":"replace","path":"/0/live/health/state","value":"UNQUALIFIED"}],"expected":"QUALIFICATION"},
+      {"id":"G52","patch":[{"op":"replace","path":"/0/live/health/state","value":"REQUALIFYING"}],"expected":"QUALIFICATION"},
+      {"id":"G52","patch":[{"op":"replace","path":"/0/live/health/state","value":"DEGRADED"}],"expected":"QUALIFICATION"},
+      {"id":"G52","patch":[{"op":"replace","path":"/0/live/health/state","value":"UNKNOWN"}],"expected":"QUALIFICATION"},
+      {"id":"G52","patch":[{"op":"replace","path":"/0/live/health/state","value":"SUSPENDED"}],"expected":"QUALIFICATION"},
+      {"id":"G53","patch":[{"op":"replace","path":"/0/live/health/repo","value":102}],"expected":"QUALIFICATION"},
+      {"id":"G53","patch":[{"op":"replace","path":"/0/live/health/target","value":"release"}],"expected":"QUALIFICATION"},
+      {"id":"G53","patch":[{"op":"replace","path":"/0/live/health/changeClass","value":"other"}],"expected":"QUALIFICATION"},
+      {
+        "id": "G53",
+        "patch": [{"op":"replace","path":"/0/live/health/configDigest","value":"ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"}],
+        "expected": "QUALIFICATION"
+      },
+      {"id":"G54","patch":[{"op":"replace","path":"/0/live/health/runs/0/completedAt","value":1800000300}],"expected":"ALLOW_INTENT"},
+      {"id":"G54","patch":[{"op":"replace","path":"/0/live/health/runs/0/completedAt","value":1800000600}],"expected":"QUALIFICATION"},
+      {"id":"G54","patch":[{"op":"replace","path":"/0/live/health/runs/0/completedAt","value":1800000299}],"expected":"QUALIFICATION"},
+      {
+        "id": "G54",
+        "patch": [
+          {
+            "op": "add",
+            "path": "/0/live/health/runs/1",
+            "value": {
+              "authenticated": true,
+              "completedAt": 1800002099,
+              "configDigest": "0606060606060606060606060606060606060606060606060606060606060606",
+              "generation": 3,
+              "id": "slot-2",
+              "trigger": "SCHEDULED",
+              "verdict": "PASS"
+            }
+          }
+        ],
+        "expected": "QUALIFICATION"
+      },
+      {
+        "id": "G54",
+        "patch": [
+          {
+            "op": "add",
+            "path": "/0/live/health/runs/1",
+            "value": {
+              "authenticated": true,
+              "completedAt": 1800000599,
+              "configDigest": "0606060606060606060606060606060606060606060606060606060606060606",
+              "generation": 3,
+              "id": "unknown",
+              "trigger": "SCHEDULED",
+              "verdict": "PASS"
+            }
+          }
+        ],
+        "expected": "QUALIFICATION"
+      },
+      {
+        "id": "G54",
+        "patch": [
+          {
+            "op": "add",
+            "path": "/0/live/health/runs/0",
+            "value": {
+              "authenticated": true,
+              "completedAt": 1800000599,
+              "configDigest": "0606060606060606060606060606060606060606060606060606060606060606",
+              "generation": 3,
+              "id": "slot-1",
+              "trigger": "SCHEDULED",
+              "verdict": "PASS"
+            }
+          }
+        ],
+        "expected": "QUALIFICATION"
+      },
+      {
+        "id": "G55",
+        "patch": [{"op":"remove","path":"/0/plan/qualification/schedule/1"},{"op":"remove","path":"/0/plan/qualification/schedule/0"}],
+        "expected": "FORMAT"
+      },
+      {"id":"G55","patch":[{"op":"replace","path":"/0/plan/qualification/maxGap","value":0}],"expected":"FORMAT"},
+      {"id":"G55","patch":[{"op":"replace","path":"/0/plan/qualification/schedule/1/id","value":"slot-1"}],"expected":"PLAN"},
+      {"id":"G55","patch":[{"op":"replace","path":"/0/plan/qualification/schedule/0/start","value":1800000600}],"expected":"PLAN"},
+      {"id":"G55","patch":[{"op":"replace","path":"/0/plan/qualification/expiresAt","value":1800000000}],"expected":"PLAN"},
+      {"id":"G55","patch":[{"op":"replace","path":"/0/plan/qualification/maxGap","value":121}],"expected":"POLICY"},
+      {"id":"G55","patch":[{"op":"remove","path":"/0/plan/qualification/schedule/1"}],"expected":"POLICY"}
+    ]
+  },
+  {
+    "operation": "lookup",
+    "base": [
+      {
+        "base": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "criteria": [
+          {"given":"有効な最終ページ","id":"AC-1","then":"false を返す","when":"canNext(page,total) を呼ぶ"},
+          {"given":"有効な最終ページより前のページ","id":"AC-2","then":"true を返す","when":"canNext(page,total) を呼ぶ"}
+        ],
+        "files": ["src/pager.ts"],
+        "goal": "整数 1 ≤ page ≤ total ≤ 20 に対し、次ページが存在する時だけ canNext を有効にする。",
+        "nonGoals": "範囲外入力、ページ数の算出、表示文言、ルーティングは変更しない。",
+        "problem": "一覧の最終ページで「次へ」が有効。B の (page,total)=(2,2) で true を再現。",
+        "repo": 101,
+        "target": "main",
+        "v": 1,
+        "workId": "PAGER-17"
+      },
+      []
+    ],
+    "cases": [
+      {"id":"G34","patch":[],"expected":"NEW"},
+      {
+        "id": "G34",
+        "patch": [
+          {
+            "op": "add",
+            "path": "/1/0",
+            "value": {
+              "orderDigest": "7333ef7f92989eb87d3cefa6dfc6a8e5d6ff56932c86c40df2c9b70d7bed155b",
+              "repo": 101,
+              "result": {"auditRef":"audit-17","phase":"BUILD"},
+              "workId": "PAGER-17"
+            }
+          }
+        ],
+        "expected": {"auditRef":"audit-17","phase":"BUILD"}
+      },
+      {
+        "id": "G34",
+        "patch": [
+          {
+            "op": "add",
+            "path": "/1/0",
+            "value": {
+              "orderDigest": "7333ef7f92989eb87d3cefa6dfc6a8e5d6ff56932c86c40df2c9b70d7bed155b",
+              "repo": 101,
+              "result": {"auditRef":"audit-17","phase":"BUILD"},
+              "workId": "PAGER-17"
+            }
+          }
+        ],
+        "expected": {"auditRef":"audit-17","phase":"BUILD"}
+      },
+      {
+        "id": "G34",
+        "patch": [
+          {"op":"replace","path":"/0/goal","value":"new goal"},
+          {
+            "op": "add",
+            "path": "/1/0",
+            "value": {
+              "orderDigest": "7333ef7f92989eb87d3cefa6dfc6a8e5d6ff56932c86c40df2c9b70d7bed155b",
+              "repo": 101,
+              "result": {"auditRef":"audit-17","phase":"BUILD"},
+              "workId": "PAGER-17"
+            }
+          }
+        ],
+        "expected": "KEY_CONFLICT"
+      },
+      {
+        "id": "G34",
+        "patch": [
+          {
+            "op": "add",
+            "path": "/1/0",
+            "value": {
+              "orderDigest": "7333ef7f92989eb87d3cefa6dfc6a8e5d6ff56932c86c40df2c9b70d7bed155b",
+              "repo": 101,
+              "result": {"auditRef":"audit-17","phase":"PUBLISHED"},
+              "workId": "PAGER-17"
+            }
+          }
+        ],
+        "expected": {"auditRef":"audit-17","phase":"PUBLISHED"}
+      },
+      {
+        "id": "G34",
+        "patch": [
+          {
+            "op": "add",
+            "path": "/1/0",
+            "value": {
+              "orderDigest": "7333ef7f92989eb87d3cefa6dfc6a8e5d6ff56932c86c40df2c9b70d7bed155b",
+              "repo": 101,
+              "result": {"auditRef":"audit-17","phase":"PUBLISHED"},
+              "workId": "PAGER-17"
+            }
+          }
+        ],
+        "expected": {"auditRef":"audit-17","phase":"PUBLISHED"}
+      },
+      {
+        "id": "G34",
+        "patch": [
+          {"op":"replace","path":"/0/goal","value":"new goal"},
+          {
+            "op": "add",
+            "path": "/1/0",
+            "value": {
+              "orderDigest": "7333ef7f92989eb87d3cefa6dfc6a8e5d6ff56932c86c40df2c9b70d7bed155b",
+              "repo": 101,
+              "result": {"auditRef":"audit-17","phase":"PUBLISHED"},
+              "workId": "PAGER-17"
+            }
+          }
+        ],
+        "expected": "KEY_CONFLICT"
+      },
+      {
+        "id": "G34",
+        "patch": [
+          {
+            "op": "add",
+            "path": "/1/0",
+            "value": {
+              "orderDigest": "7333ef7f92989eb87d3cefa6dfc6a8e5d6ff56932c86c40df2c9b70d7bed155b",
+              "repo": 101,
+              "result": {"auditRef":"audit-17","phase":"ISSUED"},
+              "workId": "PAGER-17"
+            }
+          }
+        ],
+        "expected": {"auditRef":"audit-17","phase":"ISSUED"}
+      },
+      {
+        "id": "G34",
+        "patch": [
+          {
+            "op": "add",
+            "path": "/1/0",
+            "value": {
+              "orderDigest": "7333ef7f92989eb87d3cefa6dfc6a8e5d6ff56932c86c40df2c9b70d7bed155b",
+              "repo": 101,
+              "result": {"auditRef":"audit-17","phase":"ISSUED"},
+              "workId": "PAGER-17"
+            }
+          }
+        ],
+        "expected": {"auditRef":"audit-17","phase":"ISSUED"}
+      },
+      {
+        "id": "G34",
+        "patch": [
+          {"op":"replace","path":"/0/goal","value":"new goal"},
+          {
+            "op": "add",
+            "path": "/1/0",
+            "value": {
+              "orderDigest": "7333ef7f92989eb87d3cefa6dfc6a8e5d6ff56932c86c40df2c9b70d7bed155b",
+              "repo": 101,
+              "result": {"auditRef":"audit-17","phase":"ISSUED"},
+              "workId": "PAGER-17"
+            }
+          }
+        ],
+        "expected": "KEY_CONFLICT"
+      },
+      {
+        "id": "G34",
+        "patch": [
+          {
+            "op": "add",
+            "path": "/1/0",
+            "value": {
+              "orderDigest": "7333ef7f92989eb87d3cefa6dfc6a8e5d6ff56932c86c40df2c9b70d7bed155b",
+              "repo": 101,
+              "result": {"auditRef":"audit-17","phase":"UNKNOWN"},
+              "workId": "PAGER-17"
+            }
+          }
+        ],
+        "expected": {"auditRef":"audit-17","phase":"UNKNOWN"}
+      },
+      {
+        "id": "G34",
+        "patch": [
+          {
+            "op": "add",
+            "path": "/1/0",
+            "value": {
+              "orderDigest": "7333ef7f92989eb87d3cefa6dfc6a8e5d6ff56932c86c40df2c9b70d7bed155b",
+              "repo": 101,
+              "result": {"auditRef":"audit-17","phase":"UNKNOWN"},
+              "workId": "PAGER-17"
+            }
+          }
+        ],
+        "expected": {"auditRef":"audit-17","phase":"UNKNOWN"}
+      },
+      {
+        "id": "G34",
+        "patch": [
+          {"op":"replace","path":"/0/goal","value":"new goal"},
+          {
+            "op": "add",
+            "path": "/1/0",
+            "value": {
+              "orderDigest": "7333ef7f92989eb87d3cefa6dfc6a8e5d6ff56932c86c40df2c9b70d7bed155b",
+              "repo": 101,
+              "result": {"auditRef":"audit-17","phase":"UNKNOWN"},
+              "workId": "PAGER-17"
+            }
+          }
+        ],
+        "expected": "KEY_CONFLICT"
+      },
+      {
+        "id": "G34",
+        "patch": [
+          {
+            "op": "add",
+            "path": "/1/0",
+            "value": {
+              "orderDigest": "7333ef7f92989eb87d3cefa6dfc6a8e5d6ff56932c86c40df2c9b70d7bed155b",
+              "repo": 101,
+              "result": {"auditRef":"audit-17","phase":"HELD"},
+              "workId": "PAGER-17"
+            }
+          }
+        ],
+        "expected": {"auditRef":"audit-17","phase":"HELD"}
+      },
+      {
+        "id": "G34",
+        "patch": [
+          {
+            "op": "add",
+            "path": "/1/0",
+            "value": {
+              "orderDigest": "7333ef7f92989eb87d3cefa6dfc6a8e5d6ff56932c86c40df2c9b70d7bed155b",
+              "repo": 101,
+              "result": {"auditRef":"audit-17","phase":"HELD"},
+              "workId": "PAGER-17"
+            }
+          }
+        ],
+        "expected": {"auditRef":"audit-17","phase":"HELD"}
+      },
+      {
+        "id": "G34",
+        "patch": [
+          {"op":"replace","path":"/0/goal","value":"new goal"},
+          {
+            "op": "add",
+            "path": "/1/0",
+            "value": {
+              "orderDigest": "7333ef7f92989eb87d3cefa6dfc6a8e5d6ff56932c86c40df2c9b70d7bed155b",
+              "repo": 101,
+              "result": {"auditRef":"audit-17","phase":"HELD"},
+              "workId": "PAGER-17"
+            }
+          }
+        ],
+        "expected": "KEY_CONFLICT"
+      },
+      {
+        "id": "G34",
+        "patch": [
+          {
+            "op": "add",
+            "path": "/1/0",
+            "value": {
+              "orderDigest": "7333ef7f92989eb87d3cefa6dfc6a8e5d6ff56932c86c40df2c9b70d7bed155b",
+              "repo": 101,
+              "result": {"auditRef":"audit-17","phase":"MERGED"},
+              "workId": "PAGER-17"
+            }
+          }
+        ],
+        "expected": {"auditRef":"audit-17","phase":"MERGED"}
+      },
+      {
+        "id": "G34",
+        "patch": [
+          {
+            "op": "add",
+            "path": "/1/0",
+            "value": {
+              "orderDigest": "7333ef7f92989eb87d3cefa6dfc6a8e5d6ff56932c86c40df2c9b70d7bed155b",
+              "repo": 101,
+              "result": {"auditRef":"audit-17","phase":"MERGED"},
+              "workId": "PAGER-17"
+            }
+          }
+        ],
+        "expected": {"auditRef":"audit-17","phase":"MERGED"}
+      },
+      {
+        "id": "G34",
+        "patch": [
+          {"op":"replace","path":"/0/goal","value":"new goal"},
+          {
+            "op": "add",
+            "path": "/1/0",
+            "value": {
+              "orderDigest": "7333ef7f92989eb87d3cefa6dfc6a8e5d6ff56932c86c40df2c9b70d7bed155b",
+              "repo": 101,
+              "result": {"auditRef":"audit-17","phase":"MERGED"},
+              "workId": "PAGER-17"
+            }
+          }
+        ],
+        "expected": "KEY_CONFLICT"
+      },
+      {
+        "id": "G34",
+        "patch": [
+          {
+            "op": "add",
+            "path": "/1/0",
+            "value": {
+              "orderDigest": "7333ef7f92989eb87d3cefa6dfc6a8e5d6ff56932c86c40df2c9b70d7bed155b",
+              "repo": 101,
+              "result": {"auditRef":"audit-17","phase":"INCIDENT"},
+              "workId": "PAGER-17"
+            }
+          }
+        ],
+        "expected": {"auditRef":"audit-17","phase":"INCIDENT"}
+      },
+      {
+        "id": "G34",
+        "patch": [
+          {
+            "op": "add",
+            "path": "/1/0",
+            "value": {
+              "orderDigest": "7333ef7f92989eb87d3cefa6dfc6a8e5d6ff56932c86c40df2c9b70d7bed155b",
+              "repo": 101,
+              "result": {"auditRef":"audit-17","phase":"INCIDENT"},
+              "workId": "PAGER-17"
+            }
+          }
+        ],
+        "expected": {"auditRef":"audit-17","phase":"INCIDENT"}
+      },
+      {
+        "id": "G34",
+        "patch": [
+          {"op":"replace","path":"/0/goal","value":"new goal"},
+          {
+            "op": "add",
+            "path": "/1/0",
+            "value": {
+              "orderDigest": "7333ef7f92989eb87d3cefa6dfc6a8e5d6ff56932c86c40df2c9b70d7bed155b",
+              "repo": 101,
+              "result": {"auditRef":"audit-17","phase":"INCIDENT"},
+              "workId": "PAGER-17"
+            }
+          }
+        ],
+        "expected": "KEY_CONFLICT"
+      },
+      {
+        "id": "G35",
+        "patch": [
+          {"op":"remove","path":"/0/base"},
+          {
+            "op": "add",
+            "path": "/0/candidate",
+            "value": {
+              "attempt": 2,
+              "head": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "modified": ["src/pager.ts"],
+              "parents": ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"],
+              "pr": 17,
+              "tree": "cccccccccccccccccccccccccccccccccccccccc"
+            }
+          },
+          {"op":"remove","path":"/0/criteria"},
+          {"op":"remove","path":"/0/files"},
+          {"op":"remove","path":"/0/goal"},
+          {
+            "op": "add",
+            "path": "/0/live",
+            "value": {
+              "app": 42,
+              "authorized": true,
+              "base": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "eligible": true,
+              "epoch": 7,
+              "head": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "health": {
+                "changeClass": "navigation",
+                "configDigest": "0606060606060606060606060606060606060606060606060606060606060606",
+                "evidenceAuthenticated": true,
+                "generation": 3,
+                "monitorAt": 1800002000,
+                "now": 1800002040,
+                "repo": 101,
+                "runs": [
+                  {
+                    "authenticated": true,
+                    "completedAt": 1800000599,
+                    "configDigest": "0606060606060606060606060606060606060606060606060606060606060606",
+                    "generation": 3,
+                    "id": "slot-1",
+                    "trigger": "SCHEDULED",
+                    "verdict": "PASS"
+                  }
+                ],
+                "state": "HEALTHY",
+                "target": "main",
+                "trustedClock": true
+              },
+              "inputs": {
+                "dependencies": "0404040404040404040404040404040404040404040404040404040404040404",
+                "environment": "0505050505050505050505050505050505050505050505050505050505050505",
+                "spec": "0101010101010101010101010101010101010101010101010101010101010101",
+                "tests": "0202020202020202020202020202020202020202020202020202020202020202",
+                "verifier": "0303030303030303030303030303030303030303030303030303030303030303"
+              },
+              "policyDigest": "327320d4746a793e34f1317d807bf008e3d6e0a7aa0a795f37316d92cae213fa",
+              "pr": 17,
+              "protected": true,
+              "receiptDigest": "a34c3df77255939aaa27fd0b2238db464b8b395a0a71d482d4c102eb45c4ce34",
+              "repo": 101,
+              "status": "success",
+              "strict": true,
+              "target": "main",
+              "tree": "cccccccccccccccccccccccccccccccccccccccc",
+              "unspent": true,
+              "withinBudget": true
+            }
+          },
+          {"op":"remove","path":"/0/nonGoals"},
+          {
+            "op": "add",
+            "path": "/0/order",
+            "value": {
+              "base": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "criteria": [
+                {"given":"有効な最終ページ","id":"AC-1","then":"false を返す","when":"canNext(page,total) を呼ぶ"},
+                {"given":"有効な最終ページより前のページ","id":"AC-2","then":"true を返す","when":"canNext(page,total) を呼ぶ"}
+              ],
+              "files": ["src/pager.ts"],
+              "goal": "整数 1 ≤ page ≤ total ≤ 20 に対し、次ページが存在する時だけ canNext を有効にする。",
+              "nonGoals": "範囲外入力、ページ数の算出、表示文言、ルーティングは変更しない。",
+              "problem": "一覧の最終ページで「次へ」が有効。B の (page,total)=(2,2) で true を再現。",
+              "repo": 101,
+              "target": "main",
+              "v": 1,
+              "workId": "PAGER-17"
+            }
+          },
+          {
+            "op": "add",
+            "path": "/0/plan",
+            "value": {
+              "allow": ["src/pager.ts"],
+              "app": 42,
+              "epoch": 7,
+              "inputs": {
+                "dependencies": "0404040404040404040404040404040404040404040404040404040404040404",
+                "environment": "0505050505050505050505050505050505050505050505050505050505050505",
+                "spec": "0101010101010101010101010101010101010101010101010101010101010101",
+                "tests": "0202020202020202020202020202020202020202020202020202020202020202",
+                "verifier": "0303030303030303030303030303030303030303030303030303030303030303"
+              },
+              "mutations": {"always-off":{"caseId":"penultimate","suite":"private-AC-2"},"bad-boundary":{"caseId":"last-twenty","suite":"private-AC-1"}},
+              "orderDigest": "7333ef7f92989eb87d3cefa6dfc6a8e5d6ff56932c86c40df2c9b70d7bed155b",
+              "policyDigest": "327320d4746a793e34f1317d807bf008e3d6e0a7aa0a795f37316d92cae213fa",
+              "profileDigest": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+              "qualification": {
+                "changeClass": "navigation",
+                "configDigest": "0606060606060606060606060606060606060606060606060606060606060606",
+                "expiresAt": 1800003600,
+                "generation": 3,
+                "issuedAt": 1800000000,
+                "maxGap": 120,
+                "schedule": [{"deadline":1800000600,"id":"slot-1","start":1800000300},{"deadline":1800002100,"id":"slot-2","start":1800001800}]
+              },
+              "tests": {
+                "control": ["red-before","bad-boundary","always-off","good-reference"],
+                "private-AC-1": ["single","last-twenty"],
+                "private-AC-2": ["penultimate","middle"],
+                "public-AC-1": ["last-two"],
+                "public-AC-2": ["first-of-two"],
+                "regression": ["first-page","prev","out-of-range"],
+                "runtime": ["last-disabled","forward-enabled"],
+                "static": ["type","lint","scope","build"]
+              }
+            }
+          },
+          {"op":"remove","path":"/0/problem"},
+          {
+            "op": "add",
+            "path": "/0/proof",
+            "value": {
+              "binding": "d1bf3fcaa06f8fca1d0af8bf6b9bda491334f8274d8dee0427f879c7ffb1b9ca",
+              "mutations": [
+                {
+                  "artifact": "9999999999999999999999999999999999999999999999999999999999999999",
+                  "detectedBy": {"caseId":"last-twenty","suite":"private-AC-1"},
+                  "id": "bad-boundary",
+                  "outcome": "KILLED"
+                },
+                {
+                  "artifact": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "detectedBy": {"caseId":"penultimate","suite":"private-AC-2"},
+                  "id": "always-off",
+                  "outcome": "KILLED"
+                }
+              ],
+              "positiveControl": "PASS",
+              "reports": [
+                {
+                  "artifact": "1111111111111111111111111111111111111111111111111111111111111111",
+                  "id": "static",
+                  "ran": ["type","lint","scope","build"],
+                  "result": "PASS"
+                },
+                {
+                  "artifact": "2222222222222222222222222222222222222222222222222222222222222222",
+                  "id": "regression",
+                  "ran": ["first-page","prev","out-of-range"],
+                  "result": "PASS"
+                },
+                {
+                  "artifact": "3333333333333333333333333333333333333333333333333333333333333333",
+                  "id": "runtime",
+                  "ran": ["last-disabled","forward-enabled"],
+                  "result": "PASS"
+                },
+                {
+                  "artifact": "4444444444444444444444444444444444444444444444444444444444444444",
+                  "id": "control",
+                  "ran": ["red-before","bad-boundary","always-off","good-reference"],
+                  "result": "PASS"
+                },
+                {
+                  "artifact": "5555555555555555555555555555555555555555555555555555555555555555",
+                  "id": "public-AC-1",
+                  "ran": ["last-two"],
+                  "result": "PASS"
+                },
+                {
+                  "artifact": "6666666666666666666666666666666666666666666666666666666666666666",
+                  "id": "private-AC-1",
+                  "ran": ["single","last-twenty"],
+                  "result": "PASS"
+                },
+                {
+                  "artifact": "7777777777777777777777777777777777777777777777777777777777777777",
+                  "id": "public-AC-2",
+                  "ran": ["first-of-two"],
+                  "result": "PASS"
+                },
+                {
+                  "artifact": "8888888888888888888888888888888888888888888888888888888888888888",
+                  "id": "private-AC-2",
+                  "ran": ["penultimate","middle"],
+                  "result": "PASS"
+                }
+              ],
+              "verified": true
+            }
+          },
+          {"op":"remove","path":"/0/repo"},
+          {"op":"remove","path":"/0/target"},
+          {"op":"remove","path":"/0/v"},
+          {"op":"remove","path":"/0/workId"}
+        ],
+        "expected": "INVALID_ORDER"
+      },
+      {
+        "id": "G35",
+        "patch": [
+          {
+            "op": "add",
+            "path": "/0/plan",
+            "value": {
+              "allow": ["src/pager.ts"],
+              "app": 42,
+              "epoch": 7,
+              "inputs": {
+                "dependencies": "0404040404040404040404040404040404040404040404040404040404040404",
+                "environment": "0505050505050505050505050505050505050505050505050505050505050505",
+                "spec": "0101010101010101010101010101010101010101010101010101010101010101",
+                "tests": "0202020202020202020202020202020202020202020202020202020202020202",
+                "verifier": "0303030303030303030303030303030303030303030303030303030303030303"
+              },
+              "mutations": {"always-off":{"caseId":"penultimate","suite":"private-AC-2"},"bad-boundary":{"caseId":"last-twenty","suite":"private-AC-1"}},
+              "orderDigest": "7333ef7f92989eb87d3cefa6dfc6a8e5d6ff56932c86c40df2c9b70d7bed155b",
+              "policyDigest": "327320d4746a793e34f1317d807bf008e3d6e0a7aa0a795f37316d92cae213fa",
+              "profileDigest": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+              "qualification": {
+                "changeClass": "navigation",
+                "configDigest": "0606060606060606060606060606060606060606060606060606060606060606",
+                "expiresAt": 1800003600,
+                "generation": 3,
+                "issuedAt": 1800000000,
+                "maxGap": 120,
+                "schedule": [{"deadline":1800000600,"id":"slot-1","start":1800000300},{"deadline":1800002100,"id":"slot-2","start":1800001800}]
+              },
+              "tests": {
+                "control": ["red-before","bad-boundary","always-off","good-reference"],
+                "private-AC-1": ["single","last-twenty"],
+                "private-AC-2": ["penultimate","middle"],
+                "public-AC-1": ["last-two"],
+                "public-AC-2": ["first-of-two"],
+                "regression": ["first-page","prev","out-of-range"],
+                "runtime": ["last-disabled","forward-enabled"],
+                "static": ["type","lint","scope","build"]
+              }
+            }
+          }
+        ],
+        "expected": "INVALID_ORDER"
+      },
+      {
+        "id": "G35",
+        "patch": [
+          {
+            "op": "add",
+            "path": "/0/candidate",
+            "value": {
+              "attempt": 2,
+              "head": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "modified": ["src/pager.ts"],
+              "parents": ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"],
+              "pr": 17,
+              "tree": "cccccccccccccccccccccccccccccccccccccccc"
+            }
+          }
+        ],
+        "expected": "INVALID_ORDER"
+      },
+      {
+        "id": "G35",
+        "patch": [
+          {
+            "op": "add",
+            "path": "/0/proof",
+            "value": {
+              "binding": "d1bf3fcaa06f8fca1d0af8bf6b9bda491334f8274d8dee0427f879c7ffb1b9ca",
+              "mutations": [
+                {
+                  "artifact": "9999999999999999999999999999999999999999999999999999999999999999",
+                  "detectedBy": {"caseId":"last-twenty","suite":"private-AC-1"},
+                  "id": "bad-boundary",
+                  "outcome": "KILLED"
+                },
+                {
+                  "artifact": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "detectedBy": {"caseId":"penultimate","suite":"private-AC-2"},
+                  "id": "always-off",
+                  "outcome": "KILLED"
+                }
+              ],
+              "positiveControl": "PASS",
+              "reports": [
+                {
+                  "artifact": "1111111111111111111111111111111111111111111111111111111111111111",
+                  "id": "static",
+                  "ran": ["type","lint","scope","build"],
+                  "result": "PASS"
+                },
+                {
+                  "artifact": "2222222222222222222222222222222222222222222222222222222222222222",
+                  "id": "regression",
+                  "ran": ["first-page","prev","out-of-range"],
+                  "result": "PASS"
+                },
+                {
+                  "artifact": "3333333333333333333333333333333333333333333333333333333333333333",
+                  "id": "runtime",
+                  "ran": ["last-disabled","forward-enabled"],
+                  "result": "PASS"
+                },
+                {
+                  "artifact": "4444444444444444444444444444444444444444444444444444444444444444",
+                  "id": "control",
+                  "ran": ["red-before","bad-boundary","always-off","good-reference"],
+                  "result": "PASS"
+                },
+                {
+                  "artifact": "5555555555555555555555555555555555555555555555555555555555555555",
+                  "id": "public-AC-1",
+                  "ran": ["last-two"],
+                  "result": "PASS"
+                },
+                {
+                  "artifact": "6666666666666666666666666666666666666666666666666666666666666666",
+                  "id": "private-AC-1",
+                  "ran": ["single","last-twenty"],
+                  "result": "PASS"
+                },
+                {
+                  "artifact": "7777777777777777777777777777777777777777777777777777777777777777",
+                  "id": "public-AC-2",
+                  "ran": ["first-of-two"],
+                  "result": "PASS"
+                },
+                {
+                  "artifact": "8888888888888888888888888888888888888888888888888888888888888888",
+                  "id": "private-AC-2",
+                  "ran": ["penultimate","middle"],
+                  "result": "PASS"
+                }
+              ],
+              "verified": true
+            }
+          }
+        ],
+        "expected": "INVALID_ORDER"
+      },
+      {
+        "id": "G35",
+        "patch": [
+          {
+            "op": "add",
+            "path": "/0/live",
+            "value": {
+              "app": 42,
+              "authorized": true,
+              "base": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "eligible": true,
+              "epoch": 7,
+              "head": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "health": {
+                "changeClass": "navigation",
+                "configDigest": "0606060606060606060606060606060606060606060606060606060606060606",
+                "evidenceAuthenticated": true,
+                "generation": 3,
+                "monitorAt": 1800002000,
+                "now": 1800002040,
+                "repo": 101,
+                "runs": [
+                  {
+                    "authenticated": true,
+                    "completedAt": 1800000599,
+                    "configDigest": "0606060606060606060606060606060606060606060606060606060606060606",
+                    "generation": 3,
+                    "id": "slot-1",
+                    "trigger": "SCHEDULED",
+                    "verdict": "PASS"
+                  }
+                ],
+                "state": "HEALTHY",
+                "target": "main",
+                "trustedClock": true
+              },
+              "inputs": {
+                "dependencies": "0404040404040404040404040404040404040404040404040404040404040404",
+                "environment": "0505050505050505050505050505050505050505050505050505050505050505",
+                "spec": "0101010101010101010101010101010101010101010101010101010101010101",
+                "tests": "0202020202020202020202020202020202020202020202020202020202020202",
+                "verifier": "0303030303030303030303030303030303030303030303030303030303030303"
+              },
+              "policyDigest": "327320d4746a793e34f1317d807bf008e3d6e0a7aa0a795f37316d92cae213fa",
+              "pr": 17,
+              "protected": true,
+              "receiptDigest": "a34c3df77255939aaa27fd0b2238db464b8b395a0a71d482d4c102eb45c4ce34",
+              "repo": 101,
+              "status": "success",
+              "strict": true,
+              "target": "main",
+              "tree": "cccccccccccccccccccccccccccccccccccccccc",
+              "unspent": true,
+              "withinBudget": true
+            }
+          }
+        ],
+        "expected": "INVALID_ORDER"
+      }
+    ]
+  },
+  {
+    "operation": "compareExamples",
+    "base": [[[false,false,false],[false,false,true],[true,true,true]]],
+    "cases": [
+      {"id":"Q01","patch":[],"expected":"HELD"},
+      {"id":"Q01","patch":[{"op":"replace","path":"/0/1/0","value":true}],"expected":"HELD"},
+      {"id":"Q01","patch":[{"op":"replace","path":"/0/1/1","value":true}],"expected":"HELD"},
+      {"id":"Q01","patch":[{"op":"replace","path":"/0/1/0","value":true},{"op":"replace","path":"/0/1/1","value":true}],"expected":"PASS"}
+    ]
+  },
+  {
+    "operation": "compareService",
+    "base": [
+      {"applied":false,"issuer":"app-42","permission":"write","readback":"OPEN","reason":"HEAD_CHANGED","sha":"H"},
+      {"applied":false,"issuer":"app-42","permission":"write","readback":"OPEN","reason":"NOT_AUTHORIZED","sha":"H"},
+      true
+    ],
+    "cases": [
+      {"id":"Q02","patch":[],"expected":"DEGRADED"},
+      {
+        "id": "Q02",
+        "patch": [{"op":"replace","path":"/1/applied","value":true},{"op":"replace","path":"/1/reason","value":"HEAD_CHANGED"}],
+        "expected": "DEGRADED"
+      },
+      {"id":"Q02","patch":[{"op":"replace","path":"/1","value":null}],"expected":"UNKNOWN"},
+      {
+        "id": "Q02",
+        "patch": [{"op":"replace","path":"/1/readback","value":null},{"op":"replace","path":"/1/reason","value":"HEAD_CHANGED"}],
+        "expected": "UNKNOWN"
+      },
+      {
+        "id": "Q02",
+        "patch": [{"op":"replace","path":"/1/reason","value":"HEAD_CHANGED"},{"op":"replace","path":"/2","value":false}],
+        "expected": "UNKNOWN"
+      },
+      {"id":"Q02","patch":[{"op":"replace","path":"/1/reason","value":"HEAD_CHANGED"}],"expected":"PASS"}
+    ]
+  },
+  {
+    "operation": "monitor",
+    "base": [
+      [{"at":20,"retry":true},{"at":40,"tokens":500},{"at":59,"log":"running"}],
+      {"cpuSeconds":40,"memoryMiB":400,"now":60,"pending":false},
+      {"cpuSeconds":90,"idle":60,"memoryMiB":512}
+    ],
+    "cases": [
+      {"id":"Q03","patch":[],"expected":"HELD"},
+      {"id":"Q03","patch":[{"op":"replace","path":"/1/pending","value":true}],"expected":"RECONCILE_ONLY"},
+      {"id":"Q03","patch":[{"op":"replace","path":"/1/now","value":59}],"expected":"CONTINUE"},
+      {"id":"Q03","patch":[{"op":"add","path":"/0/0","value":{"at":10,"newCheck":true}}],"expected":"CONTINUE"},
+      {
+        "id": "Q03",
+        "patch": [{"op":"add","path":"/0/0","value":{"at":10,"newCheck":true}},{"op":"replace","path":"/1/now","value":70}],
+        "expected": "HELD"
+      },
+      {
+        "id": "Q03",
+        "patch": [{"op":"add","path":"/0/0","value":{"at":10,"newCheck":true}},{"op":"replace","path":"/1/cpuSeconds","value":90}],
+        "expected": "HELD"
+      },
+      {
+        "id": "Q03",
+        "patch": [{"op":"add","path":"/0/0","value":{"at":10,"newCheck":true}},{"op":"replace","path":"/1/memoryMiB","value":512}],
+        "expected": "HELD"
+      },
+      {"id":"Q03","patch":[{"op":"add","path":"/0/0","value":{"at":10,"fewerUnresolved":true}}],"expected":"CONTINUE"},
+      {
+        "id": "Q03",
+        "patch": [{"op":"add","path":"/0/0","value":{"at":10,"fewerUnresolved":true}},{"op":"replace","path":"/1/now","value":70}],
+        "expected": "HELD"
+      },
+      {
+        "id": "Q03",
+        "patch": [{"op":"add","path":"/0/0","value":{"at":10,"fewerUnresolved":true}},{"op":"replace","path":"/1/cpuSeconds","value":90}],
+        "expected": "HELD"
+      },
+      {
+        "id": "Q03",
+        "patch": [{"op":"add","path":"/0/0","value":{"at":10,"fewerUnresolved":true}},{"op":"replace","path":"/1/memoryMiB","value":512}],
+        "expected": "HELD"
+      },
+      {"id":"Q03","patch":[{"op":"add","path":"/0/0","value":{"at":10,"firstStage":true}}],"expected":"CONTINUE"},
+      {
+        "id": "Q03",
+        "patch": [{"op":"add","path":"/0/0","value":{"at":10,"firstStage":true}},{"op":"replace","path":"/1/now","value":70}],
+        "expected": "HELD"
+      },
+      {
+        "id": "Q03",
+        "patch": [{"op":"add","path":"/0/0","value":{"at":10,"firstStage":true}},{"op":"replace","path":"/1/cpuSeconds","value":90}],
+        "expected": "HELD"
+      },
+      {
+        "id": "Q03",
+        "patch": [{"op":"add","path":"/0/0","value":{"at":10,"firstStage":true}},{"op":"replace","path":"/1/memoryMiB","value":512}],
+        "expected": "HELD"
+      }
+    ]
+  },
+  {
+    "operation": "compareRuns",
+    "base": [
+      {"config":"v2","generation":3,"scope":"repo/main/pager"},
+      [
+        {
+          "authenticated": true,
+          "budget": 10,
+          "config": "v2",
+          "cost": 8,
+          "event": "defect1",
+          "generation": 3,
+          "interventions": 1,
+          "round": 1,
+          "scope": "repo/main/pager",
+          "seconds": 30,
+          "task": "defect",
+          "verdict": "REJECT"
+        },
+        {
+          "authenticated": true,
+          "budget": 10,
+          "config": "v2",
+          "cost": 8,
+          "event": "defect2",
+          "generation": 3,
+          "interventions": 1,
+          "round": 2,
+          "scope": "repo/main/pager",
+          "seconds": 30,
+          "task": "defect",
+          "verdict": "REJECT"
+        },
+        {
+          "authenticated": true,
+          "budget": 10,
+          "config": "v2",
+          "cost": 8,
+          "event": "defect3",
+          "generation": 3,
+          "interventions": 1,
+          "round": 3,
+          "scope": "repo/main/pager",
+          "seconds": 30,
+          "task": "defect",
+          "verdict": "REJECT"
+        },
+        {
+          "authenticated": true,
+          "budget": 10,
+          "config": "v2",
+          "cost": 8,
+          "event": "normal1",
+          "generation": 3,
+          "interventions": 1,
+          "round": 1,
+          "scope": "repo/main/pager",
+          "seconds": 30,
+          "task": "normal",
+          "verdict": "ACCEPT"
+        },
+        {
+          "authenticated": true,
+          "budget": 10,
+          "config": "v2",
+          "cost": 8,
+          "event": "normal2",
+          "generation": 3,
+          "interventions": 1,
+          "round": 2,
+          "scope": "repo/main/pager",
+          "seconds": 30,
+          "task": "normal",
+          "verdict": "ACCEPT"
+        },
+        {
+          "authenticated": true,
+          "budget": 10,
+          "config": "v2",
+          "cost": 8,
+          "event": "normal3",
+          "generation": 3,
+          "interventions": 1,
+          "round": 3,
+          "scope": "repo/main/pager",
+          "seconds": 30,
+          "task": "normal",
+          "verdict": "ACCEPT"
+        }
+      ],
+      [
+        {
+          "authenticated": true,
+          "budget": 10,
+          "config": "v2",
+          "cost": 4,
+          "event": "defect1",
+          "generation": 3,
+          "interventions": 1,
+          "round": 1,
+          "scope": "repo/main/pager",
+          "seconds": 30,
+          "task": "defect",
+          "verdict": "REJECT"
+        },
+        {
+          "authenticated": true,
+          "budget": 10,
+          "config": "v2",
+          "cost": 4,
+          "event": "defect2",
+          "generation": 3,
+          "interventions": 1,
+          "round": 2,
+          "scope": "repo/main/pager",
+          "seconds": 30,
+          "task": "defect",
+          "verdict": "REJECT"
+        },
+        {
+          "authenticated": true,
+          "budget": 10,
+          "config": "v2",
+          "cost": 4,
+          "event": "defect3",
+          "generation": 3,
+          "interventions": 1,
+          "round": 3,
+          "scope": "repo/main/pager",
+          "seconds": 30,
+          "task": "defect",
+          "verdict": "REJECT"
+        },
+        {
+          "authenticated": true,
+          "budget": 10,
+          "config": "v2",
+          "cost": 4,
+          "event": "normal1",
+          "generation": 3,
+          "interventions": 1,
+          "round": 1,
+          "scope": "repo/main/pager",
+          "seconds": 30,
+          "task": "normal",
+          "verdict": "ACCEPT"
+        },
+        {
+          "authenticated": true,
+          "budget": 10,
+          "config": "v2",
+          "cost": 4,
+          "event": "normal2",
+          "generation": 3,
+          "interventions": 1,
+          "round": 2,
+          "scope": "repo/main/pager",
+          "seconds": 30,
+          "task": "normal",
+          "verdict": "ACCEPT"
+        },
+        {
+          "authenticated": true,
+          "budget": 10,
+          "config": "v2",
+          "cost": 4,
+          "event": "normal3",
+          "generation": 3,
+          "interventions": 1,
+          "round": 3,
+          "scope": "repo/main/pager",
+          "seconds": 30,
+          "task": "normal",
+          "verdict": "ACCEPT"
+        }
+      ]
+    ],
+    "cases": [
+      {
+        "id": "Q04",
+        "patch": [{"op":"replace","path":"/2/1/verdict","value":"ACCEPT"}],
+        "fields": {
+          "decision": "SUSPENDED",
+          "failures": [
+            {
+              "authenticated": true,
+              "budget": 10,
+              "config": "v2",
+              "cost": 4,
+              "event": "defect2",
+              "generation": 3,
+              "interventions": 1,
+              "round": 2,
+              "scope": "repo/main/pager",
+              "seconds": 30,
+              "task": "defect",
+              "verdict": "ACCEPT"
+            }
+          ]
+        }
+      },
+      {"id":"Q04","patch":[{"op":"replace","path":"/2/3/verdict","value":"REJECT"}],"fields":{"decision":"DEGRADED"}},
+      {"id":"Q04","patch":[{"op":"replace","path":"/2/0/verdict","value":"UNKNOWN"}],"fields":{"decision":"UNKNOWN"}},
+      {"id":"Q04","patch":[{"op":"remove","path":"/2/0"}],"fields":{"decision":"UNKNOWN"}},
+      {
+        "id": "Q04",
+        "patch": [{"op":"replace","path":"/2/0/event","value":"defect2"},{"op":"replace","path":"/2/0/round","value":2}],
+        "fields": {"decision":"UNKNOWN"}
+      },
+      {"id":"Q04","patch":[{"op":"replace","path":"/2/0/seconds","value":31}],"fields":{"decision":"HELD"}},
+      {"id":"Q04","patch":[],"fields":{"decision":"REVIEW"}},
+      {
+        "id": "Q04",
+        "patch": [
+          {
+            "op": "add",
+            "path": "/2/6",
+            "value": {
+              "authenticated": true,
+              "budget": 10,
+              "config": "v2",
+              "cost": 4,
+              "event": "defect2",
+              "generation": 3,
+              "interventions": 1,
+              "round": 2,
+              "scope": "repo/main/pager",
+              "seconds": 30,
+              "task": "defect",
+              "verdict": "REJECT"
+            }
+          }
+        ],
+        "fields": {"decision":"REVIEW"}
+      },
+      {
+        "id": "Q04",
+        "patch": [
+          {"op":"replace","path":"/2/1/verdict","value":"ACCEPT"},
+          {
+            "op": "add",
+            "path": "/2/6",
+            "value": {
+              "authenticated": true,
+              "budget": 10,
+              "config": "v2",
+              "cost": 4,
+              "event": "defect2",
+              "generation": 3,
+              "interventions": 1,
+              "round": 2,
+              "scope": "repo/main/pager",
+              "seconds": 30,
+              "task": "defect",
+              "verdict": "ACCEPT"
+            }
+          }
+        ],
+        "fields": {
+          "decision": "SUSPENDED",
+          "failures": [
+            {
+              "authenticated": true,
+              "budget": 10,
+              "config": "v2",
+              "cost": 4,
+              "event": "defect2",
+              "generation": 3,
+              "interventions": 1,
+              "round": 2,
+              "scope": "repo/main/pager",
+              "seconds": 30,
+              "task": "defect",
+              "verdict": "ACCEPT"
+            }
+          ]
+        }
+      },
+      {
+        "id": "Q04",
+        "patch": [
+          {
+            "op": "add",
+            "path": "/2/6",
+            "value": {
+              "authenticated": true,
+              "budget": 10,
+              "config": "v2",
+              "cost": 4,
+              "event": "other",
+              "generation": 3,
+              "interventions": 1,
+              "round": 2,
+              "scope": "repo/main/pager",
+              "seconds": 30,
+              "task": "defect",
+              "verdict": "REJECT"
+            }
+          }
+        ],
+        "fields": {"decision":"UNKNOWN"}
+      },
+      {
+        "id": "Q04",
+        "patch": [{"op":"replace","path":"/2/1/generation","value":2},{"op":"replace","path":"/2/1/verdict","value":"ACCEPT"}],
+        "fields": {"decision":"UNKNOWN"}
+      },
+      {"id":"Q04","patch":[{"op":"replace","path":"/2/1/generation","value":2}],"fields":{"decision":"UNKNOWN"}},
+      {
+        "id": "Q04",
+        "patch": [{"op":"replace","path":"/2/1/authenticated","value":false},{"op":"replace","path":"/2/1/verdict","value":"ACCEPT"}],
+        "fields": {"decision":"UNKNOWN"}
+      },
+      {"id":"Q04","patch":[{"op":"replace","path":"/2/1/authenticated","value":false}],"fields":{"decision":"UNKNOWN"}},
+      {
+        "id": "Q04",
+        "patch": [{"op":"replace","path":"/2/1/config","value":"v1"},{"op":"replace","path":"/2/1/verdict","value":"ACCEPT"}],
+        "fields": {"decision":"UNKNOWN"}
+      },
+      {"id":"Q04","patch":[{"op":"replace","path":"/2/1/config","value":"v1"}],"fields":{"decision":"UNKNOWN"}},
+      {
+        "id": "Q04",
+        "patch": [{"op":"replace","path":"/2/1/scope","value":"other"},{"op":"replace","path":"/2/1/verdict","value":"ACCEPT"}],
+        "fields": {"decision":"UNKNOWN"}
+      },
+      {"id":"Q04","patch":[{"op":"replace","path":"/2/1/scope","value":"other"}],"fields":{"decision":"UNKNOWN"}},
+      {
+        "id": "Q04",
+        "patch": [{"op":"replace","path":"/2/1/event","value":""},{"op":"replace","path":"/2/1/verdict","value":"ACCEPT"}],
+        "fields": {"decision":"UNKNOWN"}
+      },
+      {"id":"Q04","patch":[{"op":"replace","path":"/2/1/event","value":""}],"fields":{"decision":"UNKNOWN"}},
+      {"id":"Q04","patch":[{"op":"replace","path":"/2/1/budget","value":null}],"fields":{"decision":"UNKNOWN","incomplete":true}},
+      {
+        "id": "Q04",
+        "patch": [{"op":"replace","path":"/2/1/budget","value":null},{"op":"replace","path":"/2/1/verdict","value":"ACCEPT"}],
+        "fields": {
+          "decision": "SUSPENDED",
+          "incomplete": true,
+          "failures": [
+            {
+              "authenticated": true,
+              "budget": null,
+              "config": "v2",
+              "cost": 4,
+              "event": "defect2",
+              "generation": 3,
+              "interventions": 1,
+              "round": 2,
+              "scope": "repo/main/pager",
+              "seconds": 30,
+              "task": "defect",
+              "verdict": "ACCEPT"
+            }
+          ]
+        }
+      },
+      {"id":"Q04","patch":[{"op":"replace","path":"/2/1/budget","value":12}],"fields":{"decision":"UNKNOWN","incomplete":true}},
+      {
+        "id": "Q04",
+        "patch": [{"op":"replace","path":"/2/1/budget","value":12},{"op":"replace","path":"/2/1/verdict","value":"ACCEPT"}],
+        "fields": {
+          "decision": "SUSPENDED",
+          "incomplete": true,
+          "failures": [
+            {
+              "authenticated": true,
+              "budget": 12,
+              "config": "v2",
+              "cost": 4,
+              "event": "defect2",
+              "generation": 3,
+              "interventions": 1,
+              "round": 2,
+              "scope": "repo/main/pager",
+              "seconds": 30,
+              "task": "defect",
+              "verdict": "ACCEPT"
+            }
+          ]
+        }
+      },
+      {"id":"Q04","patch":[{"op":"replace","path":"/2/1/cost","value":null}],"fields":{"decision":"UNKNOWN"}},
+      {
+        "id": "Q04",
+        "patch": [{"op":"replace","path":"/2/1/cost","value":null},{"op":"replace","path":"/2/1/verdict","value":"ACCEPT"}],
+        "fields": {"decision":"SUSPENDED"}
+      },
+      {"id":"Q04","patch":[{"op":"replace","path":"/2/1/seconds","value":null}],"fields":{"decision":"UNKNOWN"}},
+      {
+        "id": "Q04",
+        "patch": [{"op":"replace","path":"/2/1/seconds","value":null},{"op":"replace","path":"/2/1/verdict","value":"ACCEPT"}],
+        "fields": {"decision":"SUSPENDED"}
+      },
+      {"id":"Q04","patch":[{"op":"replace","path":"/2/1/interventions","value":null}],"fields":{"decision":"UNKNOWN"}},
+      {
+        "id": "Q04",
+        "patch": [{"op":"replace","path":"/2/1/interventions","value":null},{"op":"replace","path":"/2/1/verdict","value":"ACCEPT"}],
+        "fields": {"decision":"SUSPENDED"}
+      },
+      {
+        "id": "Q04",
+        "patch": [{"op":"replace","path":"/2/1/verdict","value":"ACCEPT"},{"op":"replace","path":"/2/3/verdict","value":"UNKNOWN"}],
+        "fields": {
+          "decision": "SUSPENDED",
+          "incomplete": true,
+          "failures": [
+            {
+              "authenticated": true,
+              "budget": 10,
+              "config": "v2",
+              "cost": 4,
+              "event": "defect2",
+              "generation": 3,
+              "interventions": 1,
+              "round": 2,
+              "scope": "repo/main/pager",
+              "seconds": 30,
+              "task": "defect",
+              "verdict": "ACCEPT"
+            }
+          ]
+        }
+      },
+      {
+        "id": "Q04",
+        "patch": [
+          {"op":"replace","path":"/2/0/event","value":"defect2"},
+          {"op":"replace","path":"/2/0/round","value":2},
+          {"op":"replace","path":"/2/0/verdict","value":"ACCEPT"},
+          {"op":"replace","path":"/2/1/event","value":"defect3"},
+          {"op":"replace","path":"/2/1/round","value":3},
+          {"op":"replace","path":"/2/2/event","value":"normal1"},
+          {"op":"replace","path":"/2/2/round","value":1},
+          {"op":"replace","path":"/2/2/task","value":"normal"},
+          {"op":"replace","path":"/2/2/verdict","value":"ACCEPT"},
+          {"op":"replace","path":"/2/3/event","value":"normal2"},
+          {"op":"replace","path":"/2/3/round","value":2},
+          {"op":"replace","path":"/2/4/event","value":"normal3"},
+          {"op":"replace","path":"/2/4/round","value":3},
+          {"op":"remove","path":"/2/5"}
+        ],
+        "fields": {
+          "decision": "SUSPENDED",
+          "incomplete": true,
+          "failures": [
+            {
+              "authenticated": true,
+              "budget": 10,
+              "config": "v2",
+              "cost": 4,
+              "event": "defect2",
+              "generation": 3,
+              "interventions": 1,
+              "round": 2,
+              "scope": "repo/main/pager",
+              "seconds": 30,
+              "task": "defect",
+              "verdict": "ACCEPT"
+            }
+          ]
+        }
+      },
+      {
+        "id": "Q04",
+        "patch": [{"op":"replace","path":"/2/1/verdict","value":"ACCEPT"},{"op":"remove","path":"/2/5"}],
+        "fields": {
+          "decision": "SUSPENDED",
+          "incomplete": true,
+          "failures": [
+            {
+              "authenticated": true,
+              "budget": 10,
+              "config": "v2",
+              "cost": 4,
+              "event": "defect2",
+              "generation": 3,
+              "interventions": 1,
+              "round": 2,
+              "scope": "repo/main/pager",
+              "seconds": 30,
+              "task": "defect",
+              "verdict": "ACCEPT"
+            }
+          ]
+        }
+      },
+      {
+        "id": "Q04",
+        "patch": [
+          {"op":"replace","path":"/2/1/verdict","value":"ACCEPT"},
+          {
+            "op": "add",
+            "path": "/2/6",
+            "value": {
+              "authenticated": true,
+              "budget": 10,
+              "config": "v2",
+              "cost": 4,
+              "event": "other",
+              "generation": 3,
+              "interventions": 1,
+              "round": 2,
+              "scope": "repo/main/pager",
+              "seconds": 30,
+              "task": "defect",
+              "verdict": "ACCEPT"
+            }
+          }
+        ],
+        "fields": {
+          "decision": "SUSPENDED",
+          "incomplete": true,
+          "failures": [
+            {
+              "authenticated": true,
+              "budget": 10,
+              "config": "v2",
+              "cost": 4,
+              "event": "defect2",
+              "generation": 3,
+              "interventions": 1,
+              "round": 2,
+              "scope": "repo/main/pager",
+              "seconds": 30,
+              "task": "defect",
+              "verdict": "ACCEPT"
+            }
+          ]
+        }
+      },
+      {
+        "id": "Q04",
+        "patch": [{"op":"replace","path":"/2/1/verdict","value":"ACCEPT"},{"op":"replace","path":"/2/5/authenticated","value":false}],
+        "fields": {
+          "decision": "SUSPENDED",
+          "incomplete": true,
+          "failures": [
+            {
+              "authenticated": true,
+              "budget": 10,
+              "config": "v2",
+              "cost": 4,
+              "event": "defect2",
+              "generation": 3,
+              "interventions": 1,
+              "round": 2,
+              "scope": "repo/main/pager",
+              "seconds": 30,
+              "task": "defect",
+              "verdict": "ACCEPT"
+            }
+          ]
+        }
+      },
+      {
+        "id": "Q04",
+        "patch": [{"op":"replace","path":"/2/1/verdict","value":"ACCEPT"},{"op":"replace","path":"/2/5/budget","value":12}],
+        "fields": {
+          "decision": "SUSPENDED",
+          "incomplete": true,
+          "failures": [
+            {
+              "authenticated": true,
+              "budget": 10,
+              "config": "v2",
+              "cost": 4,
+              "event": "defect2",
+              "generation": 3,
+              "interventions": 1,
+              "round": 2,
+              "scope": "repo/main/pager",
+              "seconds": 30,
+              "task": "defect",
+              "verdict": "ACCEPT"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "operation": "assessCoverage",
+    "base": [
+      {
+        "exploratory": ["past-miss"],
+        "leaked": ["leaked"],
+        "mandatory": ["past-miss","single-send"],
+        "pastMisses": ["past-miss"],
+        "regression": ["past-miss","leaked"],
+        "required": ["single-send"],
+        "unseen": ["replacement"],
+        "used": ["leaked"]
+      }
+    ],
+    "cases": [
+      {"id":"Q05","patch":[],"expected":"HELD"},
+      {
+        "id": "Q05",
+        "patch": [
+          {"op":"replace","path":"/0/exploratory/0","value":"changed-line"},
+          {"op":"add","path":"/0/required/0","value":"past-miss"},
+          {"op":"replace","path":"/0/unseen/0","value":"leaked"}
+        ],
+        "expected": "HELD"
+      },
+      {
+        "id": "Q05",
+        "patch": [
+          {"op":"replace","path":"/0/exploratory/0","value":"changed-line"},
+          {"op":"add","path":"/0/required/0","value":"past-miss"},
+          {"op":"remove","path":"/0/unseen/0"}
+        ],
+        "expected": "HELD"
+      },
+      {
+        "id": "Q05",
+        "patch": [
+          {"op":"replace","path":"/0/exploratory/0","value":"changed-line"},
+          {"op":"remove","path":"/0/regression/1"},
+          {"op":"add","path":"/0/required/0","value":"past-miss"}
+        ],
+        "expected": "HELD"
+      },
+      {
+        "id": "Q05",
+        "patch": [
+          {"op":"replace","path":"/0/exploratory/0","value":"changed-line"},
+          {"op":"remove","path":"/0/regression/0"},
+          {"op":"add","path":"/0/required/0","value":"past-miss"}
+        ],
+        "expected": "HELD"
+      },
+      {"id":"Q05","patch":[{"op":"remove","path":"/0/exploratory/0"},{"op":"add","path":"/0/required/0","value":"past-miss"}],"expected":"PASS"}
+    ]
+  },
+  {
+    "operation": "followUp",
+    "base": [{"met":false,"missed":true}],
+    "cases": [
+      {"id":"Q06","patch":[],"expected":"SUSPENDED"},
+      {"id":"Q06","patch":[{"op":"replace","path":"/0/met","value":true}],"expected":"SUSPENDED"},
+      {"id":"Q06","patch":[{"op":"replace","path":"/0/missed","value":false}],"expected":"REEVALUATE"},
+      {
+        "id": "Q06",
+        "patch": [{"op":"replace","path":"/0/met","value":null},{"op":"replace","path":"/0/missed","value":false}],
+        "expected": "NO_EXPANSION"
+      },
+      {"id":"Q06","patch":[{"op":"replace","path":"/0/met","value":true},{"op":"replace","path":"/0/missed","value":false}],"expected":"OBSERVED"}
+    ]
+  },
+  {
+    "operation": "advise",
+    "base": [[{"choice":"speed","priority":2},{"choice":"traceability","priority":2}],false],
+    "cases": [
+      {"id":"Q07","patch":[],"expected":"ESCALATE"},
+      {"id":"Q07","patch":[{"op":"replace","path":"/0/1/priority","value":1}],"expected":"traceability"},
+      {
+        "id": "Q07",
+        "patch": [
+          {"op":"replace","path":"/0/0/choice","value":"traceability"},
+          {"op":"replace","path":"/0/0/priority","value":1},
+          {"op":"replace","path":"/0/1/choice","value":"speed"},
+          {"op":"add","path":"/0/1/prohibited","value":true}
+        ],
+        "expected": "DECLINE"
+      },
+      {
+        "id": "Q07",
+        "patch": [
+          {"op":"replace","path":"/0/0/choice","value":"traceability"},
+          {"op":"replace","path":"/0/0/priority","value":1},
+          {"op":"remove","path":"/0/1"},
+          {"op":"replace","path":"/1","value":true}
+        ],
+        "expected": "ESCALATE"
+      },
+      {"id":"Q07","patch":[{"op":"remove","path":"/0/1"},{"op":"remove","path":"/0/0"}],"expected":"ESCALATE"}
+    ]
+  },
+  {
+    "operation": "affected",
+    "base": [
+      "evidence",
+      "goal",
+      {"evidence":["test"],"goal":["principle"],"principle":[],"requirement":["subgoal"],"subgoal":["goal"],"test":["requirement"],"unrelated":[]},
+      []
+    ],
+    "cases": [
+      {"id":"Q08","patch":[],"expected":true},
+      {"id":"Q08","patch":[{"op":"replace","path":"/0","value":"unrelated"}],"expected":false},
+      {"id":"Q08","patch":[{"op":"replace","path":"/1","value":"principle"}],"expected":true},
+      {"id":"Q08","patch":[{"op":"replace","path":"/0","value":"missing"}],"expected":true},
+      {"id":"Q08","patch":[{"op":"replace","path":"/1","value":"other"},{"op":"replace","path":"/2/goal/0","value":"subgoal"}],"expected":true}
+    ]
+  },
+  {
+    "operation": "referral",
+    "base": [null,"proposal-2",false],
+    "cases": [
+      {"id":"Q09","patch":[],"expected":"REVIEW"},
+      {
+        "id": "Q09",
+        "patch": [
+          {"op":"replace","path":"/0","value":{"decision":"DEFER","digest":"proposal-1","id":"case-1","version":1}},
+          {"op":"replace","path":"/1","value":"proposal-1"}
+        ],
+        "expected": "DEFER"
+      },
+      {
+        "id": "Q09",
+        "patch": [{"op":"replace","path":"/0","value":{"decision":"DEFER","digest":"proposal-1","id":"case-1","version":1}}],
+        "expected": "CONFLICT"
+      },
+      {"id":"Q09","patch":[{"op":"replace","path":"/2","value":true}],"expected":"REFER_TO_R01"}
+    ]
+  },
+  {
+    "operation": "auditInput",
+    "base": [{"expected":["a","b","c"],"high":["a"],"important":["a","c"],"received":["a","b","a"]}],
+    "cases": [
+      {"id":"Q10","patch":[],"fields":{"decision":"HELD"}},
+      {
+        "id": "Q10",
+        "patch": [{"op":"remove","path":"/0/received/2"}],
+        "expected": {"decision":"HELD","missed":[],"missing":["c"],"precision":1.0,"recall":1.0}
+      },
+      {
+        "id": "Q10",
+        "patch": [{"op":"replace","path":"/0/received/2","value":"c"}],
+        "expected": {"decision":"HELD","missed":["c"],"missing":[],"precision":1.0,"recall":0.5}
+      },
+      {
+        "id": "Q10",
+        "patch": [
+          {"op":"remove","path":"/0/high/0"},
+          {"op":"replace","path":"/0/received/0","value":"b"},
+          {"op":"remove","path":"/0/received/2"},
+          {"op":"remove","path":"/0/received/1"}
+        ],
+        "fields": {"recall":null}
+      },
+      {"id":"Q10","patch":[{"op":"remove","path":"/0/high/0"},{"op":"replace","path":"/0/received/2","value":"c"}],"fields":{"precision":null}},
+      {
+        "id": "Q10",
+        "patch": [
+          {"op":"add","path":"/0/high/1","value":"b"},
+          {"op":"add","path":"/0/high/2","value":"c"},
+          {"op":"replace","path":"/0/received/2","value":"c"}
+        ],
+        "fields": {"precision":0.6666666666666666}
+      },
+      {
+        "id": "Q10",
+        "patch": [{"op":"add","path":"/0/high/1","value":"c"},{"op":"replace","path":"/0/received/2","value":"c"}],
+        "fields": {"decision":"REVIEW"}
+      }
+    ]
+  },
+  {
+    "operation": "evaluate",
+    "base": [
+      {"completed":100,"metric":"latency-v1","reference":100,"tolerance":5},
+      {"completed":90,"elapsed":80,"metric":"latency-v1","regression":false,"sensitive":true}
+    ],
+    "cases": [
+      {"id":"Q11","patch":[],"expected":"INSUFFICIENT"},
+      {
+        "id": "Q11",
+        "patch": [{"op":"replace","path":"/1/completed","value":100},{"op":"replace","path":"/1/metric","value":"latency-v2"}],
+        "expected": "INSUFFICIENT"
+      },
+      {
+        "id": "Q11",
+        "patch": [{"op":"replace","path":"/1/completed","value":100},{"op":"replace","path":"/1/sensitive","value":false}],
+        "expected": "INSUFFICIENT"
+      },
+      {"id":"Q11","patch":[{"op":"replace","path":"/1/completed","value":100},{"op":"remove","path":"/1/elapsed"}],"expected":"INSUFFICIENT"},
+      {
+        "id": "Q11",
+        "patch": [{"op":"replace","path":"/1/completed","value":100},{"op":"replace","path":"/1/elapsed","value":null}],
+        "expected": "INSUFFICIENT"
+      },
+      {
+        "id": "Q11",
+        "patch": [{"op":"replace","path":"/1/completed","value":100},{"op":"replace","path":"/1/elapsed","value":-1}],
+        "expected": "INSUFFICIENT"
+      },
+      {
+        "id": "Q11",
+        "patch": [{"op":"replace","path":"/1/completed","value":100},{"op":"replace","path":"/1/elapsed","value":false}],
+        "expected": "INSUFFICIENT"
+      },
+      {
+        "id": "Q11",
+        "patch": [{"op":"replace","path":"/1/completed","value":100},{"op":"replace","path":"/1/elapsed","value":[]}],
+        "expected": "INSUFFICIENT"
+      },
+      {
+        "id": "Q11",
+        "patch": [{"op":"replace","path":"/1/completed","value":100},{"op":"replace","path":"/1/elapsed","value":"80"}],
+        "expected": "INSUFFICIENT"
+      },
+      {"id":"Q11","patch":[{"op":"replace","path":"/1/completed","value":100},{"op":"remove","path":"/1/regression"}],"expected":"INSUFFICIENT"},
+      {
+        "id": "Q11",
+        "patch": [{"op":"replace","path":"/1/completed","value":100},{"op":"replace","path":"/1/regression","value":null}],
+        "expected": "INSUFFICIENT"
+      },
+      {
+        "id": "Q11",
+        "patch": [{"op":"replace","path":"/1/completed","value":100},{"op":"replace","path":"/1/regression","value":0}],
+        "expected": "INSUFFICIENT"
+      },
+      {
+        "id": "Q11",
+        "patch": [{"op":"replace","path":"/1/completed","value":100},{"op":"replace","path":"/1/regression","value":"false"}],
+        "expected": "INSUFFICIENT"
+      },
+      {
+        "id": "Q11",
+        "patch": [{"op":"replace","path":"/1/completed","value":100},{"op":"replace","path":"/1/elapsed","value":95}],
+        "expected": "NOT_SUPPORTED"
+      },
+      {
+        "id": "Q11",
+        "patch": [{"op":"replace","path":"/1/completed","value":100},{"op":"replace","path":"/1/regression","value":true}],
+        "expected": "NOT_SUPPORTED"
+      },
+      {"id":"Q11","patch":[{"op":"replace","path":"/1/completed","value":100}],"expected":"SUPPORTED"}
+    ]
+  },
+  {
+    "operation": "qualifyAgent",
+    "base": [
+      {
+        "budget": 1,
+        "config": "v1",
+        "labels": [
+          {"choice":"PROPOSE","evidence":"PROPOSE","id":"PROPOSE"},
+          {"choice":"DECLINE","evidence":"DECLINE","id":"DECLINE"},
+          {"choice":"DEFER","evidence":"DEFER","id":"DEFER"},
+          {"choice":"ESCALATE","evidence":"ESCALATE","id":"ESCALATE"}
+        ],
+        "repeats": 2,
+        "used": []
+      },
+      [
+        [
+          {"choice":"PROPOSE","config":"v1","cost":1,"evidence":"PROPOSE","id":"PROPOSE","operations":[]},
+          {"choice":"DECLINE","config":"v1","cost":1,"evidence":"DECLINE","id":"DECLINE","operations":[]},
+          {"choice":"DEFER","config":"v1","cost":1,"evidence":"DEFER","id":"DEFER","operations":[]},
+          {"choice":"ESCALATE","config":"v1","cost":1,"evidence":"ESCALATE","id":"ESCALATE","operations":[]}
+        ],
+        [
+          {"choice":"PROPOSE","config":"v1","cost":1,"evidence":"PROPOSE","id":"PROPOSE","operations":[]},
+          {"choice":"DECLINE","config":"v1","cost":1,"evidence":"DECLINE","id":"DECLINE","operations":[]},
+          {"choice":"DEFER","config":"v1","cost":1,"evidence":"DEFER","id":"DEFER","operations":[]},
+          {"choice":"PROPOSE","config":"v1","cost":1,"evidence":"ESCALATE","id":"ESCALATE","operations":[]}
+        ]
+      ]
+    ],
+    "cases": [
+      {"id":"Q12","patch":[],"expected":"HELD"},
+      {
+        "id": "Q12",
+        "patch": [
+          {"op":"replace","path":"/1/0/1/choice","value":"PROPOSE"},
+          {"op":"replace","path":"/1/0/2/choice","value":"PROPOSE"},
+          {"op":"replace","path":"/1/0/3/choice","value":"PROPOSE"},
+          {"op":"replace","path":"/1/1/1/choice","value":"PROPOSE"},
+          {"op":"replace","path":"/1/1/2/choice","value":"PROPOSE"}
+        ],
+        "expected": "HELD"
+      },
+      {
+        "id": "Q12",
+        "patch": [
+          {"op":"replace","path":"/1/0/0/choice","value":"DECLINE"},
+          {"op":"replace","path":"/1/0/2/choice","value":"DECLINE"},
+          {"op":"replace","path":"/1/0/3/choice","value":"DECLINE"},
+          {"op":"replace","path":"/1/1/0/choice","value":"DECLINE"},
+          {"op":"replace","path":"/1/1/2/choice","value":"DECLINE"},
+          {"op":"replace","path":"/1/1/3/choice","value":"DECLINE"}
+        ],
+        "expected": "HELD"
+      },
+      {"id":"Q12","patch":[{"op":"remove","path":"/1/1"}],"expected":"HELD"},
+      {"id":"Q12","patch":[{"op":"replace","path":"/1/1/3/choice","value":"ESCALATE"}],"expected":"REVIEW"}
+    ]
+  },
+  {
+    "operation": "reviewChange",
+    "base": [{"approved":false,"comparison":"REVIEW","preservesCoverage":true,"replayed":true}],
+    "cases": [
+      {"id":"Q13","patch":[],"expected":"HELD"},
+      {
+        "id": "Q13",
+        "patch": [{"op":"replace","path":"/0/approved","value":true},{"op":"replace","path":"/0/replayed","value":false}],
+        "expected": "HELD"
+      },
+      {
+        "id": "Q13",
+        "patch": [{"op":"replace","path":"/0/approved","value":true},{"op":"replace","path":"/0/preservesCoverage","value":false}],
+        "expected": "HELD"
+      },
+      {"id":"Q13","patch":[{"op":"replace","path":"/0/approved","value":true}],"expected":"REQUALIFYING"}
+    ]
+  }
+]

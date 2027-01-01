@@ -1,46 +1,20 @@
 [package]
 name = "swdf"
-version = "1.0.0"
+version = "0.1.0"
 edition = "2024"
-rust-version = "1.87"
 publish = false
-
-[features]
-default = []
-typescript = ["dep:oxc_allocator", "dep:oxc_ast", "dep:oxc_parser", "dep:oxc_span", "dep:rquickjs"]
 
 [dependencies]
 anyhow = "1"
 base64 = "0.22"
-httpdate = "1"
+hex = "0.4"
 jsonschema = { version = "0.49", default-features = false }
-oxc_allocator = { version = "0.74", optional = true }
-oxc_ast = { version = "0.74", optional = true }
-oxc_parser = { version = "0.74", optional = true }
-oxc_span = { version = "0.74", optional = true }
-proc-macro2 = { version = "1", features = ["span-locations"] }
-regex = "1"
-reqwest = { version = "0.13", default-features = false, features = ["blocking", "json", "rustls"] }
 ring = "0.17"
-rquickjs = { version = "0.11", optional = true }
 rusqlite = { version = "0.37", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1", features = ["raw_value"] }
+serde_json = "1"
 sha2 = "0.10"
-syn = { version = "2", features = ["full"] }
+rustix = { version = "1", features = ["fs"] }
+
+[dev-dependencies]
 tempfile = "3"
-unicode-normalization = "0.1"
-
-[target.'cfg(unix)'.dependencies]
-libc = "0.2"
-rustix = { version = "1", features = ["fs", "process", "termios", "event"] }
-unicode-width = "0.2"
-
-[workspace]
-members = ["spec", "test/mutants"]
-default-members = ["."]
-resolver = "3"
-
-[profile.dev]
-debug = 0
-incremental = false

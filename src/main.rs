@@ -1,118 +1,106 @@
-use anyhow::{Result, bail, ensure};
-use std::{
-    io::{self, Read},
-    path::Path,
-    process::ExitCode,
-};
+mod maintenance;
 
-fn read_input() -> Result<String> {
-    let mut text = String::new();
-    io::stdin().read_to_string(&mut text)?;
-    Ok(text)
-}
+use anyhow::{Context, Result, bail};
+use serde_json::json;
+use std::{env, fs, path::Path, process::ExitCode};
+use swdf::local::autonomy;
+use swdf::{contract, discovery, local, pager};
 
-fn run() -> Result<ExitCode> {
-    let args: Vec<_> = std::env::args_os()
-        .skip(1)
-        .map(|arg| arg.into_string().unwrap_or_default())
-        .collect();
-    let args: Vec<_> = args.iter().map(String::as_str).collect();
-    #[cfg(unix)]
-    match args.as_slice() {
-        ["tui", rest @ ..] if rest.len() <= 1 => {
-            swdf::watch::tui(rest.first().copied())?;
+const USAGE: &str = "swdf demo DIR | input DIR | run DIR ANSWER.json... | inspect DIR | reconcile DIR | observe DIR VIEWS INVALID FORWARD_BOOL | verify EXPR | answers | scan DIR CONFIG | watch DIR CONFIG [COUNT] | patrol-status DIR | monitor DIR | auto-init DIR [CONFIG] | auto DIR [COUNT] | auto-status DIR | auto-monitor DIR [--watch] | auto-reconcile DIR | auto-stop DIR | maintenance-watch SOURCE DIR BASE SHA256";
+
+fn main() -> Result<ExitCode> {
+    let args: Vec<String> = env::args().skip(1).collect();
+    let result = match args.as_slice() {
+        [op] if op == "--help" || op == "-h" => {
+            println!("{USAGE}");
             return Ok(ExitCode::SUCCESS);
         }
-        ["--record", "worker", rest @ ..] => {
-            use swdf::watch::{self, Mode};
-            let mode = match rest {
-                ["--self"] => Mode::SelfCheck,
-                ["--local"] => Mode::Local,
-                ["--plan", ..] => Mode::Plan,
-                ["--profile", ..] => Mode::Profile,
-                _ => Mode::Worker,
-            };
-            let apply = matches!(
-                rest,
-                ["--profile", _, "--apply", _]
-                    | ["--plan", _, "--base", _, "--verify", _, "--write"]
+        [op, source, dir, base, digest] if op == "maintenance-watch" => {
+            maintenance::watch(Path::new(source), Path::new(dir), base, digest)?;
+            return Ok(ExitCode::SUCCESS);
+        }
+        [op, dir, args @ ..] if op == "auto-init" && args.len() <= 1 => {
+            autonomy::init(Path::new(dir), args.first().map(Path::new))?
+        }
+        [op, dir, args @ ..] if op == "auto" && args.len() <= 1 => {
+            let count = args.first().map(|v| v.parse()).transpose()?;
+            return Ok(if autonomy::run_loop(Path::new(dir), count)? {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            });
+        }
+        [op, dir] if op == "auto-status" => autonomy::status(Path::new(dir))?,
+        [op, dir, watch] if op == "auto-monitor" && watch == "--watch" => {
+            autonomy::watchdog(Path::new(dir))?
+        }
+        [op, dir] if op == "auto-reconcile" => autonomy::reconcile(Path::new(dir))?,
+        [op, dir] if op == "auto-monitor" => autonomy::monitor(Path::new(dir))?,
+        [op, dir] if op == "auto-stop" => {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&autonomy::stop(Path::new(dir))?)?
             );
-            return watch::record(mode, apply, || dispatch(&args[1..]));
+            return Ok(ExitCode::SUCCESS);
         }
-        _ => {}
-    }
-    dispatch(&args)
-}
-
-fn dispatch(args: &[&str]) -> Result<ExitCode> {
-    let value = match args {
-        ["inspect-merge", base, head, merge] => {
-            swdf::github::inspect_merge(Path::new("."), base, head, merge)
-        }
-        ["worker", "--capabilities"] => {
-            let languages: &[&str] = if cfg!(feature = "typescript") {
-                &["rust", "typescript"]
+        [op, dir, config] if op == "scan" => discovery::scan(Path::new(dir), Path::new(config))?,
+        [op, dir, config, rest @ ..] if op == "watch" && rest.len() <= 1 => {
+            let count = rest.first().map(|s| s.parse()).transpose()?;
+            let ok = discovery::watch(Path::new(dir), Path::new(config), count)?;
+            return Ok(if ok {
+                ExitCode::SUCCESS
             } else {
-                &["rust"]
-            };
-            Ok(serde_json::json!({"default":"rust","languages":languages}))
+                ExitCode::FAILURE
+            });
         }
-        #[cfg(feature = "typescript")]
-        ["worker", "--local"] => swdf::autonomy::run_local(),
-        #[cfg(not(feature = "typescript"))]
-        ["worker", "--local"] | ["demo" | "execute" | "static-check", ..] => {
-            bail!("TYPESCRIPT_DISABLED")
-        }
-        #[cfg(unix)]
-        ["worker", "--plan", path, rest @ ..] => {
-            swdf::autonomy::Worker::run_plan(Path::new(path), rest)
-        }
-        #[cfg(unix)]
-        ["worker", "--self"] => swdf::autonomy::Worker::maintain_self(None),
-        ["worker", "--self", "--apply", ..] => bail!("SELF_APPLY_REMOVED"),
-        #[cfg(unix)]
-        ["worker", "--profile", path] => swdf::autonomy::Worker::run_profile(Path::new(path), None),
-        #[cfg(unix)]
-        ["worker", "--profile", path, "--apply", base] => {
-            swdf::autonomy::Worker::run_profile(Path::new(path), Some(base))
-        }
-        #[cfg(feature = "typescript")]
-        ["demo"] => swdf::demo::run(false),
-        #[cfg(feature = "typescript")]
-        ["demo", "--multi"] => swdf::demo::run(true),
-        #[cfg(feature = "typescript")]
-        ["demo", ..] => bail!("usage: swdf demo [--multi]"),
-        ["order"] => {
-            let order = swdf::call("parseOrder", &[read_input()?.into()])?;
-            ensure!(!order.is_null(), "INVALID_ORDER");
-            Ok(order)
-        }
-        ["gate"] => swdf::assess_snapshot(&read_input()?).map_err(anyhow::Error::msg),
-        #[cfg(feature = "typescript")]
-        ["execute"] => swdf::runner::execute(&serde_json::from_str(&read_input()?)?),
-        #[cfg(feature = "typescript")]
-        ["static-check"] => {
-            swdf::candidate::static_check::run(&serde_json::from_str(&read_input()?)?)
-        }
-        _ => bail!(
-            "usage: swdf tui [RUN_ID] | swdf [--record] worker ... | swdf gate | order | worker --capabilities | worker --plan FILE [--base BASE [--edits FILE | --verify DIGEST [--write]]] | worker --profile FILE [--apply BASE] | worker --self | inspect-merge BASE HEAD MERGE{}",
-            if cfg!(feature = "typescript") {
-                " | worker --local | demo [--multi] | execute | static-check"
+        [op, dir] if op == "patrol-status" => discovery::status(Path::new(dir))?,
+        [op, dir] if op == "monitor" => {
+            let ok = discovery::monitor(Path::new(dir))?;
+            return Ok(if ok {
+                ExitCode::SUCCESS
             } else {
-                ""
-            }
-        ),
-    }?;
-    println!("{value}");
-    Ok(ExitCode::SUCCESS)
-}
-
-fn main() -> ExitCode {
-    match run() {
-        Ok(code) => code,
-        Err(error) => {
-            eprintln!("{error}");
-            ExitCode::FAILURE
+                ExitCode::FAILURE
+            });
         }
+        [op, dir] if op == "inspect" => local::inspect(Path::new(dir))?,
+        [op, dir] if op == "demo" => local::run(Path::new(dir), &local::demo_answers())?,
+        [op, dir, files @ ..] if op == "run" && (1..=3).contains(&files.len()) => {
+            let answers = files
+                .iter()
+                .map(|f| contract::parse(&fs::read(f).with_context(|| f.clone())?))
+                .collect::<Result<Vec<_>>>()?;
+            local::run(Path::new(dir), &answers)?
+        }
+        [op, dir] if op == "input" => {
+            use std::io::Write;
+            std::io::stdout().write_all(&local::next_input(Path::new(dir))?)?;
+            return Ok(ExitCode::SUCCESS);
+        }
+        [op, dir] if op == "reconcile" => local::reconcile(Path::new(dir))?,
+        [op, dir, views, invalid, forward] if op == "observe" => local::follow_up(
+            Path::new(dir),
+            views.parse()?,
+            invalid.parse()?,
+            forward.parse()?,
+        )?,
+        [op, expression] if op == "verify" => {
+            let report = pager::verify(expression)?;
+            json!({"passed":report.passed(),"repairable":report.repairable(),"report":report})
+        }
+        [op] if op == "answers" => json!(local::demo_answers()),
+        _ => bail!("{USAGE}"),
+    };
+    println!("{}", serde_json::to_string_pretty(&result)?);
+    if result["status"] == "RUNNING" {
+        return Ok(ExitCode::from(2));
     }
+    if result["passed"] == false || !result["reason"].is_null() {
+        return Ok(ExitCode::FAILURE);
+    }
+    Ok(match result["phase"].as_str() {
+        None | Some("MERGED") => ExitCode::SUCCESS,
+        Some("UNKNOWN") => ExitCode::from(3),
+        Some("HELD" | "INCIDENT") => ExitCode::FAILURE,
+        Some(_) => ExitCode::from(2),
+    })
 }
