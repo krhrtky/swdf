@@ -1,16 +1,22 @@
+mod maintenance;
+
 use anyhow::{Context, Result, bail};
 use serde_json::json;
 use std::{env, fs, path::Path, process::ExitCode};
 use swdf::local::autonomy;
 use swdf::{contract, discovery, local, pager};
 
-const USAGE: &str = "swdf demo DIR | input DIR | run DIR ANSWER.json... | inspect DIR | reconcile DIR | observe DIR VIEWS INVALID FORWARD_BOOL | verify EXPR | answers | scan DIR CONFIG | watch DIR CONFIG [COUNT] | patrol-status DIR | monitor DIR | auto-init DIR [CONFIG] | auto DIR [COUNT] | auto-status DIR | auto-monitor DIR [--watch] | auto-reconcile DIR | auto-stop DIR";
+const USAGE: &str = "swdf demo DIR | input DIR | run DIR ANSWER.json... | inspect DIR | reconcile DIR | observe DIR VIEWS INVALID FORWARD_BOOL | verify EXPR | answers | scan DIR CONFIG | watch DIR CONFIG [COUNT] | patrol-status DIR | monitor DIR | auto-init DIR [CONFIG] | auto DIR [COUNT] | auto-status DIR | auto-monitor DIR [--watch] | auto-reconcile DIR | auto-stop DIR | maintenance-watch SOURCE DIR BASE SHA256";
 
 fn main() -> Result<ExitCode> {
     let args: Vec<String> = env::args().skip(1).collect();
     let result = match args.as_slice() {
         [op] if op == "--help" || op == "-h" => {
             println!("{USAGE}");
+            return Ok(ExitCode::SUCCESS);
+        }
+        [op, source, dir, base, digest] if op == "maintenance-watch" => {
+            maintenance::watch(Path::new(source), Path::new(dir), base, digest)?;
             return Ok(ExitCode::SUCCESS);
         }
         [op, dir, args @ ..] if op == "auto-init" && args.len() <= 1 => {
