@@ -117,6 +117,7 @@ struct Feed {
 pub(super) struct Batch {
     pub id: String,
     pub through: u64,
+    pub received: u64,
     pub records: BTreeMap<String, Record>,
     pub duplicates: usize,
 }
@@ -139,6 +140,7 @@ impl Feed {
         Ok(Batch {
             id: source.id.clone(),
             through: self.through,
+            received: now,
             records,
             duplicates,
         })
@@ -206,7 +208,13 @@ fn text<'a>(v: &'a Value, key: &str) -> Result<&'a str> {
 }
 
 fn stamp(db: &Connection, date: &str) -> Result<u64> {
-    Ok(db.query_row("SELECT unixepoch(?)", [date], |r| r.get(0))?)
+    db.query_row(
+        "SELECT unixepoch(?1) WHERE unixepoch(?1) > 0
+            AND strftime('%Y-%m-%dT%H:%M:%SZ', unixepoch(?1), 'unixepoch') = ?1",
+        [date],
+        |r| r.get(0),
+    )
+    .context("GITHUB_TIME")
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
@@ -349,21 +357,16 @@ impl IssueRef {
 }
 
 fn valid_issue_time(value: &str) -> bool {
-    Connection::open_in_memory()
-        .and_then(|db| {
-            db.query_row(
-                "SELECT unixepoch(?1) > 0 AND strftime('%Y-%m-%dT%H:%M:%SZ', unixepoch(?1), 'unixepoch') = ?1",
-                [value],
-                |row| row.get(0),
-            )
-        })
-        .unwrap_or(false)
+    Connection::open_in_memory().is_ok_and(|db| stamp(&db, value).is_ok())
 }
 
 fn issue(db: &Connection, repo: &str, id: String, revision: u64, node: &Value) -> Result<Record> {
     let labels = &node["labels"];
     let names = labels["nodes"].as_array().context("GITHUB_LABELS")?;
-    ensure!(labels["totalCount"] == names.len(), "INCOMPLETE_LABELS");
+    ensure!(
+        names.len() <= 100 && labels["totalCount"] == names.len(),
+        "INCOMPLETE_LABELS"
+    );
     let rules = names
         .iter()
         .map(|l| text(l, "name"))
@@ -452,7 +455,7 @@ fn github(
                     .context("GITHUB_NUMBER")?
                     .to_string();
                 let revision = stamp(db, text(node, "updatedAt")?)?;
-                ensure!(revision > 0 && seen.insert(id.clone()), "GITHUB_DUPLICATE");
+                ensure!(seen.insert(id.clone()), "GITHUB_DUPLICATE");
                 if fields.is_empty() {
                     expected.push(Expected { id, revision });
                 } else {
@@ -666,7 +669,8 @@ mod tests {
             Ok(page(query))
         })?;
         let through = feed.through;
-        let batch = feed.verify(&source, through, 10)?;
+        let batch = feed.verify(&source, through + 1, 10)?;
+        assert_eq!(batch.received, through + 1);
         assert_eq!(calls, 4);
         assert_eq!(batch.records["4"].rule, "pager");
         assert!(matches!(
@@ -691,7 +695,16 @@ mod tests {
     fn github_fails_closed_on_partial_results_or_a_change_between_passes() -> Result<()> {
         let source = github_source();
         for defect in [
-            "errors", "last", "changed", "labels", "count", "identity", "issuer",
+            "errors",
+            "last",
+            "changed",
+            "labels",
+            "count",
+            "identity",
+            "issuer",
+            "excess_labels",
+            "invalid_date",
+            "future_update",
         ] {
             let result = github(&source, &Connection::open_in_memory()?, |query| {
                 let mut v = page(query);
@@ -704,6 +717,14 @@ mod tests {
                         item["updatedAt"] = json!("2026-01-02T00:00:01Z")
                     }
                     "labels" => item["labels"]["totalCount"] = json!(2),
+                    "excess_labels" => {
+                        let labels = (1..=101)
+                            .map(|i| json!({"name":format!("label-{i}")}))
+                            .collect::<Vec<_>>();
+                        item["labels"] = json!({"totalCount":101,"nodes":labels});
+                    }
+                    "invalid_date" => item["updatedAt"] = json!("2026-02-30T00:00:00Z"),
+                    "future_update" => item["updatedAt"] = json!("9999-12-31T00:00:00Z"),
                     "count" => issues["totalCount"] = json!(0),
                     "identity" => v["data"]["repository"]["nameWithOwner"] = json!("other/repo"),
                     "issuer" => item["author"] = Value::Null,

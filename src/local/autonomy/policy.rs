@@ -299,11 +299,24 @@ impl Settings {
             "registry":digest(include_bytes!("registry.rs")),
             "selector":digest(include_bytes!("../../assessment/selection.rs")),
             "observer":digest(include_bytes!("../../assessment/observation.rs")),
+            "application":digest(include_bytes!("../application.rs")),
+            "quint":{
+                "models":digest(include_bytes!("../../quint/generated.rs")),
+                "transitions":digest(include_bytes!("../../quint/mod.rs")),
+                "values":digest(include_bytes!("../../quint/value.rs"))
+            },
             "release":digest(include_bytes!("../release.rs")),"execution":digest(include_bytes!("execution.rs")),
             "git":digest(include_bytes!("../git.rs")),"scheduler":digest(include_bytes!("../autonomy.rs")),
             "ledger":digest(include_bytes!("../ledger.rs")),"driver":digest(include_bytes!("../../local.rs")),
             "policy":digest(include_bytes!("policy.rs")),"store":digest(include_bytes!("store.rs")),
             "profile":digest(include_bytes!("../profile.rs")),"gate":digest(include_bytes!("../../contract.rs")),
+            "readiness":digest(include_bytes!("../../readiness.rs")),
+            "wire":digest(include_bytes!("../../contract/wire.rs")),
+            "schemas":{
+                "approval":digest(include_bytes!("../../../domain/admission/approval.schema.json")),
+                "contract":digest(include_bytes!("../../../domain/application/contract.schema.json")),
+                "answer":digest(include_bytes!("../../../domain/factory/codex-answer.schema.json"))
+            },
             "grammar":digest(include_bytes!("../../pager/expression.rs")),"dependencies":digest(include_bytes!("../../../Cargo.lock")),
             "reservation":BUDGET,"cap":CAP,"investigation":0,"unit":"mock","causeLimit":1,
             "mode":"qualification","authorizer":"authorizer","issuer":"local-maintainer","type":"delegation"})
@@ -323,25 +336,49 @@ impl Permit {
     pub fn now(&self) -> u64 {
         self.clock.now()
     }
-    pub fn guard(&self, now: u64) -> Result<u64> {
-        let db = Store::open(&self.root)?;
-        let time = self.now();
+    pub fn while_active(&self, since: u64, write: impl FnOnce(u64) -> Result<()>) -> Result<u64> {
+        Store::open(&self.root)?.while_active(self, since, write)
+    }
+    pub(super) fn active_order(&self, db: &Store, since: u64) -> Result<(u64, Assignment)> {
+        let at = self.now();
         ensure!(
-            time >= now && time < self.expires && time < self.deadline,
+            at >= since && at < self.expires && at < self.deadline,
             "OUT_OF_TIME"
         );
-        db.allowed(&self.authority, time)?;
+        db.allowed(&self.authority, at)?;
         let row = db.active()?.context("NO_RESERVATION")?;
         ensure!(
             row.number == self.number && row.selection == self.selection,
             "STALE_SELECTION"
         );
+        Ok((at, row))
+    }
+    fn lists(&self, grant: &Grant, row: &Assignment, tests: &Value, mutations: &Value) -> Value {
+        let s = &grant.settings;
+        json!({
+            "spec":{"instruction":digest(self.instruction().as_bytes()),"delegation":self.authority,
+                "selection":row.selection,"profile":grant.assets["profiles"][&row.id]},
+            "tests":{"cases":hash(tests),"witness":hash(mutations)},
+            "verifier":{"api":grant.assets["verifier"],"checks":grant.assets["checks"],"grammar":grant.assets["grammar"]},
+            "dependencies":{"lock":grant.assets["dependencies"]},
+            "environment":{"mock":hash(&json!(["qualification","node-module-typescript",s.version,s.generation]))}
+        })
+    }
+    pub fn guard(&self, now: u64) -> Result<profile::Live> {
+        let db = Store::open(&self.root)?;
+        let (time, row) = self.active_order(&db, now)?;
         let signed = db.sealed()?;
+        ensure!(hash(&signed) == self.authority, "DELEGATION_CHANGED");
         let grant: Grant = serde_json::from_value(signed["data"].clone())?;
         self.origin.check(&grant, self.deadline.min(self.expires))?;
         let original = db.scan(Some(row.number))?;
         ensure!(hash(&original) == self.selection, "SELECTION_CHANGED");
         let entry = grant.settings.entry(&row.id)?;
+        ensure!(
+            self.api == entry.api && grant.assets == grant.settings.assets(),
+            "QUALIFICATION_CHANGED"
+        );
+        let lists = self.lists(&grant, &row, &entry.api.suites(), &entry.api.mutations());
         let reference = grant.reference(entry, &db)?;
         ensure!(
             reference.is_some() || entry.github_write.is_none(),
@@ -384,7 +421,11 @@ impl Permit {
             (!sim.changed_sha || self.sim.changed_sha) && (!sim.failed_ci || self.sim.failed_ci),
             "CI_CHANGED"
         );
-        Ok(checked)
+        Ok(profile::Live {
+            now: checked,
+            epoch: grant.settings.version,
+            inputs: profile::inputs(&lists),
+        })
     }
     pub fn health(&self, p: &Profile, now: u64) -> Value {
         let q = &p.plan()["qualification"];
@@ -422,20 +463,8 @@ impl Host<'_> {
         let profile_digest = &self.grant.assets["profiles"][&row.id];
         let tests = api.suites();
         let mutations = api.mutations();
-        let assets = json!({
-            "spec":{"instruction":digest(permit.instruction().as_bytes()),"delegation":self.authority,
-                "selection":row.selection,"profile":profile_digest},
-            "tests":{"cases":hash(&tests),"witness":hash(&mutations)},
-            "verifier":{"api":self.grant.assets["verifier"],"checks":self.grant.assets["checks"],"grammar":self.grant.assets["grammar"]},
-            "dependencies":{"lock":self.grant.assets["dependencies"]},
-            "environment":{"mock":hash(&json!(["qualification","node-module-typescript",s.version,s.generation]))}
-        });
-        let inputs: serde_json::Map<String, Value> = assets
-            .as_object()
-            .unwrap()
-            .iter()
-            .map(|(k, v)| (k.clone(), json!(hash(v))))
-            .collect();
+        let assets = permit.lists(&self.grant, row, &tests, &mutations);
+        let inputs = profile::inputs(&assets);
         let expires = self.grant.expires.min(row.at + 1800);
         let change_class = if api.behavior.starts_with("threshold-") {
             "inventory"

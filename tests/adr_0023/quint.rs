@@ -6,6 +6,7 @@ use std::{
     path::{Path, PathBuf},
     process::Command,
 };
+use swdf::quint as rust;
 
 pub(super) fn check(sources: &[PathBuf]) -> Result<BTreeMap<PathBuf, BTreeSet<String>>> {
     let mut properties = BTreeMap::new();
@@ -20,6 +21,37 @@ pub(super) fn check(sources: &[PathBuf]) -> Result<BTreeMap<PathBuf, BTreeSet<St
 
 fn items(array: &Value) -> &[Value] {
     array.as_array().map(Vec::as_slice).unwrap_or_default()
+}
+
+fn declarations_match<S: rust::Machine>(typed: &Value, entry: &str) -> Result<()> {
+    let mut fields = Vec::new();
+    let mut actions = Vec::new();
+    for module in items(&typed["modules"]) {
+        let name = module["name"].as_str().context("module name")?;
+        if name.starts_with("MC") && name != entry {
+            continue;
+        }
+        for d in items(&module["declarations"]) {
+            if d["kind"] == "var" {
+                fields.push(d["name"].as_str().context("variable name")?);
+            } else if d["qualifier"] == "action" {
+                actions.push(d["name"].as_str().context("action name")?);
+            }
+        }
+    }
+    for (kind, mut expected, actual) in [
+        ("var", fields, S::VARIABLES),
+        ("action", actions, S::ACTIONS),
+    ] {
+        expected.sort_unstable();
+        let mut actual = actual.to_vec();
+        actual.sort_unstable();
+        ensure!(
+            expected == actual && !actual.windows(2).any(|w| w[0] == w[1]),
+            "{entry} {kind} Quint={expected:?} Rust={actual:?}"
+        );
+    }
+    Ok(())
 }
 
 fn check_file(source: &Path) -> Result<Option<BTreeSet<String>>> {
@@ -78,9 +110,27 @@ fn check_file(source: &Path) -> Result<Option<BTreeSet<String>>> {
             "受付と公開の操作を共有してください"
         );
     }
+    match name {
+        "Admission" => declarations_match::<rust::admission::State>(&typed, name)?,
+        "Readiness" => declarations_match::<rust::readiness::State>(&typed, name)?,
+        "MCDispatch" => declarations_match::<rust::dispatch::State>(&typed, name)?,
+        "MCRelease" => declarations_match::<rust::release::State>(&typed, name)?,
+        "Application" => declarations_match::<rust::application::State>(&typed, name)?,
+        "Autonomy" => declarations_match::<rust::autonomy::State>(&typed, name)?,
+        "Campaign" => declarations_match::<rust::campaign::State>(&typed, name)?,
+        "Factory" => {
+            declarations_match::<rust::factory::State>(&typed, name)?;
+            declarations_match::<rust::factory_spots::State>(&typed, name)?;
+        }
+        "Certification" => declarations_match::<rust::certification::State>(&typed, name)?,
+        "IssueWait" => declarations_match::<rust::issue_wait::State>(&typed, name)?,
+        "Transactions" => declarations_match::<rust::transactions::State>(&typed, name)?,
+        _ => {}
+    }
     let Some(target) = name.strip_prefix("MC") else {
         if name == "Replay" {
             check_restriction(&declarations, "ReplayNext")?;
+            declarations_match::<rust::replay::State>(&typed, name)?;
         } else if source.with_file_name(format!("MC{name}.qnt")).is_file() {
             ensure!(
                 declarations.iter().all(|d| d["qualifier"] != "temporal"),

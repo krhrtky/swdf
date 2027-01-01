@@ -1,3 +1,4 @@
+mod application;
 pub mod autonomy;
 mod checks;
 mod git;
@@ -76,29 +77,40 @@ impl Factory {
         })
     }
 
-    fn authorize(&self, job: &Job) -> Result<u64> {
+    fn authorize(&self, job: &Job) -> Result<profile::Live> {
         ensure!(job.stopped.is_none(), "STOPPED");
-        let now = match &self.profile.permit {
-            Some(permit) => permit.guard(self.now)?,
-            None => self.now,
+        let delegated = self
+            .profile
+            .permit
+            .as_ref()
+            .map(|p| p.guard(self.now))
+            .transpose()?;
+        let envelope = self.ledger.envelope()?;
+        ensure!(envelope["data"] == self.profile.request, "REQUEST_MISMATCH");
+        let live = match delegated {
+            Some(live) => live,
+            None => self.profile.local_live(self.now, &envelope)?,
         };
+        let now = live.now;
+        ensure!(live.inputs == self.profile.plan()["inputs"], "STALE");
         ensure!(self.product.tip()? == self.profile.base, "BASE_MISMATCH");
         if let Some(at) = job.accepted_at {
             ensure!(now >= at && now - at < 1800, "EXPIRED");
         }
-        let envelope = self.ledger.envelope()?;
-        ensure!(envelope["data"] == self.profile.request, "REQUEST_MISMATCH");
         let decision = readiness::admit(
             &envelope,
             profile::mock_key(self.profile.signer())
                 .public_key()
                 .as_ref(),
-            &current(&self.profile, now, &self.profile.health(now)),
+            &readiness::Current {
+                epoch: live.epoch,
+                ..current(&self.profile, now, &self.profile.health(now))
+            },
             readiness::Trigger::Scan,
             readiness::Slot::Free,
         )?;
         ensure!(decision == readiness::Admission::Admit, "BLOCKED");
-        Ok(now)
+        Ok(live)
     }
 
     fn input(&self, job: &Job, attempt: usize) -> Result<Vec<u8>> {
@@ -131,7 +143,10 @@ impl Factory {
 
     fn reserve(&self, job: &mut Job) -> Result<()> {
         self.authorize(job)?;
-        ensure!(job.trials.len() < 3 && job.cost() + CAP <= BUDGET, "BUDGET");
+        if !job.trials.is_empty() {
+            job.repair()?;
+        }
+        ensure!(job.cost() + CAP <= BUDGET, "BUDGET");
         let input = self.input(job, job.trials.len() + 1)?;
         let trial = Trial {
             input: profile::digest(&input),
@@ -139,22 +154,25 @@ impl Factory {
             ..Default::default()
         };
         job.trials.push(trial);
-        job.phase = Phase::Build;
         self.ledger.record(job, self.now, "RESERVE")
+    }
+
+    fn reserved_input(&self, job: &Job) -> Result<Vec<u8>> {
+        let trial = job.trials.last().context("RESERVATION")?;
+        ensure!(job.accepted_at.is_some(), "NOT_ADMITTED");
+        job.check_budget()?;
+        let bytes = self.input(job, job.trials.len())?;
+        ensure!(profile::digest(&bytes) == trial.input, "INPUT_MISMATCH");
+        Ok(bytes)
     }
 
     fn build(&self, job: &mut Job, answers: &[Value]) -> Result<()> {
         self.authorize(job)?;
+        self.reserved_input(job)?;
         let a = job.trials.len();
         let trial = job.trials.last().context("RESERVATION")?;
         if trial.answer.is_none() {
-            if trial.launched {
-                return self.reserve(job);
-            }
-            ensure!(
-                profile::digest(&self.input(job, a)?) == trial.input,
-                "INPUT_MISMATCH"
-            );
+            ensure!(!trial.launched, "NO_ANSWER");
             job.trials[a - 1].launched = true;
             self.ledger.record(job, self.now, "LAUNCH")?;
             let answer = answers.get(a - 1).context("NO_ANSWER")?;
@@ -163,17 +181,14 @@ impl Factory {
             job.trials[a - 1].answer = Some(answer.clone());
             self.ledger.record(job, self.now, "ANSWER")?;
         }
-        let expr = self.profile.expression(
-            job.trials[a - 1]
-                .answer
-                .as_ref()
-                .context("MISSING_ANSWER")?,
-        )?;
+        let answer = self.ledger.require_answer(job)?;
+        let expr = self.profile.expression(answer)?;
         let key = self.profile.key();
         let message = format!(
             "Apply verified change for {key}\n\n{} attempt {a}\n",
             self.profile.plan()["orderDigest"].as_str().context("D")?
         );
+        job.guard_freeze()?;
         let candidate = self.product.freeze_at(
             self.profile.file(),
             &self.profile.source(expr)?,
@@ -182,12 +197,16 @@ impl Factory {
             &message,
         )?;
         job.trials[a - 1].candidate = Some(candidate);
-        job.phase = Phase::Verify;
         self.ledger.record(job, self.now, "FREEZE")
     }
 
-    fn binding(&self, job: &Job) -> Result<String> {
+    fn binding(&self, job: &Job) -> Result<(String, String)> {
+        self.reserved_input(job)?;
+        let answer = self.ledger.require_answer(job)?;
+        self.profile.expression(answer)?;
         let candidate = job.candidate()?;
+        let reference = format!("refs/swdf/{}/{}", self.profile.key(), job.trials.len());
+        ensure!(self.product.pinned(&reference, candidate)?, "IMMUTABLE_REF");
         ensure!(
             self.product.read(&candidate.head)? == *candidate
                 && candidate.parents == [self.profile.base.as_str()],
@@ -195,22 +214,27 @@ impl Factory {
         );
         self.product
             .verify_scope(&self.profile.base, &candidate.head, self.profile.file())?;
+        let source = self
+            .product
+            .source_at(&candidate.head, self.profile.file())?;
+        ensure!(
+            answer["changes"][0]["content"] == source,
+            "CANDIDATE_MISMATCH"
+        );
         let plan = self.profile.plan();
-        Ok(hash(&json!([
+        let binding = hash(&json!([
             plan["orderDigest"],
             plan["policyDigest"],
             job.trials.len(),
             candidate.head,
             candidate.tree
-        ])))
+        ]));
+        Ok((binding, source))
     }
 
     fn verify(&self, job: &mut Job) -> Result<()> {
         self.authorize(job)?;
-        let binding = self.binding(job)?;
-        let original = self
-            .product
-            .source_at(&job.candidate()?.head, self.profile.file())?;
+        let (binding, original) = self.binding(job)?;
         let verdict = self.profile.verify_candidate(&original)?;
         let root = self.ledger.archive(&binding, &verdict.evidence)?;
         let a = job.trials.len();
@@ -229,13 +253,15 @@ impl Factory {
         let proof = self.profile.proof(&binding, &verdict.evidence)?;
         let data = profile::receipt(&binding, &contract::receipt_digest(&proof));
         job.receipt = Some(profile::sign(&data, "verifier"));
-        self.proof(job)?;
-        job.phase = Phase::Publishing;
+        if let Err(error) = self.proof(job) {
+            job.receipt = None;
+            return Err(error);
+        }
         self.ledger.record(job, self.now, "HANDOFF")
     }
 
     fn proof(&self, job: &Job) -> Result<Value> {
-        let binding = self.binding(job)?;
+        let (binding, source) = self.binding(job)?;
         let root = job
             .trials
             .last()
@@ -243,10 +269,7 @@ impl Factory {
             .context("NO_EVIDENCE")?;
         let evidence = self.ledger.evidence(&binding, root)?;
         ensure!(
-            evidence["measured"]["source"]
-                == self
-                    .product
-                    .source_at(&job.candidate()?.head, self.profile.file())?,
+            evidence["measured"]["source"] == source,
             "CANDIDATE_MISMATCH"
         );
         let proof = self.profile.proof(&binding, &evidence)?;
@@ -293,6 +316,18 @@ impl Factory {
         Ok(())
     }
 
+    fn stop(&self, job: &mut Job, error: anyhow::Error) -> Result<()> {
+        let reason = error.to_string();
+        let event = match reason.as_str() {
+            "REMOTE_CONFLICT" | "ANSWER_MISMATCH" | "CANDIDATE_MISMATCH" | "EVIDENCE_MISMATCH"
+            | "IMMUTABLE_REF" => "INCIDENT",
+            _ if job.pending().is_some() => "UNRESOLVED",
+            _ => "HELD",
+        };
+        job.stopped = Some(reason);
+        self.ledger.record(job, self.now, event)
+    }
+
     fn drive(&mut self, answers: &[Value]) -> Result<Job> {
         let mut job = self.ledger.load()?;
         if matches!(job.phase, Phase::Held | Phase::Merged | Phase::Incident) {
@@ -307,7 +342,6 @@ impl Factory {
         if let Some(op) = job.pending() {
             if op.polls.len() >= 4 {
                 if job.phase != Phase::Unknown {
-                    job.phase = Phase::Unknown;
                     self.ledger.record(&mut job, self.now, "UNRESOLVED")?;
                 }
                 return Ok(job);
@@ -315,7 +349,6 @@ impl Factory {
             self.now = self
                 .now
                 .max(op.polls.last().copied().unwrap_or(op.claimed_at));
-            job.phase = Phase::Unknown;
             if self.profile.permit.is_some() {
                 self.ledger.record(&mut job, self.now, "TAKEOVER")?;
                 self.poll(&mut job, false)?;
@@ -332,10 +365,9 @@ impl Factory {
             }
             let result = match job.phase {
                 Phase::Held | Phase::Incident | Phase::Merged => break,
-                Phase::Queued => self.authorize(&job).and_then(|now| {
-                    self.now = now;
-                    job.accepted_at = Some(now);
-                    job.phase = Phase::Admitted;
+                Phase::Queued => self.authorize(&job).and_then(|live| {
+                    self.now = live.now;
+                    job.accepted_at = Some(live.now);
                     self.ledger.record(&mut job, self.now, "ADMIT")
                 }),
                 Phase::Admitted => self
@@ -372,20 +404,7 @@ impl Factory {
                 if saved.version != job.version || saved.generation != job.generation {
                     return Err(error);
                 }
-                let reason = error.to_string();
-                let event = match reason.as_str() {
-                    "REMOTE_CONFLICT" | "CANDIDATE_MISMATCH" | "EVIDENCE_MISMATCH"
-                    | "IMMUTABLE_REF" => {
-                        job.phase = Phase::Incident;
-                        "INCIDENT"
-                    }
-                    _ => {
-                        job.phase = Phase::Held;
-                        "HELD"
-                    }
-                };
-                job.stopped = Some(reason);
-                self.ledger.record(&mut job, self.now, event)?;
+                self.stop(&mut job, error)?;
                 break;
             }
         }
@@ -437,9 +456,7 @@ pub fn next_input(dir: &Path) -> Result<Vec<u8>> {
     factory.authorize(&job)?;
     let trial = job.trials.last().context("NO_RESERVATION")?;
     ensure!(!trial.launched, "ALREADY_LAUNCHED");
-    let bytes = factory.input(&job, job.trials.len())?;
-    ensure!(profile::digest(&bytes) == trial.input, "INPUT_MISMATCH");
-    Ok(bytes)
+    factory.reserved_input(&job)
 }
 
 pub fn inspect(dir: &Path) -> Result<Value> {

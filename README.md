@@ -1,10 +1,12 @@
 # SWDF — Rust で動かす Software Factory
 
-[設計との差と対応範囲](domain/autonomy/autonomy.md#設計と実装の差) ・ [設定例](domain/autonomy/autonomy.example.json) ・ [設計判断](docs/adr/0015-autonomous-host.md)
+[設計との差と対応範囲](domain/autonomy/autonomy.md#設計と実装の差) ・ [設定例](domain/autonomy/autonomy.example.json) ・ [設計判断](docs/adr/0015-autonomous-host.md) ・ [Quint と Rust の全遷移照合](#quint-と-rust-の全遷移照合)
 
 ## 複数案件を自律運転する
 
 Rust 1.87.0、Git、Node.js 26 を使う。`auto-init` は空のローカルディレクトリに、試験用の署名付き委任、監視元、共有 Git リポジトリを用意する。`auto` は対象を観測し、案件を選んで承認・実装・検証・模擬公開・統合後の観測まで進める。既定の設定では外部の資格を使わない。
+
+**既存の台帳を使っている場合**　署名対象が変わった[旧委任](domain/autonomy/autonomy.md#設計と実装の差)と、相対パスの解決元を記録していない[旧監視台帳](domain/discovery/discovery.md)は、新規着手の前に移行手順を確認する。旧 DIR は監査・照会用に残す。起動後に回答が確定しないまま中断した試行は、費用を保持して `HELD` で停止する。候補固定前の中断に続けて新しい試行を予約した履歴は [Application](domain/application/application-contract.md#一件の有限モデル) で再生できない。
 
 ```sh
 cargo build --locked
@@ -244,6 +246,63 @@ cargo clippy --locked --all-targets -- -D warnings
 
 状態遷移と性質は [Quint で記述する](docs/adr/0023-quint-models.md)。たとえば受付の遷移は [Dispatch.qnt](domain/application/Dispatch.qnt)、守るべき性質と成立例は [MCDispatch.qnt](domain/application/MCDispatch.qnt)、全探索の定数と検査項目は [MCDispatch.cfg](domain/application/MCDispatch.cfg) にある。TLA+ は TLC を実行する際に一時ディレクトリへ生成する。
 
+### Quint と Rust の全遷移照合
+
+状態と操作の正本は Quint。各 `var` から [Rust の State フィールド](src/quint/generated.rs) を一つ、各 `action` から同名のスネークケースのメソッドを一つ生成する。例えば [Application](domain/application/Application.qnt) の `failedTrees` は `failed_trees`、`Receive(r)` は `receive(r)` に対応する。[案件の実行](src/local/application.rs) と再起動時の監査履歴の再生では、生成した `step` が列挙した遷移のうち、操作と実際の観測に対応する次状態を選ぶ。
+
+通常のビルドにはリポジトリにある生成済み Rust を使う。モデルを変更したら、Python 3.10 以降と PATH 上の Quint 0.35.1 で再生成する。通常試験でも、生成に使った入力と現在のファイルの違いを検出する。
+
+```sh
+python3 tools/quint/generate.py
+cargo test --locked --test adr_0023
+```
+
+全遷移を照合するには [TLC の環境](#tlc-による全探索) と JDK 21 の `javac` を用意する。次のコマンドは生成内容の再現性も検査する。
+
+```sh
+cargo test --locked --test adr_0023 -- --include-ignored --nocapture
+```
+
+[宣言の検査](tests/adr_0023/quint.rs) で各モデルの変数名・操作名と重複の有無を確認する。[照合検査](tests/adr_0023/graph.rs) は Rust と [TLC](tools/quint/Graph.java) の両方で初期状態から探索する。各状態から許される操作名、引数、呼出順、遷移先の全変数を比較する。一方でしか許可されない操作、別の遷移先、余分な自己遷移、欠落した状態があれば失敗し、差のある状態と辺を表示する。
+
+| 有限設定 | 到達状態数 | 操作・引数別の遷移数 |
+|---|---:|---:|
+| Factory | 5,561 | 13,777 |
+| FactorySpots | 3,216 | 7,722 |
+| Certification | 27,652 | 108,942 |
+| Readiness | 926 | 3,554 |
+| Admission | 2,455 | 7,403 |
+| Autonomy | 1,304 | 2,956 |
+| Dispatch | 2,023 | 20,859 |
+| Release | 9,097 | 97,863 |
+| Application | 10,394 | 43,839 |
+| IssueWait | 11,784 | 38,723 |
+| Transactions | 137 | 312 |
+| Campaign | 259 | 945 |
+| Replay（外部定数 Trace に8件、通常の step） | 4,226 | 34,487 |
+| **13設定の合計** | **79,034** | **381,382** |
+
+遷移数は遷移元、引数を含む操作の呼出列、遷移先の組で数え、同じ組は一度だけ数える。モデルや設定間で状態は重なる。対象は各設定の `init` から到達できる全状態と `step` の全選択肢。補助操作単体への任意の引数、実際の外部操作・並行実行は別に検査する。[生成規則と限界](docs/adr/0026-quint-rust.md) を参照。
+
+### ドメインと実装の照合
+
+Rust 1.87.0、Git、Node.js 26 と、PATH 上に Quint 0.35.1 を用意する。次のコマンドで [判定の比較](tests/conformance/main.rs) と [Issue 待機の履歴照合](src/local/autonomy/tests.rs) を実行する。実際の GitHub へのアクセスは発生しない。
+
+```sh
+cargo test --locked --lib --test conformance -- --ignored
+```
+
+| モデル | Rust と照合する観測 |
+|---|---|
+| [Discovery](domain/discovery/Discovery.qnt) | 96条件で巡回の確定、SQLite に残る ID、推薦と選定 |
+| [Readiness](domain/admission/Readiness.qnt) | 個別提案96条件 × 閲覧可否2通りで、工程・状態、理由、次の担当と契機、基点の読取可否、申請・受付可否 |
+| [Application](domain/application/Application.qnt) | 2試行目の証拠10件と、マージ権の消費前の観測18件で、引き渡し・送信権取得の可否 |
+| [Certification](domain/factory/Certification.qnt) | 288条件で認定世代、監視間隔、予定実績、時計・対象・証拠の異常による書込可否 |
+| [Pager](verification/pager/Pager.qnt) | 端数と NaN を含む66 × 66組で正常候補の真偽値 |
+| [IssueWait](src/local/IssueWait.model/IssueWait.qnt) | 2件の Issue の初期状態と11巡。待機・読取対象・予約・停止を実際の台帳と比較 |
+
+不一致、検査の欠落、Quint の起動・解析失敗はエラーになる。通常の `cargo test --locked` では外部ツールを使う照合を省略する。[全遷移照合の環境](#quint-と-rust-の全遷移照合)も用意すれば、`cargo test --locked -- --include-ignored` で通常試験、上記の照合、全探索、SQLite 履歴再生、Rust の変異試験をまとめて実行できる。[照合の範囲と限界](docs/adr/0025-domain-conformance.md) を参照。
+
 ### ADR 0023 の準拠検査
 
 [準拠検証器](tests/adr_0023/main.rs) は Rust の通常試験に含まれる。以下でファイルと設定の検査だけを実行できる。Quint と Java は不要。
@@ -255,7 +314,7 @@ cargo test --locked --test adr_0023
 - リポジトリ内の `.tla`、モデル・性質・設定の欠落、未登録の検査用モデルや設定を検出する。`.git` と `target` は走査しない。
 - `INIT init` と `NEXT step` の変更や重複、必須の不変条件・遷移性質・活性条件の削除やコメントアウトを検出する。Release に Dispatch の全検査を、Application に両方の全検査を要求する。
 
-[TLC の実行環境](#tlc-による全探索) も用意したら、次の1コマンドで [Quint の定義と依存関係](tests/adr_0023/quint.rs)、全探索、[SQLite の履歴再生](#sqlite-の履歴再生) まで検査する。ツールの起動失敗や探索の中断は検査失敗になる。
+[全遷移照合の実行環境](#quint-と-rust-の全遷移照合) も用意したら、次の1コマンドで [Quint の定義と依存関係](tests/adr_0023/quint.rs)、全探索、Rust との全遷移照合、[SQLite の履歴再生](#sqlite-の履歴再生) まで検査する。ツールの起動失敗や探索の中断は検査失敗になる。
 
 ```sh
 cargo test --locked --test adr_0023 --test replay -- --include-ignored --nocapture

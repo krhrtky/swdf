@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use std::{
     fs::{self, File, OpenOptions},
     io::{self, Write},
-    path::Path,
+    path::{Path, PathBuf},
     thread,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -16,11 +16,21 @@ pub(super) fn now() -> Result<u64> {
     Ok(SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs())
 }
 
+struct PatrolLock(File);
+
+impl Drop for PatrolLock {
+    fn drop(&mut self) {
+        // 並行起動した子プロセスに一時的に複製された記述子の close を待たない。
+        let _ = flock(&self.0, FlockOperation::Unlock);
+    }
+}
+
 struct Host {
-    _lock: File,
     db: Connection,
     policy: Policy,
     digest: String,
+    source_root: PathBuf,
+    _lock: PatrolLock,
 }
 
 struct Slot {
@@ -70,10 +80,26 @@ fn suspended(report: &Value, reason: &str) -> Value {
            "nextAt":null,"selection":null})
 }
 
+fn policy_digest(raw: &Value, source_root: &Path) -> String {
+    if source_root.as_os_str().is_empty() {
+        return hash(raw);
+    }
+    hash(&json!([raw, source_root.as_os_str().as_encoded_bytes()]))
+}
+
 impl Host {
     fn open(dir: &Path, config: &Path) -> Result<Self> {
         let (policy, raw) = Policy::read(config)?;
-        let digest = hash(&raw);
+        let source_root = if policy.sources.iter().any(super::Source::relative_file) {
+            config
+                .canonicalize()?
+                .parent()
+                .context("CONFIG_PATH")?
+                .to_owned()
+        } else {
+            PathBuf::new()
+        };
+        let digest = policy_digest(&raw, &source_root);
         fs::create_dir_all(dir)?;
         let lock = dir.join("patrol.lock");
         let file = dir.join("patrol.db");
@@ -92,6 +118,7 @@ impl Host {
             .truncate(false)
             .open(&lock)?;
         flock(&owner, FlockOperation::NonBlockingLockExclusive).context("PATROL_BUSY")?;
+        let lock = PatrolLock(owner);
         let mut db = if fresh {
             ensure!(!file.exists(), "UNEXPECTED_LEDGER");
             Connection::open(file)?
@@ -117,17 +144,24 @@ impl Host {
             )?;
             tx.commit()?;
         }
-        let saved: Vec<u8> = db
-            .query_row("SELECT raw FROM config WHERE digest=?", [&digest], |row| {
-                row.get(0)
-            })
+        let (saved_digest, saved): (String, Vec<u8>) = db
+            .query_row(
+                "SELECT digest,raw FROM config WHERE digest IN (?,?)",
+                params![digest, hash(&raw)],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
             .context("POLICY_CHANGED")?;
         ensure!(parse(&saved)? == raw, "POLICY_CHANGED");
+        ensure!(
+            saved_digest == digest,
+            "UNBOUND_SOURCE_ROOT 旧台帳は相対パスの取得元を確認できません。既存の DIR は保持し、新しい DIR を指定してください"
+        );
         Ok(Self {
-            _lock: owner,
             db,
             policy,
             digest,
+            source_root,
+            _lock: lock,
         })
     }
 
@@ -184,7 +218,7 @@ impl Host {
         let policy = &self.policy;
         let result = (|| -> Result<Value> {
             ensure!(
-                hash(&parse(&source::file(config)?)?) == self.digest,
+                policy_digest(&parse(&source::file(config)?)?, &self.source_root) == self.digest,
                 "POLICY_CHANGED"
             );
             let mut batches = Vec::new();
@@ -192,7 +226,7 @@ impl Host {
                 ensure!(now()? < slot.deadline, "POLL_TIMEOUT");
                 let batch = source::read(
                     s,
-                    config.parent().context("CONFIG_PATH")?,
+                    &self.source_root,
                     &self.db,
                     slot.deadline,
                     policy.max_age_seconds,
@@ -205,7 +239,7 @@ impl Host {
             let mut counts = Vec::new();
             let mut rows = Vec::new();
             for batch in &batches {
-                counts.push(ingest(&tx, batch, now()?)?);
+                counts.push(ingest(&tx, batch)?);
                 rows.extend(
                     batch
                         .records
@@ -225,7 +259,7 @@ impl Host {
                 "unmapped":unknown,"selection":ranking,"target":policy.target,"base":policy.base,
                 "policyDigest":self.digest,"mode":"REVIEW_ONLY"});
             ensure!(
-                hash(&parse(&source::file(config)?)?) == self.digest,
+                policy_digest(&parse(&source::file(config)?)?, &self.source_root) == self.digest,
                 "POLICY_CHANGED"
             );
             let time = now()?;
@@ -287,7 +321,7 @@ fn finish(
     Ok(())
 }
 
-fn ingest(db: &Connection, batch: &source::Batch, received: u64) -> Result<Value> {
+fn ingest(db: &Connection, batch: &source::Batch) -> Result<Value> {
     let digest = hash(&json!(batch.records));
     let old: Option<(u64, String)> = db
         .query_row(
@@ -319,7 +353,7 @@ fn ingest(db: &Connection, batch: &source::Batch, received: u64) -> Result<Value
         let bytes = serde_json::to_vec(&raw)?;
         let changed = db.execute(
             "INSERT INTO records VALUES(?,?,?,?,?,?) ON CONFLICT(source,id,revision) DO NOTHING",
-            params![batch.id, r.id, r.revision, received, h, bytes],
+            params![batch.id, r.id, r.revision, batch.received, h, bytes],
         )?;
         if changed == 0 {
             let matches: bool = db.query_row(
@@ -431,5 +465,26 @@ pub fn monitor(dir: &Path) -> Result<bool> {
         }
         ensure!(report["scheduled"] == true, "NOT_SCHEDULED");
         thread::sleep(Duration::from_secs(1));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn d13_an_inherited_descriptor_does_not_block_the_next_scan() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let config = Path::new("domain/discovery/discovery.example.json");
+        let patrol = Host::open(dir.path(), config)?;
+        let inherited = patrol._lock.0.try_clone()?;
+        assert_eq!(
+            Host::open(dir.path(), config).err().unwrap().to_string(),
+            "PATROL_BUSY"
+        );
+        drop(patrol);
+        Host::open(dir.path(), config)?;
+        drop(inherited);
+        Ok(())
     }
 }

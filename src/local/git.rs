@@ -395,7 +395,7 @@ impl Repository {
         self.read(head.trim())
     }
 
-    fn pin(&self, reference: &str, commit: &Commit, base: Option<&str>) -> Result<()> {
+    pub fn pinned(&self, reference: &str, commit: &Commit) -> Result<bool> {
         let saved = self.git(
             &[
                 "for-each-ref",
@@ -404,14 +404,18 @@ impl Repository {
             ],
             "",
         )?;
-        let command = if saved.is_empty() {
-            "create"
-        } else {
-            ensure!(
-                saved == format!("{reference} {}\n", commit.head),
-                "IMMUTABLE_REF"
-            );
+        ensure!(
+            saved.is_empty() || saved == format!("{reference} {}\n", commit.head),
+            "IMMUTABLE_REF"
+        );
+        Ok(!saved.is_empty())
+    }
+
+    fn pin(&self, reference: &str, commit: &Commit, base: Option<&str>) -> Result<()> {
+        let command = if self.pinned(reference, commit)? {
             "verify"
+        } else {
+            "create"
         };
         let guard = base
             .map(|oid| format!("verify {MAIN} {oid}\n"))

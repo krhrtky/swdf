@@ -1,9 +1,15 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use anyhow::{Result, ensure};
 use serde_json::{Value, json};
 
-use crate::contract::{hash, healthy, require_current, valid_order, verify_approval};
+use crate::{
+    contract::{
+        CriterionIssue, criteria_issues, hash, healthy, require_current, valid_order,
+        verify_approval,
+    },
+    quint::{V, readiness::State},
+};
 
 pub struct Current<'a> {
     pub now: u64,
@@ -215,27 +221,55 @@ fn before_inspection(facts: &Facts<'_>) -> Reasons {
             reasons.insert((FileNotAllowed, name.to_owned()));
         }
     }
-    let mut criteria = BTreeSet::new();
-    let mut outcomes = BTreeMap::new();
-    for ac in order["criteria"].as_array().unwrap() {
-        let id = ac["id"].as_str().unwrap();
-        if !criteria.insert(id) {
-            reasons.insert((InvalidOrder, id.to_owned()));
-        }
-        let input = (ac["given"].as_str().unwrap(), ac["when"].as_str().unwrap());
-        let then = ac["then"].as_str().unwrap();
-        if outcomes
-            .insert(input, then)
-            .is_some_and(|other| other != then)
-        {
-            reasons.insert((Contradiction, id.to_owned()));
-        }
-    }
+    reasons.extend(criteria_issues(order).into_iter().map(|issue| match issue {
+        CriterionIssue::Duplicate(id) => (InvalidOrder, id.to_owned()),
+        CriterionIssue::Contradiction(id) => (Contradiction, id.to_owned()),
+    }));
     reasons
 }
 
+fn inspection_fact(finding: Finding, subject: &str) -> Option<V> {
+    use Finding::*;
+    Some(V::from(match finding {
+        Stopped => "stop",
+        Pending => "pending",
+        Expired => "expired",
+        KeyConflict => "collision",
+        Held => "held",
+        SelfModification => "self",
+        FileNotAllowed => "scope",
+        Moved => "moved",
+        ProfileMismatch => "expression",
+        Regression => "regression",
+        NotReproduced => "fixed",
+        Unavailable if matches!(subject, "target" | "base") => subject,
+        Unavailable => "unavailable",
+        InvalidOrder => "malformed",
+        MissingOrder => "missing",
+        Contradiction => "conflict",
+        Decline => "decline",
+        Defer => "defer",
+        Escalate => "escalate",
+        Busy => "busy",
+        Revoked | SignaturePending | ManualSubmission => return None,
+    }))
+}
+
+fn inspection_permitted(reasons: &Reasons) -> bool {
+    let facts = reasons
+        .iter()
+        .filter_map(|(finding, subject)| inspection_fact(*finding, subject))
+        .collect();
+    State {
+        facts: V::op("Set", facts),
+        ..State::default()
+    }
+    .may_inspect()
+    .truth()
+}
+
 pub fn may_inspect(facts: &Facts<'_>) -> bool {
-    facts.visible && before_inspection(facts).is_empty()
+    facts.visible && inspection_permitted(&before_inspection(facts))
 }
 
 struct Advice {
@@ -299,20 +333,7 @@ pub fn diagnose(facts: &Facts<'_>) -> Value {
             "diagnostics":[],"unchecked":[]});
     }
     let mut reasons = before_inspection(facts);
-    let profile_checked = facts.profile_checked
-        && !reasons.iter().any(|(r, _)| {
-            matches!(
-                r,
-                Finding::MissingOrder
-                    | Finding::InvalidOrder
-                    | Finding::KeyConflict
-                    | Finding::Held
-                    | Finding::SelfModification
-                    | Finding::FileNotAllowed
-                    | Finding::Moved
-                    | Finding::Unavailable
-            )
-        });
+    let profile_checked = facts.profile_checked && inspection_permitted(&reasons);
     let mut unchecked = Vec::new();
     if !profile_checked {
         unchecked.push("BASE_EXPRESSION");
@@ -527,6 +548,55 @@ mod tests {
         assert_eq!(result["diagnostics"].as_array().unwrap().len(), 5);
         f.findings = &[Finding::Expired, Finding::Pending];
         assert_eq!(diagnose(&f)["nextAction"]["code"], "RECONCILE");
+    }
+
+    #[test]
+    fn read_only_inspection_and_admission_have_separate_conditions() {
+        let order = example()["order"].take();
+        let mut f = facts(&order);
+        f.stage = Stage::Approved;
+        for reason in &[
+            Finding::Stopped,
+            Finding::Busy,
+            Finding::Pending,
+            Finding::Expired,
+        ] {
+            f.findings = std::slice::from_ref(reason);
+            assert!(may_inspect(&f));
+            let result = diagnose(&f);
+            assert_eq!(result["unchecked"], json!([]));
+            assert_eq!(result["canAdmit"], false);
+        }
+        f.findings = &[Finding::Pending, Finding::Unavailable];
+        assert!(!may_inspect(&f));
+        assert_eq!(diagnose(&f)["unchecked"][0], "BASE_EXPRESSION");
+    }
+
+    #[test]
+    fn inspection_considers_every_finding_and_preserves_subjects_and_priority() {
+        use Finding::*;
+        let order = example()["order"].take();
+        let mut f = facts(&order);
+        f.findings = &[Revoked, SignaturePending, ManualSubmission, Regression];
+        assert!(may_inspect(&f));
+        assert_eq!(diagnose(&f)["unchecked"], json!([]));
+
+        f.findings = &[Held, Unavailable];
+        f.target = "other";
+        f.head = None;
+        assert!(!may_inspect(&f));
+        let result = diagnose(&f);
+        assert_eq!(result["status"], "CLOSED");
+        assert_eq!(result["nextAction"]["code"], "REVIEW_PREVIOUS");
+        assert_eq!(result["unchecked"][0], "BASE_EXPRESSION");
+        let subjects: Vec<_> = result["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|d| d["code"] == "EVIDENCE_UNAVAILABLE")
+            .map(|d| d["subject"].as_str().unwrap())
+            .collect();
+        assert_eq!(subjects, ["PAGER", "base", "target"]);
     }
 
     fn fixture() -> (Value, Vec<u8>, Value) {

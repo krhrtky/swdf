@@ -77,6 +77,8 @@ target/debug/swdf patrol-status "$d/state"
 
 [設定例](discovery.example.json) の `target` は対象の識別名、`base` は再現対象の Git コミット（小文字の16進40桁）。管理者が作成した設定を初回に台帳に固定する。同じディレクトリの設定変更は拒否する。読取先の変更や新しい基点への移行は新しい台帳で審査する。過去の台帳の選定をそのまま再利用しない。
 
+相対パスの取得元が一つでもあれば、設定ファイルの親ディレクトリの実パスも `policyDigest` に含める。同じ内容の設定を別のディレクトリに移すと `POLICY_CHANGED` になる。解決元を記録していない旧台帳では `scan` と `watch` は `UNBOUND_SOURCE_ROOT` で停止する。`patrol-status` で旧台帳を参照できるように保持し、再開時は新しい DIR を指定する。絶対パス・URL・GitHub だけを使う台帳の計算方法は変わらない。
+
 | sources の role | location と内容 |
 |---|---|
 | `observation` | 設定ファイルからの相対パス、絶対パス、または HTTPS の URL。監視の実測 `metric` と障害報告 `report` |

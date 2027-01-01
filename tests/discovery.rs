@@ -103,6 +103,74 @@ impl Fixture {
 }
 
 #[test]
+fn d11_relative_sources_are_bound_to_the_initial_config_directory() -> Result<()> {
+    let f = Fixture::new()?;
+    f.write()?;
+    let initial = scan(&f.state, &f.path())?;
+    let alias = f.path().with_file_name("alias.json");
+    fs::copy(f.path(), &alias)?;
+    assert_eq!(scan(&f.state, &alias)?["candidates"], initial["candidates"]);
+
+    let mut other = Fixture::new()?;
+    other.advance(0, 2);
+    other.feeds[0]["records"][0]["event"]["failures"] = json!(0);
+    other.write()?;
+    assert_eq!(
+        scan(&f.state, &other.path()).unwrap_err().to_string(),
+        "POLICY_CHANGED"
+    );
+    assert_eq!(f.count("runs")?, 2);
+    assert_eq!(f.count("proposals")?, 1);
+    Ok(())
+}
+
+#[test]
+fn d11_an_unbound_legacy_source_cannot_be_reassigned_on_restart() -> Result<()> {
+    let f = Fixture::new()?;
+    let initial = f.run()?;
+    f.db()?.execute(
+        "UPDATE config SET digest=?",
+        [swdf::contract::hash(&f.config)],
+    )?;
+    assert!(
+        f.run()
+            .unwrap_err()
+            .to_string()
+            .contains("UNBOUND_SOURCE_ROOT")
+    );
+    assert_eq!(status(&f.state)?, initial);
+    Ok(())
+}
+
+#[test]
+fn d11_absolute_sources_stay_bound_when_the_configuration_moves() -> Result<()> {
+    let mut f = Fixture::new()?;
+    for source in f.config["sources"].as_array_mut().unwrap() {
+        source["location"] = json!(f._dir.path().join(source["location"].as_str().unwrap()));
+    }
+    let initial = f.run()?;
+    assert_eq!(initial["policyDigest"], swdf::contract::hash(&f.config));
+    let other = tempdir()?;
+    let copy = other.path().join("config.json");
+    fs::copy(f.path(), &copy)?;
+    assert_eq!(scan(&f.state, &copy)?["candidates"], initial["candidates"]);
+    Ok(())
+}
+
+#[test]
+fn d12_invalid_rule_identifiers_hold_the_whole_batch() -> Result<()> {
+    let mut f = Fixture::new()?;
+    for invalid in ["", "bad/rule", "規則", &"x".repeat(129)] {
+        f.feeds[0]["records"][0]["rule"] = json!(invalid);
+        let report = f.run()?;
+        assert_eq!(report["status"], "HELD");
+        assert!(report["selection"].is_null());
+        assert_eq!(f.count("cursor")?, 0);
+    }
+    Ok(())
+}
+
+#[test]
 fn d14_metrics_alone_generate_a_versioned_proposal_and_new_measurement_replaces_old() -> Result<()>
 {
     let mut f = Fixture::new()?;

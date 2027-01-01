@@ -1,4 +1,8 @@
-use super::git::Commit;
+use super::{
+    git::Commit,
+    profile::{BUDGET, CAP},
+};
+use crate::quint::{V, application::State};
 use crate::{assessment::observation, contract};
 use anyhow::{Context, Result, ensure};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
@@ -59,6 +63,8 @@ pub struct Ci {
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 pub struct Job {
+    #[serde(skip)]
+    pub application: State,
     pub phase: Phase,
     pub version: u64,
     pub generation: u64,
@@ -88,6 +94,15 @@ impl Job {
     }
     pub fn cost(&self) -> u64 {
         self.trials.iter().map(|t| t.cost).sum()
+    }
+    pub fn check_budget(&self) -> Result<()> {
+        ensure!(
+            self.trials.len() <= 3
+                && self.trials.iter().all(|trial| trial.cost == CAP)
+                && self.cost() <= BUDGET,
+            "BUDGET"
+        );
+        Ok(())
     }
     pub fn outcome(&self, now: u64) -> Option<observation::Outcome> {
         self.observation
@@ -163,6 +178,8 @@ impl Ledger {
     }
 
     pub fn register(&mut self, envelope: &Value, now: u64) -> Result<()> {
+        let mut job = Job::default();
+        job.advance("QUEUE", now, false)?;
         let tx = self.db.transaction()?;
         tx.execute(
             "INSERT INTO approval VALUES (1,?)",
@@ -170,7 +187,7 @@ impl Ledger {
         )?;
         tx.execute(
             "INSERT INTO audit VALUES (0,0,?,'QUEUE',?)",
-            params![now, serde_json::to_vec(&Job::default())?],
+            params![now, serde_json::to_vec(&job)?],
         )?;
         tx.commit()?;
         Ok(())
@@ -200,23 +217,62 @@ impl Ledger {
     }
 
     pub fn load(&self) -> Result<Job> {
-        let (version, generation, bytes): (u64, u64, Vec<u8>) = self.db.query_row(
-            "SELECT version,generation,state FROM audit ORDER BY version DESC LIMIT 1",
-            [],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-        )?;
-        let job: Job = serde_json::from_slice(&bytes)?;
-        let count: u64 = self
+        let mut stmt = self
             .db
-            .query_row("SELECT count(*) FROM audit", [], |r| r.get(0))?;
-        ensure!(
-            job.version == version && job.generation == generation && count == version + 1,
-            "LEDGER_GAP"
-        );
-        Ok(job)
+            .prepare("SELECT version,generation,at,event,state FROM audit ORDER BY version")?;
+        let mut rows = stmt.query([])?;
+        let mut last: Option<Job> = None;
+        while let Some(row) = rows.next()? {
+            let event: String = row.get(3)?;
+            let mut job: Job = serde_json::from_slice(&row.get::<_, Vec<u8>>(4)?)?;
+            job.check_budget()?;
+            ensure!(
+                job.version == row.get::<_, u64>(0)?
+                    && job.generation == row.get::<_, u64>(1)?
+                    && job.version == last.as_ref().map_or(0, |old| old.version + 1)
+                    && job.generation
+                        == last
+                            .as_ref()
+                            .map_or(0, |old| old.generation + u64::from(event == "TAKEOVER"))
+                    && (event == "QUEUE") == last.is_none(),
+                "LEDGER_GAP"
+            );
+            if let Some(old) = last {
+                job.application = old.application;
+            }
+            let phase = job.phase;
+            self.advance(&mut job, row.get(2)?, &event)?;
+            ensure!(job.phase == phase, "APPLICATION_PHASE_MISMATCH {event}");
+            last = Some(job);
+        }
+        last.context("MISSING_QUEUE")
+    }
+
+    fn advance(&self, job: &mut Job, now: u64, event: &str) -> Result<()> {
+        let sent_before_crash = job.application.stage == V::from("CLAIMED")
+            && (matches!(event, "CONFIRM" | "DENIED" | "INCIDENT")
+                || (event == "TAKEOVER" && job.pending().is_some()))
+            && {
+                let op = job.operations.last().context("MISSING_CLAIM")?;
+                self.remote.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM sends WHERE kind=? AND body=?)",
+                    params![op.kind, op.body],
+                    |row| row.get::<_, bool>(0),
+                )?
+            };
+        job.advance(event, now, sent_before_crash)
     }
 
     pub fn record(&self, job: &mut Job, now: u64, event: &str) -> Result<()> {
+        self.advance(job, now, event)?;
+        if job.phase == Phase::Unknown {
+            job.operations
+                .last_mut()
+                .filter(|op| !op.confirmed)
+                .context("NOT_PENDING")?
+                .origin
+                .get_or_insert(now);
+        }
         let version = job.version;
         let generation = job.generation;
         job.version = version.checked_add(1).context("VERSION")?;
@@ -232,6 +288,42 @@ impl Ledger {
         Ok(())
     }
 
+    pub fn require_answer<'a>(&self, job: &'a Job) -> Result<&'a Value> {
+        let bytes: Vec<u8> = self
+            .db
+            .query_row(
+                "SELECT state FROM audit WHERE event='ANSWER' ORDER BY version DESC LIMIT 1",
+                [],
+                |row| row.get(0),
+            )
+            .context("MISSING_ANSWER")?;
+        let saved: Job = serde_json::from_slice(&bytes)?;
+        let accepted = saved.trials.last().context("MISSING_ANSWER")?;
+        let trial = job.trials.last().context("RESERVATION")?;
+        ensure!(
+            saved.accepted_at == job.accepted_at
+                && saved.trials.len() == job.trials.len()
+                && accepted.launched
+                && trial.launched
+                && accepted.input == trial.input
+                && accepted.answer == trial.answer,
+            "ANSWER_MISMATCH"
+        );
+        trial.answer.as_ref().context("MISSING_ANSWER")
+    }
+
+    pub fn require_current_claim(&self, job: &Job) -> Result<()> {
+        let current: bool = self.db.query_row(
+            "SELECT event='CLAIM' AND version=? AND generation=? AND state=?
+                    AND (SELECT count(*) FROM audit)=version+1
+             FROM audit ORDER BY version DESC LIMIT 1",
+            params![job.version, job.generation, serde_json::to_vec(job)?],
+            |row| row.get(0),
+        )?;
+        ensure!(current, "STALE_CLAIM");
+        Ok(())
+    }
+
     pub fn archive(&self, binding: &str, original: &Value) -> Result<String> {
         let digest = contract::hash(original);
         self.vault.execute(
@@ -242,11 +334,15 @@ impl Ledger {
         Ok(digest)
     }
     pub fn evidence(&self, binding: &str, digest: &str) -> Result<Value> {
-        let bytes: Vec<u8> = self.vault.query_row(
-            "SELECT original FROM evidence WHERE binding=? AND digest=?",
-            params![binding, digest],
-            |r| r.get(0),
-        )?;
+        let bytes: Vec<u8> = self
+            .vault
+            .query_row(
+                "SELECT original FROM evidence WHERE binding=? AND digest=?",
+                params![binding, digest],
+                |r| r.get(0),
+            )
+            .optional()?
+            .context("MISSING_EVIDENCE")?;
         let original = contract::parse(&bytes)?;
         ensure!(contract::hash(&original) == digest, "EVIDENCE_MISMATCH");
         Ok(original)

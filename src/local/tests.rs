@@ -134,7 +134,7 @@ fn d04_d08_restart_after_each_write_matches_the_uninterrupted_run() -> Result<()
 
 #[test]
 fn d03_d09_no_new_send_or_poll_budget_after_crash_between_claim_and_send() -> Result<()> {
-    let (dir, factory, mut job) = ready()?;
+    let (dir, mut factory, mut job) = ready()?;
     factory.claim(&mut job)?;
     drop(factory);
     let state = run(dir.path(), &demo_answers())?;
@@ -149,6 +149,99 @@ fn d03_d09_no_new_send_or_poll_budget_after_crash_between_claim_and_send() -> Re
     assert_eq!(read["phase"], "UNKNOWN");
     assert_eq!(read["mockSends"], json!([]));
     assert_eq!(state["operations"], read["operations"]);
+    Ok(())
+}
+
+#[test]
+fn r11_restart_before_the_first_poll_keeps_the_first_unknown_time() -> Result<()> {
+    let (dir, mut factory, mut job) = ready()?;
+    factory.claim(&mut job)?;
+    job.phase = Phase::Unknown;
+    factory.ledger.record(&mut job, START + 3, "TAKEOVER")?;
+    factory.ledger.record(&mut job, START + 13, "TAKEOVER")?;
+    drop(factory);
+    let state = run(dir.path(), &demo_answers())?;
+    assert_eq!(state["phase"], "UNKNOWN");
+    assert_eq!(state["mockSends"], json!([]));
+    assert_eq!(state["operations"][0]["origin"], START + 3);
+    assert_eq!(
+        state["operations"][0]["polls"],
+        json!([START + 13, START + 13, START + 33, START + 123])
+    );
+    Ok(())
+}
+
+#[test]
+fn r14_an_approved_plan_cannot_mask_changed_inputs_at_claim_or_send() -> Result<()> {
+    let (_dir, mut factory, mut job) = ready()?;
+    factory.profile.revision["plan"]["observation"]["durationSeconds"] = json!(1);
+    assert!(factory.claim(&mut job).is_err());
+    assert!(factory.ledger.load()?.operations.is_empty());
+    let (_second, mut factory, mut job) = ready()?;
+    let claim = factory.claim(&mut job)?;
+    factory.profile.revision["plan"]["observation"]["durationSeconds"] = json!(1);
+    factory.transmit(claim)?;
+    assert_eq!(job.phase, Phase::Unknown);
+    assert_eq!(job.stopped.as_deref(), Some("STALE"));
+    assert_eq!(factory.ledger.summary(&job, START)?["mockSends"], json!([]));
+    Ok(())
+}
+
+#[test]
+fn a14_claimed_operation_cannot_use_evidence_lost_before_send() -> Result<()> {
+    let (dir, mut factory, mut job) = ready()?;
+    let claim = factory.claim(&mut job)?;
+    factory.ledger.vault.execute("DELETE FROM evidence", [])?;
+    factory.transmit(claim)?;
+    assert_eq!(job.phase, Phase::Unknown);
+    assert_eq!(job.stopped.as_deref(), Some("MISSING_EVIDENCE"));
+    assert_eq!(job.pending().unwrap().kind, "createRef");
+    drop(factory);
+    let state = run(dir.path(), &demo_answers())?;
+    assert_eq!(state["phase"], "UNKNOWN");
+    assert_eq!(state["operations"].as_array().unwrap().len(), 1);
+    assert_eq!(state["operations"][0]["polls"].as_array().unwrap().len(), 4);
+    assert_eq!(state["mockSends"], json!([]));
+    Ok(())
+}
+
+#[test]
+fn a10_previous_owner_cannot_send_after_a_claim_is_taken_over() -> Result<()> {
+    let (_dir, mut factory, mut job) = ready()?;
+    let claim = factory.claim(&mut job)?;
+    let mut successor = factory.ledger.load()?;
+    factory.ledger.record(&mut successor, START, "TAKEOVER")?;
+    assert!(factory.transmit(claim).is_err());
+    let saved = factory.ledger.load()?;
+    assert_eq!(saved.generation, successor.generation);
+    assert_eq!(
+        factory.ledger.summary(&saved, START)?["mockSends"],
+        json!([])
+    );
+    Ok(())
+}
+
+#[test]
+fn a08_status_must_still_match_after_the_merge_is_claimed() -> Result<()> {
+    let (_dir, mut factory, mut job) = ready()?;
+    for _ in 0..3 {
+        factory.publish(&mut job)?;
+        factory.poll(&mut job, false)?;
+    }
+    let claim = factory.claim(&mut job)?;
+    factory.ledger.remote.execute(
+        "UPDATE sends SET result=? WHERE kind='publishStatus'",
+        [b"{}".to_vec()],
+    )?;
+    factory.transmit(claim)?;
+    assert_eq!(job.phase, Phase::Incident);
+    assert_eq!(job.stopped.as_deref(), Some("REMOTE_CONFLICT"));
+    assert_eq!(job.pending().unwrap().kind, "merge");
+    assert_eq!(factory.product.tip()?, factory.profile.base);
+    assert_eq!(
+        factory.ledger.summary(&job, START)?["mockSends"],
+        json!(WRITES[..3])
+    );
     Ok(())
 }
 
@@ -291,6 +384,55 @@ fn a07_a14_missing_vault_wrong_key_and_expiry_forbid_claim() -> Result<()> {
 }
 
 #[test]
+fn approved_candidate_requires_the_launched_answer_input_cost_and_pinned_ref() -> Result<()> {
+    let (dir, mut factory, mut job) = ready()?;
+    for (key, value) in [
+        ("launched", json!(false)),
+        ("answer", checks::answer(checks::BAD)),
+        ("answer", Value::Null),
+        ("input", json!("replaced")),
+        ("cost", json!(0)),
+    ] {
+        let mut altered = json!(job);
+        altered["trials"][0][key] = value;
+        let mut altered: Job = serde_json::from_value(altered)?;
+        assert!(factory.claim(&mut altered).is_err(), "{key}");
+        assert!(altered.operations.is_empty());
+    }
+    let reference = dir
+        .path()
+        .join("product.git/refs/swdf")
+        .join(factory.profile.key())
+        .join("1");
+    fs::remove_file(reference)?;
+    assert!(factory.claim(&mut job).is_err());
+    assert!(job.operations.is_empty());
+    assert_eq!(factory.ledger.summary(&job, START)?["mockSends"], json!([]));
+    Ok(())
+}
+
+#[test]
+fn recovery_cannot_freeze_a_substitute_for_the_recorded_answer() -> Result<()> {
+    let dir = tempdir()?;
+    next_input(dir.path())?;
+    let factory = Factory::open(dir.path())?;
+    let mut job = factory.ledger.load()?;
+    job.trials[0].launched = true;
+    factory.ledger.record(&mut job, START, "LAUNCH")?;
+    job.trials[0].answer = Some(checks::answer(checks::BAD));
+    factory.ledger.record(&mut job, START, "ANSWER")?;
+    job.trials[0].answer = Some(checks::answer(&pager::good_expression()));
+    factory.ledger.record(&mut job, START, "TAKEOVER")?;
+    drop(factory);
+    let state = run(dir.path(), &demo_answers())?;
+    assert_eq!(state["phase"], "INCIDENT");
+    assert_eq!(state["reason"], "ANSWER_MISMATCH");
+    assert!(state["trials"][0]["candidate"].is_null());
+    assert_eq!(state["mockSends"], json!([]));
+    Ok(())
+}
+
+#[test]
 fn revised_order_cannot_reuse_an_old_approval_or_a_different_oracle() -> Result<()> {
     let revision = contract::parse(include_bytes!(
         "../../verification/fixtures/pager-revision.json"
@@ -393,5 +535,129 @@ fn observation_cannot_target_another_merge() -> Result<()> {
     drop(factory);
     assert!(follow_up(dir.path(), 100, 0, true).is_err());
     assert!(Factory::open(dir.path())?.ledger.load()?.reports.is_empty());
+    Ok(())
+}
+
+#[test]
+fn application_rejects_a_write_even_if_the_operational_phase_still_allows_it() -> Result<()> {
+    let (_dir, mut factory, mut job) = ready()?;
+    job.application = job.application.revoke().pop().context("REVOKE")?;
+    assert_eq!(job.phase, Phase::Publishing);
+    assert!(factory.publish(&mut job).is_err());
+    assert!(factory.ledger.load()?.operations.is_empty());
+    assert_eq!(factory.ledger.summary(&job, START)?["mockSends"], json!([]));
+    Ok(())
+}
+
+#[test]
+fn application_restores_the_trial_and_all_operations_from_the_audit_log() -> Result<()> {
+    let dir = tempdir()?;
+    run(dir.path(), &demo_answers()[..1])?;
+    let reserved = Factory::open(dir.path())?.ledger.load()?.application;
+    assert_eq!(reserved.phase.json(), "CHECKING");
+    assert_eq!(reserved.attempt.json(), 2);
+    assert_eq!(reserved.launches.json(), json!([1]));
+    assert_eq!(reserved.failed_trees.json(), json!({"#set":[1]}));
+    run(dir.path(), &demo_answers())?;
+    let merged = Factory::open(dir.path())?.ledger.load()?.application;
+    assert_eq!(merged.phase.json(), "MERGED");
+    assert_eq!(merged.launches.json(), json!([1, 2]));
+    assert_eq!(merged.evidence.json()["binding"]["trial"], 2);
+    assert_eq!(merged.issued.json(), json!(WRITES));
+    assert_eq!(merged.sent.json(), json!(WRITES));
+    assert_eq!(merged.confirmed.json(), json!(WRITES));
+    follow_up(dir.path(), 100, 0, true)?;
+    let observed = Factory::open(dir.path())?.ledger.load()?.application;
+    assert_eq!(observed.phase.json(), "OBSERVED");
+    assert!(merged.step().contains(&observed));
+    Ok(())
+}
+
+#[test]
+fn application_rejects_a_skipped_launch_even_when_all_versions_are_present() -> Result<()> {
+    let (dir, factory, _) = ready()?;
+    drop(factory);
+    let db = rusqlite::Connection::open(dir.path().join("ledger.db"))?;
+    assert_eq!(
+        db.execute("UPDATE audit SET event='WAIT_CI' WHERE event='LAUNCH'", [])?,
+        1
+    );
+    let error = run(dir.path(), &demo_answers()).unwrap_err();
+    assert!(error.to_string().contains("APPLICATION_HISTORY"), "{error}");
+    let remote = rusqlite::Connection::open(dir.path().join("github.db"))?;
+    assert_eq!(
+        remote.query_row("SELECT count(*) FROM sends", [], |row| row.get::<_, u64>(0))?,
+        0
+    );
+    Ok(())
+}
+
+#[test]
+fn application_cannot_reserve_again_after_launch_without_a_candidate() -> Result<()> {
+    let dir = tempdir()?;
+    next_input(dir.path())?;
+    let factory = Factory::open(dir.path())?;
+    let mut job = factory.ledger.load()?;
+    job.trials[0].launched = true;
+    factory.ledger.record(&mut job, START, "LAUNCH")?;
+    job.trials.push(Trial {
+        cost: CAP,
+        input: profile::digest(&factory.input(&job, 2)?),
+        ..Default::default()
+    });
+    let error = factory
+        .ledger
+        .record(&mut job, START, "RESERVE")
+        .unwrap_err();
+    assert_eq!(error.to_string(), "UNFINISHED_TRIAL");
+    let launched = job.application;
+    drop(factory);
+    let final_state = run(dir.path(), &demo_answers())?;
+    assert_eq!(final_state["phase"], "HELD");
+    assert_eq!(final_state["reason"], "NO_ANSWER");
+    assert_eq!(final_state["reserved"], CAP);
+    assert_eq!(final_state["mockSends"], json!([]));
+    assert_eq!(final_state, run(dir.path(), &demo_answers())?);
+    let state = Factory::open(dir.path())?.ledger.load()?.application;
+    assert_eq!(state.launches.json(), json!([1]));
+    assert!(launched.step().contains(&state));
+    assert!(launched.step().iter().all(|s| s.phase.json() != "READY"));
+    Ok(())
+}
+
+#[test]
+fn third_distinct_change_can_pass_using_the_original_reply_symbols() -> Result<()> {
+    let dir = tempdir()?;
+    let answers = [
+        checks::answer("p <= n && !(p === 1 && n === 1)"),
+        checks::answer(checks::BAD),
+        checks::answer(&pager::good_expression()),
+    ];
+    let summary = run(dir.path(), &answers)?;
+    assert_eq!(summary["phase"], "MERGED");
+    assert_eq!(summary["mockSends"], json!(WRITES));
+    let state = Factory::open(dir.path())?.ledger.load()?.application;
+    assert_eq!(state.attempt.json(), 3);
+    assert!(state.replies().elements().contains(&state.answer));
+    assert_eq!(
+        state.evidence.json()["binding"]["tree"],
+        state.answer.json()["content"]
+    );
+    Ok(())
+}
+
+#[test]
+fn application_recovers_a_send_without_a_local_sent_row_from_the_remote_witness() -> Result<()> {
+    let (dir, mut factory, mut job) = ready()?;
+    factory.publish(&mut job)?;
+    drop(factory);
+    let db = rusqlite::Connection::open(dir.path().join("ledger.db"))?;
+    assert_eq!(db.execute("DELETE FROM audit WHERE event='SENT'", [])?, 1);
+    let state = run(dir.path(), &demo_answers())?;
+    assert_eq!(state["phase"], "MERGED");
+    assert_eq!(state["mockSends"], json!(WRITES));
+    let restored = Factory::open(dir.path())?.ledger.load()?.application;
+    assert_eq!(restored.sent.json(), json!(WRITES));
+    assert_eq!(restored.confirmed.json(), json!(WRITES));
     Ok(())
 }

@@ -1,6 +1,8 @@
 use super::*;
 use crate::contract::{canonical, parse};
-use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
+use rusqlite::{
+    Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior, params,
+};
 
 pub(super) struct Store(pub Connection, PathBuf);
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -209,10 +211,25 @@ impl Store {
         }
         self.verify_authority(authority, at)
     }
+    pub fn while_active(
+        &self,
+        permit: &Permit,
+        since: u64,
+        write: impl FnOnce(u64) -> Result<()>,
+    ) -> Result<u64> {
+        // 案件台帳だけの排他では、委任の取消しと送信権の消費が競合する。
+        let tx = Transaction::new_unchecked(&self.0, TransactionBehavior::Immediate)?;
+        let (at, _) = permit.active_order(self, since)?;
+        write(at)?;
+        tx.commit()?;
+        Ok(at)
+    }
     pub fn verify_authority(&self, authority: &str, at: u64) -> Result<()> {
         let grant = self.sealed()?;
         ensure!(
-            hash(&grant) == authority && read_json(&self.1.join("delegation.json"))? == grant,
+            hash(&grant) == authority
+                && read_json(&self.1.join("delegation.json")).context("DELEGATION_CHANGED")?
+                    == grant,
             "DELEGATION_CHANGED"
         );
         ensure!(
@@ -410,16 +427,26 @@ impl Store {
         Ok(value)
     }
     pub fn record_scan(
-        &self,
-        seq: u64,
+        host: &Host<'_>,
         evidence: &Value,
         duplicates: usize,
         row: Option<&Assignment>,
         report: Option<&Value>,
-        settings: &Settings,
     ) -> Result<()> {
-        let tx = self.0.unchecked_transaction()?;
+        let db = &host.db;
+        let seq = host.slot;
+        let settings = &host.grant.settings;
         let digest = hash(evidence);
+        let tx = Transaction::new_unchecked(&db.0, TransactionBehavior::Immediate)?;
+        // Issue の取得中や書込の待機中に届いた失効は、予約を作らず停止だけを確定する。
+        if let Err(error) = simulation(host.dir)
+            .and_then(|sim| db.record_signals(&sim, host.clock.now(), None))
+            .and_then(|()| host.allowed())
+        {
+            db.stop(host.clock.now(), &error.to_string())?;
+            tx.commit()?;
+            return Err(error);
+        }
         tx.execute(
             "INSERT INTO scans VALUES(?,?,?,?)",
             params![seq, digest, canonical(evidence), duplicates],
@@ -434,13 +461,12 @@ impl Store {
             );
         }
         if let Some(a) = row {
-            let (count, reserved, _) = self.usage()?;
+            let (count, reserved, _) = db.usage()?;
             ensure!(
                 count + 1 == a.number
                     && count < settings.max_orders
                     && reserved + BUDGET <= settings.budget
-                    && a.selection == digest
-                    && self.reason()?.is_none(),
+                    && a.selection == digest,
                 "RESERVATION"
             );
             tx.execute(

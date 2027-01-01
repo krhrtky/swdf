@@ -13,6 +13,8 @@ use serde_json::{Value, json};
 const OPS: [&str; 4] = ["createRef", "createPR", "publishStatus", "merge"];
 const POLLS: [u64; 4] = [0, 5, 30, 120];
 
+pub(super) struct Claimed<'a>(&'a mut Job);
+
 impl Factory {
     fn request(&self, job: &Job, i: usize) -> Result<Value> {
         let c = job.candidate()?;
@@ -102,15 +104,29 @@ impl Factory {
         Ok(())
     }
 
-    fn eligible(&self, job: &Job, i: usize) -> Result<()> {
-        self.authorize(job)?;
-        let proof = self.proof(job)?;
-        let candidate = job.candidate()?;
+    fn recheck_write(&mut self, job: &Job, i: usize) -> Result<(Value, super::profile::Live)> {
         ensure!(
-            i < 4 && job.operations[..i].iter().all(|op| op.confirmed),
+            i < OPS.len() && job.operations[..i].iter().all(|op| op.confirmed),
             "PREDECESSOR"
         );
+        if i >= 2 && self.profile.permit.is_some() {
+            let head = &job.candidate()?.head;
+            ensure!(
+                job.ci
+                    .as_ref()
+                    .is_some_and(|ci| ci.passed && &ci.head == head),
+                "CI_PENDING"
+            );
+        }
+        let proof = self.proof(job)?;
         self.verify_confirmations(job)?;
+        let request = self.request(job, i)?;
+        ensure!(
+            job.application.phase.json() == "HANDED_OFF"
+                && request["operation"] == job.application.ops().json()[i]
+                && request["actor"] == job.application.actor().json(),
+            "APPLICATION_WRITE"
+        );
         let kind = OPS[i];
         let count: u64 = self.ledger.remote.query_row(
             "SELECT count(*) FROM sends WHERE kind=?",
@@ -118,7 +134,23 @@ impl Factory {
             |r| r.get(0),
         )?;
         ensure!(count == 0, "REMOTE_CONFLICT");
+        let live = self.authorize(job)?;
+        self.now = live.now;
+        Ok((proof, live))
+    }
+
+    fn while_active(&self, write: impl FnOnce(u64) -> Result<()>) -> Result<u64> {
+        if let Some(permit) = &self.profile.permit {
+            return permit.while_active(self.now, write);
+        }
+        write(self.now)?;
+        Ok(self.now)
+    }
+
+    fn eligible(&mut self, job: &Job, i: usize) -> Result<()> {
+        let (proof, live) = self.recheck_write(job, i)?;
         if i == 3 {
+            let candidate = job.candidate()?;
             let status = self.ledger.query(&job.operations[2])?.context("STATUS")?;
             let plan = self.profile.plan();
             let snapshot = json!({"order":self.profile.request["order"],"plan":plan,
@@ -127,7 +159,7 @@ impl Factory {
                 "proof":proof,
                 "live":{"repo":self.profile.request["order"]["repo"],"target":"main","pr":self.profile.pr(),"base":self.profile.base,
                   "head":status["body"]["sha"],"tree":candidate.tree,"app":status["app"],"status":status["body"]["state"],
-                  "health":self.profile.health(self.now),"epoch":plan["epoch"],"inputs":plan["inputs"],"policyDigest":plan["policyDigest"],
+                  "health":self.profile.health(self.now),"epoch":live.epoch,"inputs":live.inputs,"policyDigest":plan["policyDigest"],
                   "receiptDigest":status["body"]["receipt"],"strict":true,"protected":true,"eligible":true,
                   "authorized":true,"withinBudget":job.cost()<=super::BUDGET,"unspent":job.pending().is_none()}});
             let verdict = gate(&snapshot);
@@ -143,7 +175,7 @@ impl Factory {
         if job.operations.len() < 2 {
             return Ok(true);
         }
-        self.now = self.authorize(job)?;
+        self.now = self.authorize(job)?.now;
         let head = &job.candidate()?.head;
         let ci = job.ci.as_ref().context("MISSING_CI")?;
         ensure!(
@@ -170,7 +202,7 @@ impl Factory {
         Ok(true)
     }
 
-    pub(super) fn claim(&self, job: &mut Job) -> Result<()> {
+    pub(super) fn claim<'a>(&mut self, job: &'a mut Job) -> Result<Claimed<'a>> {
         let i = job.operations.len();
         ensure!(
             job.pending().is_none()
@@ -182,31 +214,45 @@ impl Factory {
                     },
             "NOT_CLAIMABLE"
         );
-        if i >= 2 && self.profile.permit.is_some() {
-            ensure!(job.ci.as_ref().is_some_and(|ci| ci.passed), "CI_PENDING");
-        }
         self.eligible(job, i)?;
-        job.operations.push(Operation {
-            kind: OPS[i].into(),
-            body: hash(&self.request(job, i)?),
-            claimed_at: self.now,
-            origin: None,
-            polls: vec![],
-            confirmed: false,
-        });
-        if i == 3 {
-            job.phase = Phase::Issued;
-        }
-        self.ledger.record(job, self.now, "CLAIM")
+        let body = hash(&self.request(job, i)?);
+        self.now = self.while_active(|at| {
+            job.prepare_write()?;
+            job.operations.push(Operation {
+                kind: OPS[i].into(),
+                body,
+                claimed_at: at,
+                origin: None,
+                polls: vec![],
+                confirmed: false,
+            });
+            self.ledger.record(job, at, "CLAIM")
+        })?;
+        Ok(Claimed(job))
     }
 
-    pub(super) fn publish(&self, job: &mut Job) -> Result<()> {
-        self.claim(job)?;
-        self.authorize(job)?;
+    pub(super) fn publish(&mut self, job: &mut Job) -> Result<()> {
+        let claim = self.claim(job)?;
+        self.transmit(claim)
+    }
+
+    pub(super) fn transmit(&mut self, Claimed(job): Claimed<'_>) -> Result<()> {
         let i = job.operations.len() - 1;
-        let op = job.pending().context("NOT_CLAIMED")?;
-        ensure!(op.body == hash(&self.request(job, i)?), "REQUEST_MISMATCH");
-        self.ledger.send(op, &self.applied(job, i)?)?;
+        if let Err(reason) = self.recheck_write(job, i) {
+            return self.stop(job, reason);
+        }
+        self.now = match self.while_active(|_| {
+            self.ledger.require_current_claim(job)?;
+            job.guard_transmit()?;
+            let op = job.pending().context("NOT_CLAIMED")?;
+            self.ledger.send(op, &self.applied(job, i)?)
+        }) {
+            Ok(at) => at,
+            Err(error) => {
+                self.ledger.require_current_claim(job)?;
+                return self.stop(job, error);
+            }
+        };
         job.operations[i].origin = Some(self.now);
         self.ledger.record(job, self.now, "SENT")?;
         if self
@@ -215,7 +261,6 @@ impl Factory {
             .as_ref()
             .is_some_and(|p| p.sim.lose_reply.as_deref() == Some(OPS[i]))
         {
-            job.phase = Phase::Unknown;
             self.ledger.record(job, self.now, "LOST_REPLY")?;
         }
         Ok(())
@@ -240,23 +285,19 @@ impl Factory {
         }
         let result = self.ledger.query(&job.operations[i]).ok().flatten();
         let Some(value) = result else {
-            job.phase = Phase::Unknown;
             self.ledger.record(job, self.now, "UNRESOLVED")?;
             return Ok(true);
         };
         if value == json!({"denied":true}) {
-            job.phase = Phase::Held;
             job.stopped = Some("DENIED".into());
             self.ledger.record(job, self.now, "DENIED")?;
             return Ok(false);
         }
         let Ok(consistent) = self.matches(job, i, &value) else {
-            job.phase = Phase::Unknown;
             self.ledger.record(job, self.now, "MISSING_EVIDENCE")?;
             return Ok(true);
         };
         if !consistent || job.operations[i].body != hash(&self.request(job, i)?) {
-            job.phase = Phase::Incident;
             job.stopped = Some("REMOTE_CONFLICT".into());
             self.ledger.record(job, self.now, "INCIDENT")?;
             return Ok(false);
@@ -270,31 +311,25 @@ impl Factory {
                 passed: false,
             });
         }
-        job.phase = match i {
-            0 | 1 => Phase::Publishing,
-            2 => Phase::Published,
-            3 => {
-                let merged: Commit = serde_json::from_value(value["merge"].clone())?;
-                job.observation = Some(observation::Plan {
-                    key: self.profile.key(),
-                    merge: merged.head.clone(),
-                    revision: hash(&self.profile.revision["plan"]["observation"]),
-                    confirmed_at: self.now,
-                    deadline: self
-                        .now
-                        .checked_add(
-                            self.profile.revision["plan"]["observation"]["durationSeconds"]
-                                .as_u64()
-                                .context("OBSERVATION_PERIOD")?,
-                        )
-                        .context("OBSERVATION_OVERFLOW")?,
-                    delegated: self.profile.permit.is_some(),
-                });
-                job.merge = Some(merged);
-                Phase::Merged
-            }
-            _ => unreachable!(),
-        };
+        if i == 3 {
+            let merged: Commit = serde_json::from_value(value["merge"].clone())?;
+            job.observation = Some(observation::Plan {
+                key: self.profile.key(),
+                merge: merged.head.clone(),
+                revision: hash(&self.profile.revision["plan"]["observation"]),
+                confirmed_at: self.now,
+                deadline: self
+                    .now
+                    .checked_add(
+                        self.profile.revision["plan"]["observation"]["durationSeconds"]
+                            .as_u64()
+                            .context("OBSERVATION_PERIOD")?,
+                    )
+                    .context("OBSERVATION_OVERFLOW")?,
+                delegated: self.profile.permit.is_some(),
+            });
+            job.merge = Some(merged);
+        }
         self.ledger.record(job, self.now, "CONFIRM")?;
         Ok(true)
     }

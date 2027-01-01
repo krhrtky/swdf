@@ -65,6 +65,34 @@ pub struct Profile {
     pub permit: Option<super::autonomy::Permit>,
 }
 
+pub(super) struct Live {
+    pub now: u64,
+    pub epoch: u64,
+    pub inputs: Value,
+}
+
+pub(super) fn inputs(assets: &Value) -> Value {
+    Value::Object(
+        assets
+            .as_object()
+            .unwrap()
+            .iter()
+            .map(|(name, list)| (name.clone(), json!(hash(list))))
+            .collect(),
+    )
+}
+
+fn local_assets(revision: &Value, tests: &Value) -> Value {
+    json!({
+        "spec":{"instruction":digest(INSTRUCTION.as_bytes()),"revision":hash(revision)},
+        "tests":{"cases":hash(tests),"witness":hash(&revision["plan"]["mutations"])},
+        "verifier":{"checks":digest(include_bytes!("checks.rs")),"pager":digest(include_bytes!("../pager.rs")),
+                     "grammar":digest(include_bytes!("../pager/expression.rs"))},
+        "dependencies":{"lock":digest(include_bytes!("../../Cargo.lock"))},
+        "environment":{"mock":hash(&json!(["local",START,"node-module-typescript"]))}
+    })
+}
+
 impl Profile {
     pub fn new(base: &str) -> Result<Self> {
         let revision = contract::parse(include_bytes!(
@@ -74,20 +102,8 @@ impl Profile {
         let mut order = revision["order"].clone();
         order["base"] = json!(base);
         let tests = checks::suites(&revision["plan"])?;
-        let assets = json!({
-            "spec":{"instruction":digest(INSTRUCTION.as_bytes()),"revision":hash(&revision)},
-            "tests":{"cases":hash(&tests),"witness":hash(&revision["plan"]["mutations"])},
-            "verifier":{"checks":digest(include_bytes!("checks.rs")),"pager":digest(include_bytes!("../pager.rs")),
-                         "grammar":digest(include_bytes!("../pager/expression.rs"))},
-            "dependencies":{"lock":digest(include_bytes!("../../Cargo.lock"))},
-            "environment":{"mock":hash(&json!(["local",START,"node-module-typescript"]))}
-        });
-        let inputs: serde_json::Map<String, Value> = assets
-            .as_object()
-            .unwrap()
-            .iter()
-            .map(|(k, v)| (k.clone(), json!(hash(v))))
-            .collect();
+        let assets = local_assets(&revision, &tests);
+        let inputs = inputs(&assets);
         let config = hash(&json!([inputs, INSTRUCTION, LIMIT, CAP, BUDGET]));
         let mut plan = json!({
             "orderDigest":hash(&order),"allow":order["files"],"epoch":1,"app":42,
@@ -110,6 +126,17 @@ impl Profile {
 
     pub fn plan(&self) -> &Value {
         &self.request["plan"]
+    }
+
+    pub(super) fn local_live(&self, now: u64, approval: &Value) -> Result<Live> {
+        let tests = checks::suites(&self.revision["plan"])?;
+        Ok(Live {
+            now,
+            epoch: approval["data"]["plan"]["epoch"]
+                .as_u64()
+                .context("MISSING_EPOCH")?,
+            inputs: inputs(&local_assets(&self.revision, &tests)),
+        })
     }
 
     pub fn health(&self, now: u64) -> Value {

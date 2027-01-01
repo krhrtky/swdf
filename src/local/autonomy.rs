@@ -487,14 +487,12 @@ impl Host<'_> {
             }
             None => Some(json!({"decision":"IDLE","duplicates":duplicates})),
         };
-        self.allowed()?;
-        self.db.record_scan(
-            self.slot,
+        Store::record_scan(
+            self,
             &proof,
             duplicates,
             assignment.as_ref(),
             report.as_ref(),
-            &self.grant.settings,
         )?;
         if let Some(row) = assignment {
             return self.execute_with_feedback(&row, false);
@@ -511,9 +509,13 @@ impl Host<'_> {
     fn next_cycle(&self, finished: u64, report: &Value) -> Result<u64> {
         let settings = &self.grant.settings;
         let normal = finished + settings.interval_seconds;
-        if report["decision"] != "IDLE"
-            && report["reason"] != "GITHUB_PUBLICATION_HELD"
-            && report["reason"] != "SCAN_REASON_UNAVAILABLE"
+        let settled = report["settlement"]["done"] == true;
+        if !settled
+            && report["decision"] != "IDLE"
+            && !matches!(
+                report["reason"].as_str(),
+                Some("GITHUB_PUBLICATION_HELD" | "SCAN_REASON_UNAVAILABLE" | "LIMIT")
+            )
             && report["recheckError"].is_null()
         {
             return Ok(normal.min(
@@ -524,11 +526,28 @@ impl Host<'_> {
             ));
         }
         let scan = self.db.scan(None)?;
+        if scan["issueWaits"]
+            .as_object()
+            .is_none_or(|waits| waits.is_empty())
+        {
+            return Ok(normal);
+        }
+        // 上限到達時は選定の除外一覧が空になるため、完了済みの規則は注文から確認する。
+        let completed = self
+            .db
+            .assignments()?
+            .into_iter()
+            .map(|row| row.id)
+            .collect::<BTreeSet<_>>();
         let mut earliest = u64::MAX;
         for entry in &settings.profiles {
             let id = &entry.rule.id;
-            if scan["excluded"][id] == "ALREADY_PROCESSED" {
+            if completed.contains(id) || settled && report["id"] == *id {
                 continue;
+            }
+            // 統合前の基点で確認したファイルの不備は、新しい基点での待機理由にできない。
+            if settled && scan["sourceChecks"][id].is_string() {
+                return Ok(normal);
             }
             let Some(at) = scan["issueWaits"][id]["nextCheckAt"].as_u64() else {
                 return Ok(normal);
@@ -684,7 +703,12 @@ fn cycle_with_publisher(
             if host.db.active()?.is_some()
                 || matches!(
                     reason.as_str(),
-                    "BASE_MISMATCH" | "SLOT_EXPIRED" | "SELECTION_DIGEST" | "PENDING_RESULT"
+                    "BASE_MISMATCH"
+                        | "SLOT_EXPIRED"
+                        | "SELECTION_DIGEST"
+                        | "PENDING_RESULT"
+                        | "DELEGATION_CHANGED"
+                        | "DELEGATION_EXPIRED"
                 )
             {
                 host.db.stop(clock.now(), &reason)?;

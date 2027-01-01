@@ -54,19 +54,56 @@ pub fn lookup(args: &[Value]) -> Value {
     let Some(records) = records.as_array() else {
         return json!("UNKNOWN");
     };
+    if !records.iter().all(wire::valid_ledger_key) {
+        return json!("UNKNOWN");
+    }
     let mut matching = records
         .iter()
         .filter(|row| row["repo"] == order["repo"] && row["workId"] == order["workId"]);
     let Some(row) = matching.next() else {
+        if !criteria_issues(order).is_empty() {
+            return json!("HELD");
+        }
         return json!("NEW");
     };
-    if matching.next().is_some() || !row["result"].is_object() {
+    if matching.next().is_some() || !wire::valid_ledger_digest(&row["orderDigest"]) {
         return json!("UNKNOWN");
     }
     if row["orderDigest"] != hash(order) {
         return json!("KEY_CONFLICT");
     }
-    row["result"].clone()
+    let result = &row["result"];
+    let present = |field: &Value| field.as_str().is_some_and(|s| !s.trim().is_empty());
+    let reference = &result["auditRef"];
+    if !present(&result["phase"])
+        || !(present(reference) || (reference.is_u64() && wire::safe_numbers(reference)))
+    {
+        return json!("UNKNOWN");
+    }
+    result.clone()
+}
+
+pub(crate) enum CriterionIssue<'a> {
+    Duplicate(&'a str),
+    Contradiction(&'a str),
+}
+
+pub(crate) fn criteria_issues(order: &Value) -> Vec<CriterionIssue<'_>> {
+    let mut ids = BTreeSet::new();
+    let mut outcomes = BTreeMap::new();
+    let mut issues = Vec::new();
+    for ac in order["criteria"].as_array().unwrap() {
+        let id = ac["id"].as_str().unwrap();
+        if !ids.insert(id) {
+            issues.push(CriterionIssue::Duplicate(id));
+        }
+        let input = (ac["given"].as_str().unwrap(), ac["when"].as_str().unwrap());
+        let expected = ac["then"].as_str().unwrap();
+        if *outcomes.entry(input).or_insert(expected) != expected {
+            issues.push(CriterionIssue::Contradiction(id));
+        }
+    }
+    issues
 }
 
 fn ids(list: &Value) -> BTreeSet<&str> {
@@ -98,6 +135,9 @@ fn valid_schedule(q: &Value) -> bool {
 }
 
 fn valid_plan(order: &Value, plan: &Value) -> bool {
+    if !criteria_issues(order).is_empty() || !valid_schedule(&plan["qualification"]) {
+        return false;
+    }
     let criteria = order["criteria"].as_array().unwrap();
     let tests = plan["tests"].as_object().unwrap();
     let mutations = plan["mutations"].as_object().unwrap();
@@ -105,9 +145,6 @@ fn valid_plan(order: &Value, plan: &Value) -> bool {
         .iter()
         .map(|ac| ac["id"].as_str().unwrap())
         .collect();
-    if uncovered.len() != criteria.len() || !valid_schedule(&plan["qualification"]) {
-        return false;
-    }
     let suites = ["static", "regression", "runtime", "control"]
         .map(String::from)
         .into_iter()
@@ -443,6 +480,65 @@ mod tests {
         assert!(require_current(data, 1800001199, 4, false).is_err());
         assert!(require_current(data, 1800001199, 3, true).is_err());
         assert!(require_current(data, 1799999999, 3, false).is_err());
+    }
+
+    #[test]
+    fn a_new_order_with_conflicting_expectations_cannot_be_approved_or_published() {
+        use ring::signature::{Ed25519KeyPair, KeyPair};
+        let mut snapshot = parse(include_bytes!("../verification/fixtures/example.json")).unwrap();
+        let mut envelope = signed().0;
+        for request in [&mut snapshot, &mut envelope["data"]] {
+            let criteria = &mut request["order"]["criteria"];
+            criteria[1]["given"] = criteria[0]["given"].clone();
+            request["plan"]["orderDigest"] = json!(hash(&request["order"]));
+            request["plan"]["policyDigest"] = json!(policy_digest(&request["plan"]));
+        }
+        let key = Ed25519KeyPair::from_seed_unchecked(&[1; 32]).unwrap();
+        envelope["signature"] = json!(STANDARD.encode(key.sign(&canonical(&envelope["data"]))));
+        let c = &snapshot["candidate"];
+        snapshot["proof"]["binding"] = json!(hash(&json!([
+            snapshot["plan"]["orderDigest"],
+            snapshot["plan"]["policyDigest"],
+            c["attempt"],
+            c["head"],
+            c["tree"]
+        ])));
+        snapshot["live"]["policyDigest"] = snapshot["plan"]["policyDigest"].clone();
+        snapshot["live"]["receiptDigest"] = json!(receipt_digest(&snapshot["proof"]));
+        assert_eq!(gate(&snapshot), "PLAN");
+        assert_eq!(
+            verify_approval(&envelope, key.public_key().as_ref())
+                .unwrap_err()
+                .to_string(),
+            "PLAN"
+        );
+        assert_eq!(lookup(&[snapshot["order"].clone(), json!([])]), "HELD");
+    }
+
+    #[test]
+    fn missing_ledger_identity_or_audit_evidence_is_not_a_new_or_completed_order() {
+        let order =
+            parse(include_bytes!("../verification/fixtures/example.json")).unwrap()["order"].take();
+        let record = json!({"repo":order["repo"], "workId":order["workId"],
+            "orderDigest":hash(&order),"result":{"phase":"MERGED","auditRef":"audit-17"}});
+        let mut local = record.clone();
+        local["result"]["auditRef"] = json!(17);
+        assert_eq!(lookup(&[order.clone(), json!([local])]), local["result"]);
+        for field in [
+            "/repo",
+            "/workId",
+            "/orderDigest",
+            "/result/phase",
+            "/result/auditRef",
+        ] {
+            let mut damaged = record.clone();
+            *damaged.pointer_mut(field).unwrap() = Value::Null;
+            assert_eq!(
+                lookup(&[order.clone(), json!([damaged])]),
+                "UNKNOWN",
+                "{field}"
+            );
+        }
     }
 
     #[test]

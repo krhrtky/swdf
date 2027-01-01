@@ -186,6 +186,21 @@ pub fn valid_order(value: &Value) -> bool {
         && value["target"] != "HEAD"
 }
 
+pub(super) fn valid_ledger_key(row: &Value) -> bool {
+    static ID: LazyLock<Validator> =
+        LazyLock::new(|| compile(&CONTRACT["$defs"]["id"], CONTRACT_INPUT_URI));
+    row["repo"]
+        .as_u64()
+        .is_some_and(|id| (1..=MAX_INTEGER).contains(&id))
+        && ID.is_valid(&row["workId"])
+}
+
+pub(super) fn valid_ledger_digest(value: &Value) -> bool {
+    static DIGEST: LazyLock<Validator> =
+        LazyLock::new(|| compile(&CONTRACT["$defs"]["digest"], CONTRACT_INPUT_URI));
+    DIGEST.is_valid(value)
+}
+
 pub(super) fn safe_numbers(v: &Value) -> bool {
     match v {
         Value::Array(items) => items.iter().all(safe_numbers),

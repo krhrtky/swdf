@@ -1,5 +1,9 @@
 # 仕様の検査と構築後の受入基準
 
+**全遷移照合**　[実行手順](../README.md#quint-と-rust-の全遷移照合) に従い、生成内容と13設定の初期集合・全到達状態・操作別の全遷移先が一致することを確認する。[ADR 0026](../docs/adr/0026-quint-rust.md) に従い、実環境の観測からモデルへの対応付けは以下の別試験でも確認する。
+
+**Rust と Quint の照合**　[実行手順と照合件数](../README.md#ドメインと実装の照合) に従い、課題発見、個別診断、証拠とマージ権、認定、ページ送り、Issue 待機を比較する。対応する入力・観測と対象外の条件は [ADR 0025](../docs/adr/0025-domain-conformance.md) に示す。
+
 **ローカル試験**　[Rust の通常試験と変異試験](../README.md#rust-の試験) で G・Q の判定入力、[PAGER-17-R2](fixtures/pager-revision.json) の候補、台帳と模擬公開、観測を検査する。M01〜M42 は Rust の判定器に入れる変異。下記の形式モデルの変異数と合算しない。実際に動かすのは一時リポジトリの TypeScript 製品とローカルの制御系で、Codex と GitHub は模擬する。
 
 **形式検査**　[Issue 状態とトランザクション](../domain/autonomy/autonomy.md#issue-状態とトランザクションの検査) では、確定時点の8状態と投稿権・照会・復旧・表示順の4条件を分けて確認する。[Quint の型検査とシナリオ](../README.md#quint-の型検査とシナリオ)、[受付と公開の結合検査](../domain/application/Dispatch.md#結合検査の再現)、[応答を失った経路と対照の比較](../domain/application/Dispatch.md#応答を失った経路と対照の比較) は有限モデルを単独で検査する。[履歴再生](../domain/application/Dispatch.md#履歴との接続) は一件の SQLite 監査記録とモデルの対応を検査する。以下の受入条件すべてを満たしたとは判定しない。

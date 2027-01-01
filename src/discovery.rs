@@ -34,6 +34,14 @@ struct Source {
     location: String,
 }
 
+impl Source {
+    fn relative_file(&self) -> bool {
+        self.role != Role::Github
+            && !self.location.contains("://")
+            && Path::new(&self.location).is_relative()
+    }
+}
+
 #[derive(Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 enum Role {
@@ -187,6 +195,11 @@ enum State {
 
 impl Record {
     fn check(&self, source: &Source, through: u64) -> Result<()> {
+        if source.role == Role::Github {
+            ensure!(self.revision <= through, "GITHUB_TIME");
+        } else {
+            ensure!(identifier(&self.rule), "INVALID_RECORD");
+        }
         ensure!(
             identifier(&self.id)
                 && self.revision > 0

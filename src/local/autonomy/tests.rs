@@ -333,6 +333,7 @@ fn a85_reproduction_and_all_examples_must_be_checkable() {
             "INVALID_REPRODUCTION",
         ),
         (format!("{ready}\n## その他\nなし"), "INVALID_FORMAT"),
+        (ready.replace("## 対象", "  \t## 対象"), "INVALID_FORMAT"),
         (format!("```\n{ready}\n```"), "INVALID_FORMAT"),
         (
             format!("{}\n## 依存関係\n#123", issue_body()),
@@ -794,6 +795,7 @@ mod publishing {
         assert_eq!(resumed["decision"], "OBSERVED");
         assert_eq!(resumed["issueStates"]["24"]["state"], "COMPLETED");
         assert_eq!(resumed["issueStates"]["23"]["nextCheckAt"], START + 60);
+        assert_eq!(resumed["next"], START + 60);
         assert_eq!(
             resumed["last"]["github"]["error"],
             "GITHUB_WRITE_TOKEN_REQUIRED"
@@ -929,6 +931,66 @@ mod publishing {
         Ok(())
     }
 
+    fn revoke_on_lock_contention(host: &Host<'_>) -> Result<()> {
+        let other = Store::open(host.dir)?;
+        other.0.execute_batch("BEGIN IMMEDIATE")?;
+        other.stop(host.clock.now(), "REVOKED")?;
+        REVOKER.with_borrow_mut(|pending| *pending = Some(other));
+        host.db.0.busy_handler(Some(|_| {
+            REVOKER.with_borrow_mut(|pending| {
+                pending
+                    .take()
+                    .is_some_and(|db| db.0.execute_batch("COMMIT").is_ok())
+            })
+        }))?;
+        Ok(())
+    }
+
+    #[test]
+    fn r07_r34_revocation_is_ordered_with_each_delegated_write() -> Result<()> {
+        let dir = lab(json!({}))?;
+        simulate(&dir, json!({"ci_delay":5}))?;
+        assert_eq!(step(&dir, 0)?["decision"], "WAIT");
+        let db = Store::open(dir.path())?;
+        let sealed = db.sealed()?;
+        let grant: Grant = serde_json::from_value(sealed["data"].clone())?;
+        let (slot, deadline) = db.start(START + 5, &grant.settings)?;
+        let host = Host {
+            dir: dir.path(),
+            db,
+            grant,
+            authority: hash(&sealed),
+            clock: Clock::Fixed(START + 5),
+            origin: Origin::Fixture(repository_id),
+            deadline,
+            slot,
+            read_issue: unavailable_issue,
+            publisher: PUBLISHER,
+        };
+        let profile = host.profile(&host.db.active()?.unwrap())?;
+        let permit = profile.permit.unwrap();
+        let other = Store::open(dir.path())?;
+        other.0.busy_timeout(Duration::ZERO)?;
+        permit.while_active(START, |at| {
+            assert_eq!(at, START + 5);
+            let err = other.stop(at, "REVOKED").unwrap_err();
+            assert_eq!(
+                err.downcast_ref::<rusqlite::Error>()
+                    .unwrap()
+                    .sqlite_error_code(),
+                Some(rusqlite::ErrorCode::DatabaseBusy)
+            );
+            Ok(())
+        })?;
+        revoke_on_lock_contention(&host)?;
+        let err = host
+            .db
+            .while_active(&permit, START, |_| panic!("revoked write"))
+            .unwrap_err();
+        assert_eq!(err.to_string(), "REVOKED");
+        Ok(())
+    }
+
     #[test]
     fn a105_revocation_while_waiting_for_the_write_lock_prevents_publication() -> Result<()> {
         for (mode, suspended) in [
@@ -964,17 +1026,7 @@ mod publishing {
                 read_issue: blocked,
                 publisher: PUBLISHER,
             };
-            let other = Store::open(dir.path())?;
-            other.0.execute_batch("BEGIN IMMEDIATE")?;
-            other.stop(START + 6, "REVOKED")?;
-            REVOKER.with_borrow_mut(|pending| *pending = Some(other));
-            host.db.0.busy_handler(Some(|_| {
-                REVOKER.with_borrow_mut(|pending| {
-                    pending
-                        .take()
-                        .is_some_and(|db| db.0.execute_batch("COMMIT").is_ok())
-                })
-            }))?;
+            revoke_on_lock_contention(&host)?;
             if suspended {
                 let mut report = json!({});
                 host.notify_suspension(&mut report);
@@ -1185,6 +1237,42 @@ fn a40_a41_replaced_or_expired_authority_cannot_be_restored() -> Result<()> {
         json!({"generation":0}),
     ] {
         assert!(lab(invalid).is_err());
+    }
+    Ok(())
+}
+
+#[test]
+fn a41_changes_during_issue_fetch_prevent_reservations_after_restart() -> Result<()> {
+    use std::cell::RefCell;
+    thread_local! {
+        static CHANGE: RefCell<Option<(PathBuf, Value)>> = const {RefCell::new(None)};
+    }
+    for (name, value, reason) in [
+        ("delegation.json", json!({}), "DELEGATION_CHANGED"),
+        (
+            "simulation.json",
+            json!({"failed_qualification":true}),
+            "QUALIFICATION_FAILED",
+        ),
+    ] {
+        let dir = issue_lab()?;
+        let path = dir.path().join(name);
+        let initial = fs::read(&path)?;
+        CHANGE.set(Some((path.clone(), value)));
+        let interrupted = issue_round(&dir, 0, |target, deadline| {
+            if let Some((file, value)) = CHANGE.take() {
+                fs::write(file, serde_json::to_vec(&value)?)?;
+            }
+            open_issue(target, deadline)
+        })?;
+        fs::write(path, initial)?;
+        for state in [interrupted, issue_round(&dir, 1, open_issue)?] {
+            assert_eq!(state["reason"], reason);
+            assert_eq!(state["decision"], "SUSPENDED");
+            assert_eq!(state["reserved"], 0);
+            assert_eq!(state["orders"], json!([]));
+            assert_eq!(state["github"], json!([]));
+        }
     }
     Ok(())
 }
@@ -1457,6 +1545,47 @@ fn a52_only_another_method_for_the_same_goal_inherits_an_unmet_observation() -> 
     );
     assert_eq!(second["count"], 2);
     assert_eq!(step(&dir, 2)?["decision"], "IDLE");
+    Ok(())
+}
+
+#[test]
+fn a54_delegation_binds_the_admission_checks_and_input_schemas() -> Result<()> {
+    let dir = lab(json!({}))?;
+    let db = Store::open(dir.path())?;
+    let mut grant = db.sealed()?["data"].take();
+    let assets = &mut grant["assets"];
+    for (path, file) in [
+        ("/readiness", "src/readiness.rs"),
+        ("/wire", "src/contract/wire.rs"),
+        ("/schemas/approval", "domain/admission/approval.schema.json"),
+        (
+            "/schemas/contract",
+            "domain/application/contract.schema.json",
+        ),
+        ("/schemas/answer", "domain/factory/codex-answer.schema.json"),
+    ] {
+        assert_eq!(
+            assets.pointer(path).context(file)?,
+            &profile::digest(&fs::read(file)?),
+            "{file}"
+        );
+    }
+
+    assets["schemas"]["approval"] = json!(profile::digest(b"{}"));
+    let stale = profile::sign(&grant, "delegation");
+    db.0.execute(
+        "UPDATE scope SET grant_doc=?",
+        [contract::canonical(&stale)],
+    )?;
+    fs::write(
+        dir.path().join("delegation.json"),
+        serde_json::to_vec(&stale)?,
+    )?;
+    let stopped = step(&dir, 0)?;
+    assert_eq!(stopped["decision"], "SUSPENDED");
+    assert_eq!(stopped["reason"], "QUALIFICATION_CHANGED");
+    assert_eq!(stopped["reserved"], 0);
+    assert_eq!(stopped["github"], json!([]));
     Ok(())
 }
 
@@ -1745,6 +1874,7 @@ fn a100_only_the_due_issue_is_read_during_selection_and_ci_reauthorization() -> 
     let done = issue_round(&dir, 125, ready_search_issue)?;
     assert_eq!(done["decision"], "OBSERVED");
     assert_eq!(done["issueStates"]["24"]["state"], "COMPLETED");
+    assert_eq!(done["next"], START + 180);
     assert_eq!(done["count"], 1);
     assert_eq!(
         first(&done)["mockSends"],
@@ -1766,6 +1896,7 @@ fn a99_retry_limits_are_positive_and_ordered() -> Result<()> {
 #[test]
 fn a102_a_waiting_issue_does_not_hide_new_monitor_evidence_or_become_authority() -> Result<()> {
     let mut config = issue_config()?;
+    config["max_orders"] = json!(1);
     config["profiles"][1]["initial"]["failures"] = json!(0);
     let dir = lab(config)?;
     let blocked = issue_round(&dir, 0, closed_issue)?;
@@ -1783,12 +1914,16 @@ fn a102_a_waiting_issue_does_not_hide_new_monitor_evidence_or_become_authority()
     assert_eq!(other["count"], 1);
     assert_eq!(other["orders"][0]["id"], "search");
     assert_eq!(other["decision"], "OBSERVED");
+    assert_eq!(other["next"], START + 60);
     let idle = issue_round(&dir, 2, |_, _| panic!("list is still not due"))?;
-    assert_eq!(idle["next"], START + 60);
+    assert_eq!(idle, other);
     let failure = issue_round(&dir, 60, unavailable_issue)?;
     assert_eq!(failure["reason"], "GITHUB_ISSUE_UNAVAILABLE");
     assert_eq!(failure["count"], 1);
     assert_eq!(failure["next"], START + 61);
+    let limited = issue_round(&dir, 61, closed_issue)?;
+    assert_eq!(limited["reason"], "LIMIT");
+    assert_eq!(limited["next"], START + 181);
     Ok(())
 }
 
@@ -1956,5 +2091,150 @@ fn a108_closed_and_assigned_issues_wait_for_an_update_before_dependencies() -> R
         );
         assert_eq!(result["reserved"], 0);
     }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires Quint 0.35.1"]
+fn issue_wait_matches_quint() -> Result<()> {
+    fn visible(state: &Value) -> String {
+        let states = ["23", "24"].map(|n| &state["issueStates"][n]["state"]);
+        let delays = ["list", "search"].map(|id| match &state["issueWaits"][id] {
+            Value::Null => 0,
+            wait => wait["delaySeconds"].as_u64().unwrap(),
+        });
+        format!(
+            "({}, {}, {}, {})",
+            json!(states),
+            json!(delays),
+            state["reserved"],
+            state["decision"] == "SUSPENDED"
+        )
+    }
+
+    fn commit(pick: usize, state: &Value) -> String {
+        let names = state["issueReads"].as_array().unwrap();
+        let read = ["list", "search"].map(|id| names.iter().any(|name| name == id));
+        assert_eq!(names.len(), read.iter().filter(|&&seen| seen).count());
+        format!(
+            ".expect(reads == {}).then(I::Commit({pick})).expect(visible == {})",
+            json!(read),
+            visible(state),
+        )
+    }
+
+    fn dependency(target: &IssueRef, _: u64) -> Result<FetchedIssue> {
+        assert_eq!(target.number, 24);
+        let mut issue = fetched_issue(target, FREE_TEXT, INITIAL)?;
+        issue.snapshot.blocked_by = 1;
+        Ok(issue)
+    }
+
+    let mut config = issue_config()?;
+    config["profiles"][1]["issue"] = json!({"number":24});
+    config["issue_retry_seconds"] = json!(1);
+    config["issue_retry_max_seconds"] = json!(4);
+    let dir = lab(config)?;
+    let initial = status(dir.path())?;
+    let first = issue_round(&dir, 0, |target, deadline| match target.number {
+        23 => closed_issue(target, deadline),
+        _ => fetched_issue(target, FREE_TEXT, INITIAL),
+    })?;
+    let discarded = issue_round(&dir, 1, |target, deadline| match target.number {
+        23 => closed_issue(target, deadline),
+        _ => unavailable_issue(target, deadline),
+    })?;
+    assert_eq!(discarded["decision"], "HELD");
+    let changed = issue_round(&dir, 2, |target, deadline| match target.number {
+        23 => closed_issue(target, deadline),
+        _ => dependency(target, deadline),
+    })?;
+    let unchanged = issue_round(&dir, 3, dependency)?;
+    let capped = issue_round(&dir, 4, closed_issue)?;
+    simulate(&dir, json!({"lose_reply":"merge"}))?;
+    let selected = issue_round(&dir, 5, ready_search_issue)?;
+    assert_eq!(selected["decision"], "RECONCILE");
+    let completed = issue_round(&dir, 6, ready_search_issue)?;
+    assert_eq!(completed["next"], START + 8);
+    let saturated = issue_round(&dir, 8, closed_issue)?;
+    assert_eq!(saturated["next"], START + 12);
+    let reset = issue_round(&dir, 12, assigned_issue)?;
+    simulate(&dir, json!({"ci_delay":5}))?;
+    let last = issue_round(&dir, 13, |target, _| {
+        issue_with_body(target, issue_body(), "2026-01-04T00:00:00Z")
+    })?;
+    let rejected = issue_round(&dir, 14, |target, deadline| {
+        let mut issue = closed_issue(target, deadline)?;
+        issue.snapshot.updated_at = "2026-01-05T00:00:00Z".into();
+        Ok(issue)
+    })?;
+    assert_eq!(rejected["reason"], "ISSUE_CLOSED");
+
+    let work = tempdir()?;
+    fs::copy(
+        "src/local/IssueWait.model/IssueWait.qnt",
+        work.path().join("IssueWait.qnt"),
+    )?;
+    let trace = format!(
+        r#"module IssueTrace {{
+  import IssueWait(N = 2, Cap = 4) as I from "./IssueWait"
+  val visible = ([I::State(1), I::State(2)], [I::facts.get(1).delay, I::facts.get(2).delay], I::reserved, I::stopped)
+  val reads = [I::ReadIds.contains(1), I::ReadIds.contains(2)]
+  run recordedTest = I::init.expect(visible == {initial})
+    .then(I::Fetch(1, "edit", true)).then(I::Fetch(2, "edit", true)){first}
+    .then(I::Tick).then(I::Fetch(1, "edit", false)).then(I::Discard).expect(visible == {discarded})
+    .then(I::Fetch(1, "edit", false)).then(I::Fetch(2, "dependency", true)){changed}
+    .then(I::Tick).then(I::Fetch(2, "dependency", false)){unchanged}
+    .then(I::Tick).then(I::Fetch(1, "edit", false)){capped}
+    .then(I::Tick).then(I::Fetch(2, "ready", true)){selected}
+    .then(I::SendMerge).then(I::Settle).expect(visible == {completed})
+    .then(I::Tick).then(I::Tick).then(I::Tick)
+    .then(I::Fetch(1, "edit", false)){saturated}
+    .then(I::Tick).then(I::Tick).then(I::Tick).then(I::Tick)
+    .then(I::Fetch(1, "edit", true)){reset}
+    .then(I::Tick).then(I::Fetch(1, "ready", true)){last}
+    .then(I::Reject).expect(visible == {rejected})
+}}"#,
+        initial = visible(&initial),
+        first = commit(0, &first),
+        discarded = visible(&discarded),
+        changed = commit(0, &changed),
+        unchanged = commit(0, &unchanged),
+        capped = commit(0, &capped),
+        selected = commit(2, &selected),
+        completed = visible(&completed),
+        saturated = commit(0, &saturated),
+        reset = commit(0, &reset),
+        last = commit(1, &last),
+        rejected = visible(&rejected),
+    );
+    fs::write(work.path().join("IssueTrace.qnt"), &trace)?;
+    let output = std::process::Command::new("quint")
+        .current_dir(work.path())
+        .args([
+            "test",
+            "IssueTrace.qnt",
+            "--backend=typescript",
+            "--seed=42",
+            "--out=result.json",
+        ])
+        .output()
+        .context("Quint 0.35.1")?;
+    let result: Value = serde_json::from_slice(
+        &fs::read(work.path().join("result.json"))
+            .with_context(|| String::from_utf8_lossy(&output.stderr).into_owned())?,
+    )?;
+    ensure!(
+        output.status.success()
+            && result["passed"] == json!(["recordedTest"])
+            && ["errors", "failed", "ignored"]
+                .iter()
+                .all(|key| result[key].as_array().is_some_and(Vec::is_empty)),
+        "IssueWait failed {}, errors {}, ignored {}\n{}\n{trace}",
+        result["failed"],
+        result["errors"],
+        result["ignored"],
+        String::from_utf8_lossy(&output.stderr)
+    );
     Ok(())
 }

@@ -243,7 +243,7 @@ impl Readiness {
             if line.is_empty() {
                 continue;
             }
-            if raw.starts_with("    ") || raw.starts_with('\t') {
+            if raw.starts_with("    ") || raw.trim_start_matches(' ').starts_with('\t') {
                 self.block("INVALID_FORMAT");
             }
             if let Some(name) = line.strip_prefix("## ") {

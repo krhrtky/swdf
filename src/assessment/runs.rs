@@ -31,18 +31,22 @@ impl<'a> Runs<'a> {
     fn collect(scope: &Value, rows: &'a Value) -> Result<Self> {
         let mut reports: BTreeMap<_, Vec<_>> = BTreeMap::new();
         let mut invalid = BTreeSet::new();
-        let mut events = BTreeMap::new();
-        for row in rows.as_array().context("expected run reports")? {
+        let mut events = BTreeMap::<_, Vec<&Value>>::new();
+        'reports: for row in rows.as_array().context("expected run reports")? {
             let Some((trial, event)) = identity(scope, row) else {
                 invalid.insert(format!("unverified {}", row["event"]));
                 continue;
             };
-            if let Some(previous) = events.insert(event, row) {
+            let known = events.entry(event).or_default();
+            for &previous in known.iter() {
                 if previous == row {
-                    continue;
+                    continue 'reports;
                 }
+            }
+            if !known.is_empty() {
                 invalid.insert(format!("conflicting event {}", row["event"]));
             }
+            known.push(row);
             let entries = reports.entry(trial).or_default();
             if !entries.is_empty() {
                 invalid.insert(format!("duplicate {trial:?}"));
@@ -139,18 +143,45 @@ pub(super) fn compare(scope: &Value, baseline: &Value, current: &Value) -> Resul
 mod tests {
     use super::*;
 
-    #[test]
-    fn q04_confirmed_miss_takes_priority_in_both_delivery_orders() {
+    fn example() -> Value {
         let fixture: Value = serde_json::from_str(include_str!(
             "../../verification/fixtures/decision-examples.json"
         ))
         .unwrap();
-        let base = &fixture
+        fixture
             .as_array()
             .unwrap()
             .iter()
             .find(|op| op["operation"] == "compareRuns")
-            .unwrap()["base"];
+            .unwrap()["base"]
+            .clone()
+    }
+
+    #[test]
+    fn r30_redelivery_after_conflicting_content_does_not_add_a_trial() -> Result<()> {
+        let base = example();
+        let mut rows = base[2].as_array().unwrap().clone();
+        let mut conflict = rows[0].clone();
+        conflict["event"] = rows[1]["event"].clone();
+        conflict["verdict"] = json!("ACCEPT");
+        rows[0] = conflict.clone();
+        let expected = compare(&base[0], &base[1], &json!(rows))?;
+        assert_eq!(expected["decision"], "SUSPENDED");
+        assert_eq!(
+            expected["problems"],
+            json!(["conflicting event \"defect2\""])
+        );
+        for slot in 0..=rows.len() {
+            let mut replay = rows.clone();
+            replay.insert(slot, conflict.clone());
+            assert_eq!(compare(&base[0], &base[1], &json!(replay))?, expected);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn q04_confirmed_miss_takes_priority_in_both_delivery_orders() {
+        let base = example();
         let mut counts = BTreeMap::new();
         for index in 0..4usize.pow(6) {
             let faults: Vec<_> = (0..6).map(|slot| index >> (2 * slot) & 3).collect();

@@ -103,9 +103,6 @@ fn advise<'a>(rules: &'a Value, changes_goal: &Value) -> Result<&'a str> {
     if changes_goal != false || rules.is_empty() {
         return Ok("ESCALATE");
     }
-    if rules.iter().any(|r| r["prohibited"] == true) {
-        return Ok("DECLINE");
-    }
     let mut priorities = BTreeMap::<_, BTreeSet<_>>::new();
     for rule in rules {
         let (Some(priority), Some(choice)) = (rule["priority"].as_u64(), name(&rule["choice"]))
@@ -118,10 +115,16 @@ fn advise<'a>(rules: &'a Value, changes_goal: &Value) -> Result<&'a str> {
         priorities.entry(priority).or_default().insert(choice);
     }
     let first = priorities.first_key_value().map(|(_, choices)| choices);
-    Ok(first
+    let Some(choice) = first
         .filter(|choices| choices.len() == 1)
         .and_then(|choices| choices.first().copied())
-        .unwrap_or("ESCALATE"))
+    else {
+        return Ok("ESCALATE");
+    };
+    if rules.iter().any(|r| r["prohibited"] == true) {
+        return Ok("DECLINE");
+    }
+    Ok(choice)
 }
 
 fn affected<'a>(
@@ -347,4 +350,27 @@ pub fn assess(operation: &str, args: &[Value]) -> Result<Value> {
         _ => bail!("invalid assessment operation or arity: {operation}"),
     };
     Ok(json!(status))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn r25_unresolved_principles_require_a_decision_even_for_a_prohibited_change() -> Result<()> {
+        let prohibition = json!({"priority":1,"choice":"safety","prohibited":true});
+        for other in [
+            json!({"priority":1,"choice":"speed"}),
+            json!({"choice":"speed"}),
+        ] {
+            for rules in [json!([prohibition, other]), json!([other, prohibition])] {
+                assert_eq!(assess("advise", &[rules, json!(false)])?, "ESCALATE");
+            }
+        }
+        assert_eq!(
+            assess("advise", &[json!([prohibition]), json!(false)])?,
+            "DECLINE"
+        );
+        Ok(())
+    }
 }

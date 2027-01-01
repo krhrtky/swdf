@@ -55,7 +55,7 @@ PR 作成者が `createRef`、`createPR`、検証専用 App が `publishStatus`�
 
 [判定](../../src/contract.rs) の `ALLOW_INTENT` は送信権の比較更新を試せるという意味に限る。操作ごとに最新の版・世代・期限・停止状態と未消費を一括照合して権利を消費し、資格取得後も有効な勝者だけが固定した要求を一度送れる。消費後の中断や応答喪失は `UNKNOWN` とし、失効後も同一操作の照会だけを許す。操作の拒否が確定したら `HELD`、矛盾は `INCIDENT`。マージは PR の `merged=true`、対象と実行主体を再照会し、統合コミット M の親列 `[B,H]`、ツリー T、対象履歴への包含を確認して確定する。利用結果は別に判定する。
 
-根拠は [R06〜R10](../factory/contract.md#4-github-と外部操作)、[R11](../factory/contract.md#5-状態停止改善)、[R15・R16](../factory/contract.md#7-工場の認定と自動停止)。[模擬送信](../../src/local/release.rs) の `eligible`、`claim`、`publish`、`poll` が判定・消費・送信・照会を分ける。
+根拠は [R06〜R10](../factory/contract.md#4-github-と外部操作)、[R11](../factory/contract.md#5-状態停止改善)、[R15・R16](../factory/contract.md#7-工場の認定と自動停止)。[模擬送信](../../src/local/release.rs) の `eligible`、`claim`、`transmit`、`poll` が判定・消費・送信・照会を分ける。権利の消費前と送信前に `recheck_write` で入力5群、権限、証拠と先行結果を再照合する。
 
 ## モデル間で受け渡す判断
 
@@ -74,8 +74,9 @@ PR 作成者が `createRef`、`createPR`、検証専用 App が `publishStatus`�
 
 - 委任専用の `delegatedApproval` に対応する JSON Schema は未定義。[試験用の委任](../../src/local/autonomy/policy.rs) は `type=approval`、`owner=authorizer`、`mode=qualification` を使う。個別入口は [承認契約](../admission/approval.md#起動経路を決める) に従い `delegatedApproval` を拒否する。
 - Codex への公開入力、署名済み受領証、PR 作成前の候補には専用の JSON Schema がない。各工程の意味条件は [Codex 実行契約](../factory/codex-execution.md) と [署名契約](../admission/approval.md) に従う。
-- [模擬送信の判定](../../src/local/release.rs) は `live.inputs` と `live.epoch` に計画値を使う。実運用で要求する実体・世代の再取得、失効履歴の照合はこの試験からは確認できない。
+- [個別試験](../../src/local/profile.rs) では実行中の仕様と組込み資産から入力5群を再計算し、SQLite に一件だけある署名済み承認を読み直して世代を得る。[委任試験](../../src/local/autonomy/policy.rs) では固定資産を再計算して照合し、委任台帳の `settings.version` を世代に使う。実環境の依存物や実行イメージの測定、独立した承認台帳の世代更新・失効履歴の照合はこの試験からは確認できない。
 - [ローカル試験](../../README.md#確かめられる範囲) では回答、資格、監視、GitHub への候補公開を模擬する。実モデルの隔離・課金制御、原本の独立性、実サービスでの保護の強制と照会は [導入先での実証](../../verification/acceptance.md#5-段階的な導入と解除) を要する。
+- 起動後に回答を確定せず中断した履歴は、有限モデルで新しい試行を予約できない。ローカル実行は費用を保持し、`Expire` で `HELD` に移る。環境の停止と課金経路の閉鎖を確認して新規試行に進む復旧手順はこのモデルの範囲外である。
 
 ## 一件の有限モデル
 

@@ -5,7 +5,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     env, fs,
     path::{Path, PathBuf},
-    process::Command,
+    process::{Child, Command, ExitStatus},
     thread,
     time::{Duration, Instant},
 };
@@ -218,6 +218,35 @@ fn check_tree(root: &Path) -> Result<Vec<PathBuf>> {
 }
 
 #[test]
+fn rust_machines_use_current_quint_sources_and_settings() -> Result<()> {
+    use sha2::{Digest, Sha256};
+    let mut inputs = BTreeSet::new();
+    for &(path, expected) in swdf::quint::SOURCES {
+        ensure!(inputs.insert(PathBuf::from(path)), "duplicate input {path}");
+        let actual = hex::encode(Sha256::digest(fs::read(path).context(path)?));
+        ensure!(
+            actual == expected,
+            "{path} changed. Regenerate with python3 tools/quint/generate.py"
+        );
+    }
+    for source in check_tree(Path::new("."))? {
+        let text = fs::read_to_string(&source)?;
+        if text
+            .lines()
+            .map(str::trim_start)
+            .any(|s| s.starts_with("var ") || s.starts_with("action "))
+        {
+            ensure!(
+                inputs.contains(&source),
+                "unmapped Quint source {}",
+                source.display()
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn adr_0023_sources_and_active_checks() -> Result<()> {
     check_tree(Path::new(".")).context("ADR 0023")?;
     Ok(())
@@ -329,6 +358,35 @@ fn adr_0023_properties_belong_to_the_checking_module() -> Result<()> {
     Ok(())
 }
 
+fn compile(work: &Path, modules: impl Iterator<Item = PathBuf>) -> Result<()> {
+    // 同時起動すると同じポートで Apalache サーバーを起動しようとする。
+    static COMPILER: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _lock = COMPILER.lock().unwrap();
+    let models = modules.collect::<BTreeSet<_>>();
+    let status = Command::new("sh")
+        .arg("tools/compile.sh")
+        .arg(work)
+        .args(models)
+        .status()?;
+    ensure!(status.success(), "tools/compile.sh failed: {status}");
+    Ok(())
+}
+
+fn wait_tlc(mut child: Child, case: &Case) -> Result<ExitStatus> {
+    let start = Instant::now();
+    loop {
+        if let Some(status) = child.try_wait()? {
+            return Ok(status);
+        }
+        if start.elapsed() > Duration::from_secs(120) {
+            child.kill()?;
+            child.wait()?;
+            bail!("{}: TLC が120秒を超えたため未検証", case.config);
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+}
+
 #[test]
 #[ignore = "requires Quint, Apalache, Java 21 and TLA2TOOLS_JAR"]
 fn adr_0023_generated_models_exhaust_the_approved_state_spaces() -> Result<()> {
@@ -336,20 +394,14 @@ fn adr_0023_generated_models_exhaust_the_approved_state_spaces() -> Result<()> {
     let jar = env::var_os("TLA2TOOLS_JAR")
         .context("set TLA2TOOLS_JAR to the absolute path of tla2tools.jar")?;
     let work = tempfile::tempdir()?;
-    let models = CASES.iter().map(Case::module).collect::<BTreeSet<_>>();
-    let status = Command::new("sh")
-        .arg("tools/compile.sh")
-        .arg(work.path())
-        .args(models)
-        .status()?;
-    ensure!(status.success(), "tools/compile.sh failed: {status}");
+    compile(work.path(), CASES.iter().map(Case::module))?;
     for case in CASES {
         let config = Path::new(case.config).file_name().unwrap();
         let model = case.module().with_extension("tla");
         fs::copy(case.config, work.path().join(config))?;
         let log_path = work.path().join("tlc.log");
         let stdout = fs::File::create(&log_path)?;
-        let mut child = Command::new("java")
+        let child = Command::new("java")
             .current_dir(work.path())
             .args(["-XX:+UseParallelGC", "-cp"])
             .arg(&jar)
@@ -359,18 +411,7 @@ fn adr_0023_generated_models_exhaust_the_approved_state_spaces() -> Result<()> {
             .stderr(stdout.try_clone()?)
             .stdout(stdout)
             .spawn()?;
-        let start = Instant::now();
-        let status = loop {
-            if let Some(status) = child.try_wait()? {
-                break status;
-            }
-            if start.elapsed() > Duration::from_secs(120) {
-                child.kill()?;
-                child.wait()?;
-                bail!("{}: TLC が120秒を超えたため未検証", case.config);
-            }
-            thread::sleep(Duration::from_millis(50));
-        };
+        let status = wait_tlc(child, case)?;
         let log = fs::read_to_string(log_path)?;
         let counts = format!(
             "{} states generated, {} distinct states found, 0 states left on queue.",
@@ -388,3 +429,5 @@ fn adr_0023_generated_models_exhaust_the_approved_state_spaces() -> Result<()> {
     }
     Ok(())
 }
+
+mod graph;
