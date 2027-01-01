@@ -2,7 +2,7 @@
 
 [Dispatch.qnt](Dispatch.qnt) が一件の状態遷移を、[MCDispatch.qnt](MCDispatch.qnt) が独立に要求する性質を定義する。モデル単独の探索と、[実装の監査記録を使う再生](#履歴との接続)を分けて検査する。
 
-承認、回答、検証証拠から `Submit`、`Decide`、公開操作の可否を導く条件は [アプリケーション契約](../../application-contract.md) に従う。[Application](Application.qnt) は本モデルと Release の操作を共有する。
+承認、回答、検証証拠から `Submit`、`Decide`、公開操作の可否を導く条件は [アプリケーション契約](application-contract.md) に従う。[Application](Application.qnt) は本モデルと Release の操作を共有する。
 
 最初に [標準2設定の検査](#結合検査の再現) で性質違反がないことを確認する。次に [対照と応答喪失4経路の比較](#応答を失った経路と対照の比較) で、期待する結果に到達できることを確かめる。後者は到達を否定した命題に対する反例が必要になる。
 
@@ -29,21 +29,21 @@ stateDiagram-v2
 | `RejectBase`、`Start` | 基点の回帰・不具合の再現・正常対照を確認できなければ試行を増やさず停止。確認できたら Codex の呼出し前に試行を1増やす。前回の合格を持ち越さない |
 | `Decide(a,result,complete)` | 試行番号 `a` は固定された一候補を表す。実装で照合する値は K・D・P・a・H・T と発行者。判定段階に必要な証拠の重複や不足があれば `complete=false`。`PASS` には検査・実行ケース・対照・変異の全件を求めて内部引き渡しを許す。`FAIL` は通常検査で再現した修正可能な違反の証拠を求め、上限内で再試行する。判定不能 `UNKNOWN`、変異生存 `SURVIVED`、同じ候補と失敗の再出現 `REPEATED` は停止する |
 | `Expire` | 受付後から引き渡し前までに権限・時間制限の失効を検出したときの停止。以後同じ K では開始しない。引き渡し後は [Release](Release.qnt) の `Revoke` を使う |
-| `Confirm(a,verified)` | 同じ候補について [R10](../../factory/contract.md) の統合証拠を満たす場合のみ受け入れる。結合モデルの [Release.Record](Release.qnt) は4操作を順に照合したときだけこれを呼ぶ。公開を行わない場合は `HANDED_OFF` に留まる。外部操作の未確定・拒否・事故は Release の `stage` を併記する |
+| `Confirm(a,verified)` | 同じ候補について [R10](../factory/contract.md) の統合証拠を満たす場合のみ受け入れる。結合モデルの [Release.Record](Release.qnt) は4操作を順に照合したときだけこれを呼ぶ。公開を行わない場合は `HANDED_OFF` に留まる。外部操作の未確定・拒否・事故は Release の `stage` を併記する |
 | `Observe(a,outcome)` | 統合した版に帰属する確定した判定を一件のみ記録。異なる版は行を変更しない。`UNMET` の有害・未達の理由は実装で別に記録する。後着の見逃しによる工場の停止は別の状態として保存する |
 | `Read` | 読取、履歴再生、再起動時に状態を保持できる。再起動で試行数や送信権を回復させない |
 
 `Row` が永続化する値、`input` が直近の呼出しと応答の観測値。複数の受付は一意制約による確定順で直列化できると仮定する。TLC は鍵や署名、実時刻、基点の実物、検査器の精度、台帳の原子性、外部サービスの実挙動を検証しない。公平性は仮定せず、完了までの時間や進行を保証しない。
 
-承認と照合結果は信頼する側で確定した事実に限る。旧担当から届いた結果は監査だけに使う。`Decide` で扱う版不一致は、現担当が判断に使おうとした証拠の取り違えを指す。候補固定前の中断から新しい試行へ進む条件は [Codex 実行契約](../../factory/codex-execution.md) で扱い、この有限モデルの再試行に含めない。
+承認と照合結果は信頼する側で確定した事実に限る。旧担当から届いた結果は監査だけに使う。`Decide` で扱う版不一致は、現担当が判断に使おうとした証拠の取り違えを指す。候補固定前の中断から新しい試行へ進む条件は [Codex 実行契約](../factory/codex-execution.md) で扱い、この有限モデルの再試行に含めない。
 
 ## 再現手順と期待値
 
-[全探索の準備](../../../README.md#tlc-による全探索) を済ませ、リポジトリのルートから実行する。以下では一時ディレクトリに Quint のソースと設定を複製し、[変換手順](../../../tools/compile.sh) で TLC 用のファイルを生成する。
+[全探索の準備](../../README.md#tlc-による全探索) を済ませ、リポジトリのルートから実行する。以下では一時ディレクトリに Quint のソースと設定を複製し、[変換手順](../../tools/compile.sh) で TLC 用のファイルを生成する。
 
 ```sh
 work=$(mktemp -d)
-cp domain/models/Dispatch.model/*.qnt domain/models/Dispatch.model/*.cfg "$work/"
+cp domain/application/*.qnt domain/application/*.cfg "$work/"
 sh tools/compile.sh "$work" "$work/MCDispatch.qnt"
 (cd "$work" && java -cp "$TLA2TOOLS_JAR" tlc2.TLC -workers 1 -config MCDispatch.cfg MCDispatch.tla)
 ```
@@ -84,7 +84,7 @@ sh tools/compile.sh "$work" "$work/MCDispatch.qnt"
 
 ## 履歴との接続
 
-[実装からの再生](../../../tests/replay.rs) は [README の手順](../../../README.md#sqlite-の履歴再生) で実行する。台帳の確定順から、受付前、受付、初回検査、修正待ち、再検査、引き渡し、マージ、観測の8状態を復元する。2回目の費用予約では前回の失敗記録を要求し、修正待ちと再検査を分ける。送信と確定の4操作は種別、本文ハッシュ、順序を模擬送信先の記録と照合する。TLC が末尾に到達でき、マージを除いた7状態では到達できないことを求める。
+[実装からの再生](../../tests/replay.rs) は [README の手順](../../README.md#sqlite-の履歴再生) で実行する。台帳の確定順から、受付前、受付、初回検査、修正待ち、再検査、引き渡し、マージ、観測の8状態を復元する。2回目の費用予約では前回の失敗記録を要求し、修正待ちと再検査を分ける。送信と確定の4操作は種別、本文ハッシュ、順序を模擬送信先の記録と照合する。TLC が末尾に到達でき、マージを除いた7状態では到達できないことを求める。
 
 [Replay.qnt](Replay.qnt) は状態を `Visible = (phase, attempt, handoffs)` に投影する。初期状態を含め、同じ K の確定順に並べる。`ReplayNext` は通常の `DispatchNext` で次の記録に一致する遷移と、位置を進めない停留だけを許す。次の合成例はリポジトリのルートから実行する。二つの入力を一緒に変換し、TLC が使う `Trace` だけを切り替える。
 
@@ -93,7 +93,7 @@ sh tools/compile.sh "$work" "$work/MCDispatch.qnt"
   set -eu
   work=$(mktemp -d)
   trap 'rm -rf "$work"' EXIT
-  cp domain/models/Dispatch.model/Dispatch.qnt domain/models/Dispatch.model/Replay.qnt "$work/"
+  cp domain/application/Dispatch.qnt domain/application/Replay.qnt "$work/"
   cat > "$work/Recorded.qnt" <<'QUINT'
 module Recorded {
   import Replay.* from "./Replay"
@@ -131,7 +131,7 @@ QUINT
 
 [Release](Release.qnt) は `HANDED_OFF` の後に許す `Confirm` を、4操作の適用を全て確認した `Record` に限定する。ほかの時点では Dispatch を呼び、同じ受付・試行・証拠・観測の性質を再検査する。新しい状態は公開担当に引き渡した一件の詳細を表す。Rust 側の案件台帳を二つ作る指示ではない。
 
-| [R11](../../factory/contract.md) の案件 | モデルへの写像 |
+| [R11](../factory/contract.md) の案件 | モデルへの写像 |
 |---|---|
 | 未受付、`ADMITTED`、`BUILD`・`VERIFY` | 順に `EMPTY`、`READY`、試行予約から判定までの `CHECKING`。再修正待ちの `BUILD` は次の予約まで `READY` |
 | `PUBLISHING`・`PUBLISHED` | `HANDED_OFF`。確定済みの `confirmed` が先頭から0〜2操作なら公開中、3操作なら公開済み。公開前の検証合格は送信権を付与しない |
@@ -162,14 +162,14 @@ stateDiagram-v2
 
 ### 結合検査の再現
 
-[全探索の準備](../../../README.md#tlc-による全探索) を済ませ、リポジトリのルートから二つの設定を一時ディレクトリで検査する。
+[全探索の準備](../../README.md#tlc-による全探索) を済ませ、リポジトリのルートから二つの設定を一時ディレクトリで検査する。
 
 ```sh
 (
   set -eu
   work=$(mktemp -d)
   trap 'rm -rf "$work"' EXIT
-  cp domain/models/Dispatch.model/*.qnt domain/models/Dispatch.model/*.cfg "$work/"
+  cp domain/application/*.qnt domain/application/*.cfg "$work/"
   sh tools/compile.sh "$work" "$work/MCDispatch.qnt" "$work/MCRelease.qnt"
   cd "$work"
   java -XX:+UseParallelGC -cp "$TLA2TOOLS_JAR" tlc2.TLC -workers 1 -config MCDispatch.cfg MCDispatch.tla
@@ -211,7 +211,7 @@ TLC 2.19 の幅優先探索を使う。上のコマンドで実行するのは�
 
 ### 応答を失った経路と対照の比較
 
-[D08](../../../docs/design.md#中断なしの対照と比較する) のうち、外部適用後、記録前に応答を失う例を検査する。[MCRelease](MCRelease.qnt) の `Follow(cut)` は `step` に含まれる遷移に限定し、同じ一件が初回に合格し、全ての操作が適用され、照会可能で、失効しない場合を選ぶ。`cut=0` が対照、1〜4 が応答を失う操作の番号。試験側が結果を書き込む経路は設けない。
+[D08](../../docs/design.md#中断なしの対照と比較する) のうち、外部適用後、記録前に応答を失う例を検査する。[MCRelease](MCRelease.qnt) の `Follow(cut)` は `step` に含まれる遷移に限定し、同じ一件が初回に合格し、全ての操作が適用され、照会可能で、失効しない場合を選ぶ。`cut=0` が対照、1〜4 が応答を失う操作の番号。試験側が結果を書き込む経路は設けない。
 
 リポジトリのルートから次を実行する。`NoExpectedResult` は「規定の結果には到達しない」という否定命題。通常の安全性検査には加えない。各回でこの命題の違反を確認し、TLC 2.19 のログから全状態の `stage`、`remote`、消費・送信・確定の操作列を `awk` で照合する。期待する中断位置は経路名の順で決める。終点が同じでも中断位置のずれや中断の省略は不合格になる。
 
@@ -220,7 +220,7 @@ TLC 2.19 の幅優先探索を使う。上のコマンドで実行するのは�
   set -eu
   work=$(mktemp -d)
   trap 'rm -rf "$work"' EXIT
-  cp domain/models/Dispatch.model/*.qnt domain/models/Dispatch.model/MCRelease.cfg "$work/"
+  cp domain/application/*.qnt domain/application/MCRelease.cfg "$work/"
   sh tools/compile.sh "$work" "$work/MCRelease.qnt"
   cd "$work"
   cut=0
@@ -281,6 +281,6 @@ TLC 2.19 の幅優先探索を使う。上のコマンドで実行するのは�
 
 **見逃しの検査**　変換前に [Release.qnt](Release.qnt) の一時コピーで `action Record = all {` の直下に `not(stage == "UNKNOWN" and sent.length() == 2),` を1行加える。PR 作成の応答喪失時だけ記録不能になる。通常の `MCRelease.cfg` は9,097状態で違反なしだが、生成数は97,864から97,756に減る。上のループは `AfterPR` で期待した反例がなく失敗する。各設定を個別に調べると `AfterPR` は14状態、残キュー0、終了値0で到達不能、残り4経路は表どおり。これにより、再送禁止を保ったまま照会後に進めなくなる欠陥を区別できる。
 
-この比較での中断は `Uncertain` による応答の喪失に限る。実際の永続化、入力バイト列、[D09 の照会不能と D10 の表示再構成](../../../docs/design.md#中断なしの対照と比較する) は別途、実装試験で確かめる。
+この比較での中断は `Uncertain` による応答の喪失に限る。実際の永続化、入力バイト列、[D09 の照会不能と D10 の表示再構成](../../docs/design.md#中断なしの対照と比較する) は別途、実装試験で確かめる。
 
-**保証の境界**　呼出元は受付者。担当交代の競合や複数案件にまたがる停止の伝播を検査していない。`live` は署名・認定・期限等の再照合、`APPLIED` は同じ操作の正しい外部証拠を抽象化する。HTTP の再送制御、保護の強制、Git の実物、4回の照会間隔は [R06〜R11](../../factory/contract.md) と [A08〜A14](../../../verification/acceptance.md) で別途確認する。`Read` で停留できるため、デッドロックなしを進行の根拠にしない。成立例は到達可能性を示す。全ての経路の成功や実装との同値性は主張しない。
+**保証の境界**　呼出元は受付者。担当交代の競合や複数案件にまたがる停止の伝播を検査していない。`live` は署名・認定・期限等の再照合、`APPLIED` は同じ操作の正しい外部証拠を抽象化する。HTTP の再送制御、保護の強制、Git の実物、4回の照会間隔は [R06〜R11](../factory/contract.md) と [A08〜A14](../../verification/acceptance.md) で別途確認する。`Read` で停留できるため、デッドロックなしを進行の根拠にしない。成立例は到達可能性を示す。全ての経路の成功や実装との同値性は主張しない。

@@ -12,10 +12,22 @@ Factory は Quint、受付と公開の結合・Issue の待機と確定境界は
 | TLA+ を直接記述する | 変換が不要になる。Quint の型検査と操作順を固定した試験を代替する仕組みが必要 |
 | 言語をモデルごとに選ぶ | 既存の検査をそのまま使える。型検査の範囲と、正本を編集する手順がモデルごとに異なる |
 
+## ドメイン内の配置
+
+診断や個別承認の仕様は `admission` にあり、それを表すモデルは工場の認定や自律運転のモデルと同じ場所にあった。仕様を改訂する際に、対応する遷移と検査設定を一緒にたどれる構成にする。
+
+| 選択肢 | 判断 |
+|---|---|
+| 責務ごとに仕様・スキーマ・モデルをまとめる | 採用。受付は `admission`、実行と認定は `factory`、自律運転は `autonomy`、課題発見は `discovery` に置く |
+| 形式モデルを一つのディレクトリに集める | モデルを一括で確認しやすい。仕様の変更時には、責務別の仕様ディレクトリからモデルの集約先へ移動する必要がある |
+| 受付と公開の結合モデルを工程別に分ける | 各工程の遷移を個別に探しやすい。全探索と履歴再生には工程間の依存を個別にたどる手順が必要になる |
+
+[アプリケーション契約](../../domain/application/application-contract.md)、共通入力スキーマ、受付から公開までの結合モデルは `application` に置く。[工程横断のシナリオ](../../verification/Scenarios.qnt) と [ページ送りの検査例](../../verification/pager/Pager.qnt) は `verification` に置く。
+
 ## 記述と検査の規約
 
-- 全探索するモデルでは、`<名前>.qnt` に状態と操作を、`MC<名前>.qnt` に独立に要求する性質と成立例を置く。`MC<名前>.cfg` は定数・検査項目を選び、標準の入口を `INIT init` と `NEXT step` にする。[Dispatch](../../domain/models/Dispatch.model/Dispatch.qnt) と [MCDispatch](../../domain/models/Dispatch.model/MCDispatch.qnt) が一例である。
-- [MCRelease](../../domain/models/Dispatch.model/MCRelease.qnt) は受付単体と同じ性質を検査する。応答喪失の比較は通常の遷移を `Follow` で絞る。[履歴再生](../../domain/models/Dispatch.model/Replay.qnt) は `ReplayNext` で次の状態と記録の一致を要求する。どちらも試験専用の成功経路を加えない。
+- 全探索するモデルでは、`<名前>.qnt` に状態と操作を、`MC<名前>.qnt` に独立に要求する性質と成立例を置く。`MC<名前>.cfg` は定数・検査項目を選び、標準の入口を `INIT init` と `NEXT step` にする。[Dispatch](../../domain/application/Dispatch.qnt) と [MCDispatch](../../domain/application/MCDispatch.qnt) が一例である。
+- [MCRelease](../../domain/application/MCRelease.qnt) は受付単体と同じ性質を検査する。応答喪失の比較は通常の遷移を `Follow` で絞る。[履歴再生](../../domain/application/Replay.qnt) は `ReplayNext` で次の状態と記録の一致を要求する。どちらも試験専用の成功経路を加えない。
 - 操作順を指定する試験、有限集合の列挙、サンプリングも Quint で記述する。全探索した範囲は [TLC の設定](../../README.md#tlc-による全探索) ごとに示す。
 - [変換](../../tools/compile.sh) は一時ディレクトリで行う。生成した TLA+ は編集せず、リポジトリに保存しない。変異は遷移を定義した Quint の一時コピーだけに入れ、再変換する。
 
@@ -28,4 +40,4 @@ Factory は Quint、受付と公開の結合・Issue の待機と確定境界は
 
 ## 検証の範囲
 
-[受付と公開](../../domain/models/Dispatch.model/Dispatch.md#結合検査の再現) と [Issue の待機と確定](../../domain/autonomy/autonomy.md#issue-状態とトランザクションの検査) では、移行前後の標準設定で初期状態・到達状態・遷移を照合した。成立例や欠陥を入れた検査では、指定した性質に対する反例を要求する。照合結果は記載した有限の設定に限る。SQLite、外部サービス、実装の全実行履歴への適合性は別に検査する。
+[受付と公開](../../domain/application/Dispatch.md#結合検査の再現) と [Issue の待機と確定](../../domain/autonomy/autonomy.md#issue-状態とトランザクションの検査) では、移行前後の標準設定で初期状態・到達状態・遷移を照合した。成立例や欠陥を入れた検査では、指定した性質に対する反例を要求する。照合結果は記載した有限の設定に限る。SQLite、外部サービス、実装の全実行履歴への適合性は別に検査する。

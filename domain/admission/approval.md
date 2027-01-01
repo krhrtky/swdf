@@ -4,13 +4,13 @@
 
 | 境界 | 形式 | 受理しても許されないこと |
 |---|---|---|
-| 依頼者からホスト | [order](../contract.schema.json) の `#/$defs/order` のみ | `plan`、署名、`live`、自己申告の検査結果を設定する |
-| 保守者から承認台帳 | [個別承認スキーマ](../approval.schema.json) の `{data,signature}` | 未登録の公開鍵を持ち込む、失効済みの申請を復活させる |
+| 依頼者からホスト | [order](../application/contract.schema.json) の `#/$defs/order` のみ | `plan`、署名、`live`、自己申告の検査結果を設定する |
+| 保守者から承認台帳 | [個別承認スキーマ](approval.schema.json) の `{data,signature}` | 未登録の公開鍵を持ち込む、失効済みの申請を復活させる |
 | 隔離実行から調停者 | [候補回答スキーマ](../factory/codex-answer.schema.json) と [意味条件](../factory/codex-execution.md) | 編集範囲、予算、検査結果、送信権を自分で決める |
 | 検証者から調停者 | 署名対象は `{type:"receipt",binding:E,receiptDigest}`。R04 で算出 | 対象の試行・内容・発行者を変える、保管庫の再照会を省く |
-| 送信担当の内部判定 | [contract.schema.json](../contract.schema.json) 全体。[縮約例](../../verification/fixtures/example.json) は模擬スナップショット | 入力一式を承認トークンとして外から受け付ける。許可判定だけで送信する |
+| 送信担当の内部判定 | [contract.schema.json](../application/contract.schema.json) 全体。[縮約例](../../verification/fixtures/example.json) は模擬スナップショット | 入力一式を承認トークンとして外から受け付ける。許可判定だけで送信する |
 
-JSON Schema は Draft 2020-12。外部参照は同じ `domain/` のファイル名で解決し、参照先を含めて版を固定する。通信による取得や候補側の同名ファイルへの差し替えを禁止する。Codex CLI 用の出力制約は対応する記法の範囲で別に検証する。工場側では完全な回答スキーマと意味条件が必須。
+JSON Schema は Draft 2020-12。外部参照は参照元のスキーマを基準とした `domain/` 内の相対パスで解決し、参照先を含めて版を固定する。通信による取得や候補側の同名ファイルへの差し替えを禁止する。Codex CLI 用の出力制約は対応する記法の範囲で別に検証する。工場側では完全な回答スキーマと意味条件が必須。
 
 ## 署名するバイト列
 

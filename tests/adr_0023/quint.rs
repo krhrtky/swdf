@@ -190,7 +190,7 @@ fn rejects_replay_bypassing_step_or_comparing_the_previous_state() -> Result<()>
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("Replay.qnt");
     fs::copy(
-        "domain/models/Dispatch.model/Dispatch.qnt",
+        "domain/application/Dispatch.qnt",
         dir.path().join("Dispatch.qnt"),
     )?;
     for condition in [

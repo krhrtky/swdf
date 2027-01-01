@@ -130,11 +130,11 @@ SQLite の `runs` に開始時刻と期限を先に保存する。期限内の�
 
 ## 取得漏れを検査する有限モデル
 
-[Discovery.qnt](../models/Factory.model/Discovery.qnt) は期待 ID が a、b、c のとき、重複を許す3回の配送を全27通り列挙する。正しい順列は 3 × 2 × 1 = 6 通り。残り21通りは少なくとも1件を欠く。同一版の内容一致と期限を独立した条件として扱う。推薦の例は他の前提が成立した単一候補に限定する。Rust 側も [a43_only_the_six_permutations_of_the_manifest_can_be_ranked](../../tests/discovery.rs) で全27通りを SQLite の確定まで比較する。
+[Discovery.qnt](Discovery.qnt) は期待 ID が a、b、c のとき、重複を許す3回の配送を全27通り列挙する。正しい順列は 3 × 2 × 1 = 6 通り。残り21通りは少なくとも1件を欠く。同一版の内容一致と期限を独立した条件として扱う。推薦の例は他の前提が成立した単一候補に限定する。Rust 側も [a43_only_the_six_permutations_of_the_manifest_can_be_ranked](../../tests/discovery.rs) で全27通りを SQLite の確定まで比較する。
 
 ```sh
-quint typecheck domain/models/Factory.model/Discovery.qnt
-quint test domain/models/Factory.model/Discovery.qnt --backend=typescript --seed=42
+quint typecheck domain/discovery/Discovery.qnt
+quint test domain/discovery/Discovery.qnt --backend=typescript --seed=42
 cargo test --locked --test discovery
 cargo test --locked --lib discovery
 ```

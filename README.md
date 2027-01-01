@@ -233,7 +233,7 @@ cargo clippy --locked --all-targets -- -D warnings
 |---|---|
 | どの工程を SWDF に任せるか | [参照仕様と SWDF の対応](docs/software-factory.md#swdf-との対応) ・ [振る舞いの例 F01〜F48](docs/software-factory.md#gherkin-仕様) |
 | 何を根拠に進め、どこで止めるか | [実装契約 R01〜R36](domain/factory/contract.md) ・ [診断と起動 R37〜R40](domain/admission/readiness.md) |
-| 承認した一件と公開する候補がどう結び付くか | [アプリケーション契約とモデル間の対応](domain/application-contract.md) ・ [形式モデルの設計判断](docs/adr/0024-application-contract.md) |
+| 承認した一件と公開する候補がどう結び付くか | [アプリケーション契約とモデル間の対応](domain/application/application-contract.md) ・ [形式モデルの設計判断](docs/adr/0024-application-contract.md) |
 | 誰が承認し、Codex に何を渡すか | [署名と起動経路](domain/admission/approval.md) ・ [Codex の入力と回答](domain/factory/codex-execution.md) |
 | 正常な候補と不良を区別できるか | [候補の検査例](verification/pager/verification-cases.md#正常例と不良例を区別できるか) ・ [判定データの読み方](verification/acceptance.md#2-一件の具体例) |
 | 応答を失っても二重に送信しないか | [再開時の判定](docs/design.md#再開時に照合する例) ・ [中断なしの対照との比較](docs/design.md#中断なしの対照と比較する) |
@@ -242,7 +242,7 @@ cargo clippy --locked --all-targets -- -D warnings
 
 ## 形式仕様を検査する
 
-状態遷移と性質は [Quint で記述する](docs/adr/0023-quint-models.md)。たとえば受付の遷移は [Dispatch.qnt](domain/models/Dispatch.model/Dispatch.qnt)、守るべき性質と成立例は [MCDispatch.qnt](domain/models/Dispatch.model/MCDispatch.qnt)、全探索の定数と検査項目は [MCDispatch.cfg](domain/models/Dispatch.model/MCDispatch.cfg) にある。TLA+ は TLC を実行する際に一時ディレクトリへ生成する。
+状態遷移と性質は [Quint で記述する](docs/adr/0023-quint-models.md)。たとえば受付の遷移は [Dispatch.qnt](domain/application/Dispatch.qnt)、守るべき性質と成立例は [MCDispatch.qnt](domain/application/MCDispatch.qnt)、全探索の定数と検査項目は [MCDispatch.cfg](domain/application/MCDispatch.cfg) にある。TLA+ は TLC を実行する際に一時ディレクトリへ生成する。
 
 ### ADR 0023 の準拠検査
 
@@ -261,22 +261,23 @@ cargo test --locked --test adr_0023
 cargo test --locked --test adr_0023 --test replay -- --include-ignored --nocapture
 ```
 
-Quint の解析結果から状態や操作と検査項目の定義場所を確認し、応答喪失の5経路と履歴再生が通常の遷移を絞る形になっているかを調べる。性質が要求を十分に表しているかは、[成立例と変異](verification/acceptance.md#対象と期待結果) や [復旧経路の照合](domain/models/Dispatch.model/Dispatch.md#応答を失った経路と対照の比較) でも確認する。
+Quint の解析結果から状態や操作と検査項目の定義場所を確認し、応答喪失の5経路と履歴再生が通常の遷移を絞る形になっているかを調べる。性質が要求を十分に表しているかは、[成立例と変異](verification/acceptance.md#対象と期待結果) や [復旧経路の照合](domain/application/Dispatch.md#応答を失った経路と対照の比較) でも確認する。
 
 ### Quint の型検査とシナリオ
 
-Quint 0.35.1 を用意し、リポジトリのルートで実行する。全ファイルを型検査し、状態遷移10件・ページ送り5件・複数案件24件・[課題発見](domain/discovery/discovery.md)3件を試験する。最後のコマンドは [Campaign](domain/models/Factory.model/Campaign.qnt) の最大30遷移を500系列サンプリングする。
+Quint 0.35.1 を用意し、リポジトリのルートで実行する。全ファイルを型検査し、状態遷移10件・ページ送り5件・複数案件24件・[課題発見](domain/discovery/discovery.md)3件を試験する。最後のコマンドは [Campaign](domain/autonomy/Campaign.qnt) の最大30遷移を500系列サンプリングする。
 
 ```sh
 (
   set -eu
-  for model in domain/models/*.model/*.qnt src/local/*.model/*.qnt; do
+  for model in domain/*/*.qnt verification/Scenarios.qnt verification/pager/*.qnt src/local/*.model/*.qnt; do
     quint typecheck "$model"
   done
-  for suite in Scenarios Pager Campaign Discovery; do
-    quint test "domain/models/Factory.model/$suite.qnt" --backend=typescript --seed=42
+  for suite in verification/Scenarios.qnt verification/pager/Pager.qnt \
+               domain/autonomy/Campaign.qnt domain/discovery/Discovery.qnt; do
+    quint test "$suite" --backend=typescript --seed=42
   done
-  quint run domain/models/Factory.model/Campaign.qnt --backend=typescript --seed=42 --max-samples=500 --max-steps=30 --invariant=Safe --verbosity=1
+  quint run domain/autonomy/Campaign.qnt --backend=typescript --seed=42 --max-samples=500 --max-steps=30 --invariant=Safe --verbosity=1
 )
 ```
 
@@ -284,18 +285,18 @@ Quint 0.35.1 を用意し、リポジトリのルートで実行する。全フ�
 
 Quint に加えて Java 21、TLA+ tools 1.7.4、`unzip` を用意し、環境変数 `TLA2TOOLS_JAR` に `tla2tools.jar` の絶対パスを設定する。[変換スクリプト](tools/compile.sh) は Quint から Apalache 0.62.4 を呼び出す。Quint は `localhost:8822` のサーバーを再利用するため、起動済みなら同じ版を使う。初回はダウンロードが必要になる場合がある。標準モジュールの取得元が `~/.quint/apalache-dist-0.62.4/apalache/lib/apalache.jar` と異なる場合は `APALACHE_JAR` にその絶対パスを設定する。
 
-[準拠検査](#adr-0023-の準拠検査) は10モデルの標準設定と [FactorySpots](domain/models/Factory.model/FactorySpots.cfg) の計11設定を一時ディレクトリで全探索する。各回で120秒以内の正常終了、違反なし、残キュー0を要求し、生成数・到達数を下表の期待値と自動照合する。拡張設定、成立例、変異は別に実行する。
+[準拠検査](#adr-0023-の準拠検査) は10モデルの標準設定と [FactorySpots](domain/factory/FactorySpots.cfg) の計11設定を一時ディレクトリで全探索する。各回で120秒以内の正常終了、違反なし、残キュー0を要求し、生成数・到達数を下表の期待値と自動照合する。拡張設定、成立例、変異は別に実行する。
 
 | 対象 | 期待値と追加検査 |
 |---|---|
 | Factory、Certification、Readiness、Admission、Autonomy | [到達条件・成立例・変異](verification/acceptance.md#対象と期待結果) |
-| Dispatch、Release | [受付と公開の結合](domain/models/Dispatch.model/Dispatch.md#結合検査の再現) ・ [応答喪失4経路と対照の比較](domain/models/Dispatch.model/Dispatch.md#応答を失った経路と対照の比較) |
-| Application | [承認・試行・証拠と送信条件の全探索](domain/application-contract.md#全探索と成立例) |
+| Dispatch、Release | [受付と公開の結合](domain/application/Dispatch.md#結合検査の再現) ・ [応答喪失4経路と対照の比較](domain/application/Dispatch.md#応答を失った経路と対照の比較) |
+| Application | [承認・試行・証拠と送信条件の全探索](domain/application/application-contract.md#全探索と成立例) |
 | IssueWait、Transactions | [待機・予約・確定境界の全探索と旧方式の反例](domain/autonomy/autonomy.md#issue-状態とトランザクションの検査) |
 
 ### SQLite の履歴再生
 
-全探索と同じ環境で、ローカルの SQLite 履歴を [Dispatch](domain/models/Dispatch.model/Dispatch.md#履歴との接続) に投影する。実行した一件は8状態目に到達し、統合確認を抜いた履歴は到達できないことを要求する。全実行経路について実装との同値性を示す検査ではない。Codex の起動や GitHub への書き込みは発生しない。
+全探索と同じ環境で、ローカルの SQLite 履歴を [Dispatch](domain/application/Dispatch.md#履歴との接続) に投影する。実行した一件は8状態目に到達し、統合確認を抜いた履歴は到達できないことを要求する。全実行経路について実装との同値性を示す検査ではない。Codex の起動や GitHub への書き込みは発生しない。
 
 ```sh
 cargo test --locked --test replay -- --ignored

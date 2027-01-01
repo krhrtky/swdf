@@ -14,11 +14,11 @@
       ],
       "properties": {
         "type": { "const": "approval" },
-        "order": { "$ref": "contract.schema.json#/$defs/order" },
-        "plan": { "$ref": "contract.schema.json#/$defs/plan" },
+        "order": { "$ref": "../application/contract.schema.json#/$defs/order" },
+        "plan": { "$ref": "../application/contract.schema.json#/$defs/plan" },
         "mode": { "enum": ["local", "shadow", "qualification", "auto"] },
-        "owner": { "$ref": "contract.schema.json#/$defs/text" },
-        "expiresAt": { "$ref": "contract.schema.json#/$defs/number" },
+        "owner": { "$ref": "../application/contract.schema.json#/$defs/text" },
+        "expiresAt": { "$ref": "../application/contract.schema.json#/$defs/number" },
         "lists": {
           "type": "object",
           "additionalProperties": false,
@@ -31,14 +31,14 @@
             "environment": { "$ref": "#/$defs/manifest" }
           }
         },
-        "revision": { "$ref": "contract.schema.json#/$defs/digest" },
+        "revision": { "$ref": "../application/contract.schema.json#/$defs/digest" },
         "previous": {
           "oneOf": [
             { "type": "null" },
             { "type": "string", "pattern": "^[1-9][0-9]*/[A-Za-z0-9][A-Za-z0-9_-]{0,63}$" }
           ]
         },
-        "ticket": { "$ref": "contract.schema.json#/$defs/text" },
+        "ticket": { "$ref": "../application/contract.schema.json#/$defs/text" },
         "start": { "const": "onApproval" }
       }
     },
@@ -54,7 +54,7 @@
       "type": "object",
       "minProperties": 1,
       "propertyNames": { "pattern": "^[!-~]+$" },
-      "additionalProperties": { "$ref": "contract.schema.json#/$defs/digest" }
+      "additionalProperties": { "$ref": "../application/contract.schema.json#/$defs/digest" }
     }
   }
 }

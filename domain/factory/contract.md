@@ -60,7 +60,7 @@ flowchart LR
 
 ### R01　依頼を確定する
 
-1. 依頼者が渡せるのは [スキーマ](../contract.schema.json) の `#/$defs/order` だけ。例は [example.json](../../verification/fixtures/example.json) の `order`。入力は UTF-8 JSON とし、構文解析前後で重複キー、孤立サロゲート、非有限数、型変換を要する値、未知のフィールドを拒否する。数値は安全な整数だけを扱う。対象 ref は Git の有効なブランチ名で、導入時に固定した値と完全一致させる。
+1. 依頼者が渡せるのは [スキーマ](../application/contract.schema.json) の `#/$defs/order` だけ。例は [example.json](../../verification/fixtures/example.json) の `order`。入力は UTF-8 JSON とし、構文解析前後で重複キー、孤立サロゲート、非有限数、型変換を要する値、未知のフィールドを拒否する。数値は安全な整数だけを扱う。対象 ref は Git の有効なブランチ名で、導入時に固定した値と完全一致させる。
 2. `K = (repo, workId)` を業務上の一意キー、`D = hash(order)` を内容の識別子とする。`repo` は改名に依存しない GitHub 数値 ID。`base` は受付時の保護ブランチ先端コミット B。`workId` は依頼元で一意に発番して再送時も同じ値を使う。Webhook の delivery ID、モデルの session ID、試行番号は K にしない。
 3. 最初に K で永続台帳を引く。同じ D なら処理中・停止中・完了後のいずれも既存の状態と結果参照を返し、新しい作業を起動しない。異なる D は `KEY_CONFLICT` で拒否し既存記録を変更しない。同時要求は K の一意制約で直列化して敗者が再読する。決定前の不正な JSON は `INVALID_ORDER` として受理しない。
 4. 新規依頼には、現象の根拠、ゴール、非目標、編集ファイル一覧、ID が一意の Given/When/Then が必要。観測可能な期待値に落とせない、相互矛盾する、既に満たされる、対象が他の作業と重なる場合は `HELD`。理由と再現例を提示する。例として同じ入力に true と false を要求する二条件は、優先順位を推定して解決してはならない。

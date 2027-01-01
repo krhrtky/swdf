@@ -139,7 +139,7 @@ fn a16_sqlite_trace_reaches_the_outcome_only_after_merge() -> Result<()> {
     let work = tempfile::tempdir()?;
     for name in ["Dispatch.qnt", "Replay.qnt"] {
         fs::copy(
-            Path::new("domain/models/Dispatch.model").join(name),
+            Path::new("domain/application").join(name),
             work.path().join(name),
         )?;
     }

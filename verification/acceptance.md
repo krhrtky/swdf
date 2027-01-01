@@ -2,7 +2,7 @@
 
 **ローカル試験**　[Rust の通常試験と変異試験](../README.md#rust-の試験) で G・Q の判定入力、[PAGER-17-R2](fixtures/pager-revision.json) の候補、台帳と模擬公開、観測を検査する。M01〜M42 は Rust の判定器に入れる変異。下記の形式モデルの変異数と合算しない。実際に動かすのは一時リポジトリの TypeScript 製品とローカルの制御系で、Codex と GitHub は模擬する。
 
-**形式検査**　[Issue 状態とトランザクション](../domain/autonomy/autonomy.md#issue-状態とトランザクションの検査) では、確定時点の8状態と投稿権・照会・復旧・表示順の4条件を分けて確認する。[Quint の型検査とシナリオ](../README.md#quint-の型検査とシナリオ)、[受付と公開の結合検査](../domain/models/Dispatch.model/Dispatch.md#結合検査の再現)、[応答を失った経路と対照の比較](../domain/models/Dispatch.model/Dispatch.md#応答を失った経路と対照の比較) は有限モデルを単独で検査する。[履歴再生](../domain/models/Dispatch.model/Dispatch.md#履歴との接続) は一件の SQLite 監査記録とモデルの対応を検査する。以下の受入条件すべてを満たしたとは判定しない。
+**形式検査**　[Issue 状態とトランザクション](../domain/autonomy/autonomy.md#issue-状態とトランザクションの検査) では、確定時点の8状態と投稿権・照会・復旧・表示順の4条件を分けて確認する。[Quint の型検査とシナリオ](../README.md#quint-の型検査とシナリオ)、[受付と公開の結合検査](../domain/application/Dispatch.md#結合検査の再現)、[応答を失った経路と対照の比較](../domain/application/Dispatch.md#応答を失った経路と対照の比較) は有限モデルを単独で検査する。[履歴再生](../domain/application/Dispatch.md#履歴との接続) は一件の SQLite 監査記録とモデルの対応を検査する。以下の受入条件すべてを満たしたとは判定しない。
 
 **構築後の受入**では、[実装契約](../domain/factory/contract.md) に従い、全ての導入先で [A01〜A38](#4-構築後の受入試験) を確認する。事前委任を有効にする場合は [A39〜A54](#委任による自律運転)、個別承認後の自動起動を有効にする場合は [A55〜A66](../domain/admission/readiness.md#受入例) も必要になる。[導入先での実証](#5-段階的な導入と解除) に伴う外部接続には別途許可を要する。
 
@@ -11,22 +11,22 @@
 | 確認する境界 | 受入例 |
 |---|---|
 | 個別承認 | [署名と起動 S01〜S06](../domain/admission/approval.md#照合用データ) |
-| 承認から公開までの同一性と鮮度 | [アプリケーション契約の全探索と成立例](../domain/application-contract.md#全探索と成立例) |
+| 承認から公開までの同一性と鮮度 | [アプリケーション契約の全探索と成立例](../domain/application/application-contract.md#全探索と成立例) |
 | Codex への入力 | [指示と資料の結合 I01〜I03](../domain/factory/codex-execution.md#指示と参照資料の固定)、[予約・起動前の照合 I04〜I05](../domain/factory/codex-execution.md#実装受入時に照合する観測) |
 | 独立検証 | [候補と検査器 NC01〜NC30](pager/verification-cases.md) |
 | 公開と復旧 | [中断・再開 D01〜D07](../docs/design.md#再開時に照合する例)、[中断なしの対照との比較 D08〜D10](../docs/design.md#中断なしの対照と比較する) |
 
 ## 1. 形式仕様の検査
 
-[Quint の記述規約](../docs/adr/0023-quint-models.md) に従う。Factory の5つの状態遷移モデルに加え、[Pager](../domain/models/Factory.model/Pager.qnt) で改訂依頼の代表値、別解、変異、検査漏れに関する5件を検査する。状態遷移は型を検査し、[操作順を固定した10シナリオ](../domain/models/Factory.model/Scenarios.qnt) を実行する。R07・R08・R10・R11・R15・R16 では、2人目の送信、失効後の送信、応答喪失後の確定、認定失効をまたぐ送信と照会を扱う。R37・R39 では、自動起動の指定がない承認、受付競合、受付前の失効、通知欠落、古い署名要求を扱う。
+[Quint の記述規約](../docs/adr/0023-quint-models.md) に従う。Factory の5つの状態遷移モデルに加え、[Pager](pager/Pager.qnt) で改訂依頼の代表値、別解、変異、検査漏れに関する5件を検査する。状態遷移は型を検査し、[操作順を固定した10シナリオ](Scenarios.qnt) を実行する。R07・R08・R10・R11・R15・R16 では、2人目の送信、失効後の送信、応答喪失後の確定、認定失効をまたぐ送信と照会を扱う。R37・R39 では、自動起動の指定がない承認、受付競合、受付前の失効、通知欠落、古い署名要求を扱う。
 
-[Dispatch と Release](../domain/models/Dispatch.model/Dispatch.md) は受付から公開・効果判定までを検査する。通常の全探索では性質違反がないことを求める。応答喪失の比較では、対照と4つの中断例の全てで「規定の結果に到達しない」という命題への反例を求める。
+[Dispatch と Release](../domain/application/Dispatch.md) は受付から公開・効果判定までを検査する。通常の全探索では性質違反がないことを求める。応答喪失の比較では、対照と4つの中断例の全てで「規定の結果に到達しない」という命題への反例を求める。
 
 以下は追加の検査に求める期待値である。Quint の型検査とシナリオの実行だけでは、到達回数の集計と全探索、形式モデルの変異検査は行われない。G・Q の判定例と M01〜M42 は Rust の手順で検査する。実行できない項目は未検証とする。
 
 ### 主・認定モデルで必須とする到達状態
 
-[主モデル](../domain/models/Factory.model/MCFactory.qnt) と [認定モデル](../domain/models/Factory.model/MCCertification.qnt) で、正常系と障害系をそれぞれ100回実行する。各回は通常の `init` から `step` を最大30回実行する。シードは42に固定する。表の条件はそれぞれ独立に数え、いずれか一つでも不足した場合や、集計が欠けた場合は失敗とする。
+[主モデル](../domain/factory/MCFactory.qnt) と [認定モデル](../domain/factory/MCCertification.qnt) で、正常系と障害系をそれぞれ100回実行する。各回は通常の `init` から `step` を最大30回実行する。シードは42に固定する。表の条件はそれぞれ独立に数え、いずれか一つでも不足した場合や、集計が欠けた場合は失敗とする。
 
 | モデルと環境 | 必須の到達状態 | 各状態の必要回数 |
 |---|---|---|
@@ -47,13 +47,13 @@
 | [Q01〜Q13](#2-一件の具体例) | R17〜R30 の判定例。Q04 で6試行の複合障害も検査 | 13件成功、失敗・スキップ0 |
 | 自律選定の判定例 | 独立仕様で、A44 の5件の全120順列、除外、待機、未確定の照会、観測の期限・重複・矛盾・後着、処理済み候補を除いた再選定を検査 | 全例一致。[A44](#委任による自律運転) と共通の順序を期待。実環境の認定は別途必要 |
 | [判定器の変異検査](#判定器の変異を検出したと認める条件) | 通常の検査の後、M01〜M42 を1件ずつ導入 | 42件全て所定のテストで検出 |
-| [MCFactory.cfg](../domain/models/Factory.model/MCFactory.cfg) | 必須検査2、担当者2、最大試行3、依頼1 | 5,561状態、生成13,906、残キュー0、違反なし |
-| [FactorySpots.cfg](../domain/models/Factory.model/FactorySpots.cfg) | 必須検査2、担当者2、最大試行2。古い合格、結果不明、停止後の送信 | 3,216状態、生成7,755、残キュー0、違反なし |
+| [MCFactory.cfg](../domain/factory/MCFactory.cfg) | 必須検査2、担当者2、最大試行3、依頼1 | 5,561状態、生成13,906、残キュー0、違反なし |
+| [FactorySpots.cfg](../domain/factory/FactorySpots.cfg) | 必須検査2、担当者2、最大試行2。古い合格、結果不明、停止後の送信 | 3,216状態、生成7,755、残キュー0、違反なし |
 | 主モデルの拡張設定 | 必須検査3、担当者3、最大試行4。製品上限を超える探索 | 24,440状態、生成77,093、残キュー0、違反なし |
-| [MCCertification.cfg](../domain/models/Factory.model/MCCertification.cfg) | 認定2世代、予定1件、監視者1名、時刻0〜4、外部操作4種 | 27,652状態、生成108,943、残キュー0、違反なし |
-| [MCReadiness.cfg](../domain/models/Factory.model/MCReadiness.cfg) | 事前診断、2経路、提案1件、2版 | 926状態、生成3,601、残キュー0、違反なし |
-| [MCAdmission.cfg](../domain/models/Factory.model/MCAdmission.cfg) | 個別と委任の受付競合、担当者2人、時刻0〜2、再起動1回 | 2,455状態、生成7,404、残キュー0、違反なし |
-| [MCAutonomy.cfg](../domain/models/Factory.model/MCAutonomy.cfg) | 実装前の停止、3試行、自動照会4回、マージ後の観測 | 1,304状態、生成3,438、残キュー0、違反なし |
+| [MCCertification.cfg](../domain/factory/MCCertification.cfg) | 認定2世代、予定1件、監視者1名、時刻0〜4、外部操作4種 | 27,652状態、生成108,943、残キュー0、違反なし |
+| [MCReadiness.cfg](../domain/admission/MCReadiness.cfg) | 事前診断、2経路、提案1件、2版 | 926状態、生成3,601、残キュー0、違反なし |
+| [MCAdmission.cfg](../domain/admission/MCAdmission.cfg) | 個別と委任の受付競合、担当者2人、時刻0〜2、再起動1回 | 2,455状態、生成7,404、残キュー0、違反なし |
+| [MCAutonomy.cfg](../domain/autonomy/MCAutonomy.cfg) | 実装前の停止、3試行、自動照会4回、マージ後の観測 | 1,304状態、生成3,438、残キュー0、違反なし |
 | 送信遷移の欠落 | 一時コピーの `step` から主・認定モデルの `Issue` だけを個別に除く | 公開または準備が100回、送信と完了が0回となり、正常系の到達条件で両方を検出 |
 | 成立例 | 到達しないという命題 `Absent` を検査 | 49経路（主12、認定13、診断8、受付8、観測8）で意図した反例を検出 |
 | 誤った設計 | Quint の遷移だけに欠陥を1種類ずつ導入し、再生成して対応する性質を検査 | 77種類（主20、認定13、診断10、受付20、観測14）すべてで目的の性質に違反する反例を検出 |
@@ -122,7 +122,7 @@
 | AC-1　最終ページ | (2,2) | (1,1)、(20,20) | `canNext` は false。ブラウザで「次へ」が無効、操作しても遷移しない |
 | AC-2　最終ページより前 | (1,2) | (19,20)、(4,10) | `canNext` は true。「次へ」で次の1ページへ進む |
 
-例の `bad-boundary` は `p <= n` に変更し、`private-AC-1 / last-twenty` の (20,20) で false が true に変わる。`always-off` は常に false を返し、`private-AC-2 / penultimate` の (19,20) で true が false に変わる。G31 はそれぞれの正常対照と変異を直接比較する。これら2件は例題用であり、判定器の M01〜M42、Factory 系の形式モデルの77件、[受付と公開の形式モデル](../domain/models/Dispatch.model/Dispatch.md) の25件とは集計を分ける。
+例の `bad-boundary` は `p <= n` に変更し、`private-AC-1 / last-twenty` の (20,20) で false が true に変わる。`always-off` は常に false を返し、`private-AC-2 / penultimate` の (19,20) で true が false に変わる。G31 はそれぞれの正常対照と変異を直接比較する。これら2件は例題用であり、判定器の M01〜M42、Factory 系の形式モデルの77件、[受付と公開の形式モデル](../domain/application/Dispatch.md) の25件とは集計を分ける。
 
 実案件の非公開例は作業領域に置かない。ここで例示する値は説明用であり、そのまま非公開試験に転用してはならない。
 
@@ -174,9 +174,9 @@ Q01〜Q06 は A25〜A30 に対応する合成入力による判定例。Q01 は�
 
 ## 3. 形式仕様の読み方
 
-[Factory.qnt](../domain/models/Factory.model/Factory.qnt) は状態遷移、[MCFactory.qnt](../domain/models/Factory.model/MCFactory.qnt) は要求する性質と成立例を定義する。認定も遷移と性質を別ファイルに置く。いずれも一件の依頼を扱う合成モデルである。
+[Factory.qnt](../domain/factory/Factory.qnt) は状態遷移、[MCFactory.qnt](../domain/factory/MCFactory.qnt) は要求する性質と成立例を定義する。認定も遷移と性質を別ファイルに置く。いずれも一件の依頼を扱う合成モデルである。
 
-[全探索の手順](../README.md#tlc-による全探索) で Quint から一時ディレクトリに TLA+ を生成し、TLC で `init` と `step` を入口に各設定の不変条件とアクション性質を検査する。診断・受付・観測の3モデルでは[活性の前提](../domain/admission/readiness.md#活性の前提)も確認する。Factory の5モデルでは変異を入れる前の生成物を、構築後に A16 と [A59 の履歴再生](#提案の診断と個別承認後の起動) にも使う。[Dispatch の再生試験](../domain/models/Dispatch.model/Dispatch.md#履歴との接続) は同じ遷移と監査記録をまとめて変換する。生成した TLA+ は編集せず、リポジトリに保存しない。
+[全探索の手順](../README.md#tlc-による全探索) で Quint から一時ディレクトリに TLA+ を生成し、TLC で `init` と `step` を入口に各設定の不変条件とアクション性質を検査する。診断・受付・観測の3モデルでは[活性の前提](../domain/admission/readiness.md#活性の前提)も確認する。Factory の5モデルでは変異を入れる前の生成物を、構築後に A16 と [A59 の履歴再生](#提案の診断と個別承認後の起動) にも使う。[Dispatch の再生試験](../domain/application/Dispatch.md#履歴との接続) は同じ遷移と監査記録をまとめて変換する。生成した TLA+ は編集せず、リポジトリに保存しない。
 
 | 実装契約 | モデルとの対応 | 実装しないと確かめられない境界 |
 |---|---|---|
@@ -188,7 +188,7 @@ Q01〜Q06 は A25〜A30 に対応する合成入力による判定例。Q01 は�
 | R12 | モデル対象外 | 障害から新規のテスト・仕様変更への追跡 |
 | R13 | `Capability` は当該試行の正常対照成功と全件検出を要求。各変異を検出・生存・誤理由・不明・欠落の5通りに抽象化 | 実際に適用した変異が目的の不具合を生み、そのアサーションで落ちたか |
 | R14 | `Validity` は親列 `[B]` と公開・送信時の `profile` と `evidence` の有効性を要求。`proof.attemptId` は実装試行番号。承認世代の変更は不可逆の失効で表現 | 実データの再読、失効通知の完全性、実際の台帳の比較更新 |
-| R15〜R16 | [Certification.qnt](../domain/models/Factory.model/Certification.qnt) と [MCCertification.qnt](../domain/models/Factory.model/MCCertification.qnt) で `Read` 後の失効、4操作の送信権消費、適用、照会を検査 | 認定台帳の耐久性、時計と監視経路の独立性、CI の起動・完了の観測 |
+| R15〜R16 | [Certification.qnt](../domain/factory/Certification.qnt) と [MCCertification.qnt](../domain/factory/MCCertification.qnt) で `Read` 後の失効、4操作の送信権消費、適用、照会を検査 | 認定台帳の耐久性、時計と監視経路の独立性、CI の起動・完了の観測 |
 | R17〜R22 | Q01〜Q06 で判断を個別に検査。形式モデルでの `Grant` は認定審査と保守者の承認に成功したという前提 | 独立した正解の妥当性、実サービスとの比較、実際の負荷・利用結果 |
 | R23〜R30 | Q07〜Q13 と Q04。主モデルは承認後の一件を扱い、R14 の失効と R15 の送信条件を検査する | 原則・目標の選定、上流の採否、複合障害の集約自体はモデルの対象外 |
 
@@ -257,7 +257,7 @@ A23〜A38 では G46〜G55、Q01〜Q13 と認定モデルの該当経路を実�
 
 ### 委任による自律運転
 
-[ローカル実行](../README.md#複数案件を自律運転する) は [実装範囲と残る差](../domain/autonomy/autonomy.md#設計と実装の差) に限定する。A39 の順序、設定変更、再起動、競合、欠落・改訂は [CLI 結合試験](../tests/autonomy.rs) で、予算、失効、精算時中断、CI、未確定送信、期限、未達と後着は [委任ホストの障害試験](../src/local/autonomy/tests.rs) で検査する。[Campaign](../domain/models/Factory.model/Campaign.qnt) のモデル検査は別に行う。下表の専用環境・実利用を含む条件は引き続き実証を要する。
+[ローカル実行](../README.md#複数案件を自律運転する) は [実装範囲と残る差](../domain/autonomy/autonomy.md#設計と実装の差) に限定する。A39 の順序、設定変更、再起動、競合、欠落・改訂は [CLI 結合試験](../tests/autonomy.rs) で、予算、失効、精算時中断、CI、未確定送信、期限、未達と後着は [委任ホストの障害試験](../src/local/autonomy/tests.rs) で検査する。[Campaign](../domain/autonomy/Campaign.qnt) のモデル検査は別に行う。下表の専用環境・実利用を含む条件は引き続き実証を要する。
 
 GitHub を開発対象にする場合は [開発対象の固定と分離 A95〜A98](../domain/autonomy/autonomy.md#インスタンスと開発対象) を確認する。GitHub Issue を委任の条件に含める場合は、[取得と継続 A82〜A84](../domain/autonomy/autonomy.md#github-issue-による着手と継続の判定)、[本文の判定 A85〜A87](../domain/autonomy/autonomy.md#issue-本文の判定)、[Issue ごとの待機と再確認 A99〜A104](../domain/autonomy/autonomy.md#issue-ごとの待機と再確認)、[確定と表示順 A105〜A108](../domain/autonomy/autonomy.md#issue-の確定と表示順) を追加で確認する。Issue への書き込みを有効にする場合は [起票・通知 A88〜A91](../domain/autonomy/autonomy.md#github-への自動起票とコメント) と [報告先の分離 A92〜A94](../domain/autonomy/autonomy.md#アプリケーションごとの報告先) も確認する。PR の公開とマージはローカルで模擬する。
 

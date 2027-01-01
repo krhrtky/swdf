@@ -4,7 +4,7 @@
 
 ## 背景
 
-[Dispatch](../../domain/models/Dispatch.model/Dispatch.qnt) は承認照合済みか、現試行の合格証拠が完全かを入力として受け取る。[Release](../../domain/models/Dispatch.model/Release.qnt) は送信資格の有効性を真偽値で扱う。この境界では、別の候補の受領証を取り込んだり、公開準備時の観測を送信時に流用したりしても、判定済みの真偽値から取り違えを検出できない。
+[Dispatch](../../domain/application/Dispatch.qnt) は承認照合済みか、現試行の合格証拠が完全かを入力として受け取る。[Release](../../domain/application/Release.qnt) は送信資格の有効性を真偽値で扱う。この境界では、別の候補の受領証を取り込んだり、公開準備時の観測を送信時に流用したりしても、判定済みの真偽値から取り違えを検出できない。
 
 ## 選択肢と決定
 
@@ -12,9 +12,9 @@
 |---|---|
 | 各 JSON Schema と個別の判定例で照合する | 入力の形と具体値の検査に使う。試行の交代や操作途中の失効を含む履歴は別に検査する必要がある |
 | Factory、Admission、Certification、Dispatch、Release の全状態を組み合わせる | 同じ公開や送信を異なる粒度で表すため、各操作の同期条件が別途必要になる |
-| 一件の取り違えを [Application](../../domain/models/Dispatch.model/Application.qnt) で発生させ、既存の受付と公開の操作を使う | 採用。署名者、試行、候補、証拠、直前の観測が異なる場合を同じ履歴で検査できる |
+| 一件の取り違えを [Application](../../domain/application/Application.qnt) で発生させ、既存の受付と公開の操作を使う | 採用。署名者、試行、候補、証拠、直前の観測が異なる場合を同じ履歴で検査できる |
 
-[アプリケーション契約](../../domain/application-contract.md) に業務上の意味と各原本の出所を置く。既存の要件番号、署名対象、ダイジェストの定義を参照し、入力形式は各 JSON Schema に従う。公開の遷移と同様に、守るべき性質も `DispatchSpec` と `ReleaseSpec` から共有する。
+[アプリケーション契約](../../domain/application/application-contract.md) に業務上の意味と各原本の出所を置く。既存の要件番号、署名対象、ダイジェストの定義を参照し、入力形式は各 JSON Schema に従う。公開の遷移と同様に、守るべき性質も `DispatchSpec` と `ReleaseSpec` から共有する。
 
 ## 検査の限界
 

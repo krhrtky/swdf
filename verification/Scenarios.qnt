@@ -1,7 +1,7 @@
 module Scenarios {
-  import Factory(environment = "all") as F from "./Factory"
-  import Certification(environment = "all") as C from "./Certification"
-  import Admission as A from "./Admission"
+  import Factory(environment = "all") as F from "../domain/factory/Factory"
+  import Certification(environment = "all") as C from "../domain/factory/Certification"
+  import Admission as A from "../domain/admission/Admission"
 
   // Random exploration rarely selects an entirely valid proof before invalidation.
   run race = F::init

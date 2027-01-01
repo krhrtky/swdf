@@ -343,7 +343,7 @@ target/debug/swdf auto-status "$sandbox/run" | jq -e '
 
 マージの応答を失った場合、照会で統合を確認した案件の `key` も、その巡回で読み取った `late_miss` と照合する。たとえば `auto-reconcile` で適用を確認し、統合版の API 検査に合格しても、同じ案件の見逃しがあれば `decision=SUSPENDED`、`reason=CONFIRMED_MISS`、終了値1となる。案件の `job.outcome=OBSERVED` は維持し、次の案件には着手しない。
 
-[Campaign.qnt](../models/Factory.model/Campaign.qnt) は選定、署名、送信、照会、観測、予算、停止を有限集合で表す。A39 の2件と見送り、誤った基点、同じ支出の再計上、未確定時の追い越しを検査する。[再現手順](../../README.md#quint-の型検査とシナリオ) のサンプリングは全探索ではない。実際の Git、SQLite、Node.js の正しさは結合試験で検査する。
+[Campaign.qnt](Campaign.qnt) は選定、署名、送信、照会、観測、予算、停止を有限集合で表す。A39 の2件と見送り、誤った基点、同じ支出の再計上、未確定時の追い越しを検査する。[再現手順](../../README.md#quint-の型検査とシナリオ) のサンプリングは全探索ではない。実際の Git、SQLite、Node.js の正しさは結合試験で検査する。
 
 ## Issue 状態とトランザクションの検査
 
