@@ -36,6 +36,76 @@ fn decode(raw: Vec<u8>) -> Result<Value> {
     parse(&raw)
 }
 
+fn issue_states(
+    settings: &Value,
+    scan: &Value,
+    orders: &[Value],
+    publications: &Value,
+    stopped: bool,
+) -> Result<BTreeMap<String, Value>> {
+    let mut states = BTreeMap::new();
+    for entry in settings["profiles"]
+        .as_array()
+        .context("MISSING_PROFILES")?
+    {
+        let id = entry["rule"]["id"].as_str().context("MISSING_PROFILE")?;
+        let issue = &scan["issues"][id];
+        let number = entry["issue"]["number"]
+            .as_u64()
+            .or_else(|| issue["number"].as_u64())
+            .or_else(|| {
+                publications.as_array()?.iter().find_map(|post| {
+                    if post["kind"] == "CREATE" && post["profile"] == id {
+                        post["remoteId"].as_u64()
+                    } else {
+                        None
+                    }
+                })
+            });
+        let Some(number) = number else {
+            continue;
+        };
+        let active = orders
+            .iter()
+            .find(|order| order["id"] == id)
+            .and_then(|order| order["active"].as_bool());
+        let wait = &scan["issueWaits"][id];
+        let next = wait["nextCheckAt"].as_u64();
+        let (state, next_check_at) = match active {
+            Some(false) => ("COMPLETED", None),
+            _ if stopped => ("SUSPENDED", None),
+            Some(true) => ("IN_PROGRESS", None),
+            None if issue.is_null() => ("UNREAD", None),
+            None if issue["state"] == "CLOSED"
+                || issue["assignees"].as_u64().is_some_and(|n| n > 0) =>
+            {
+                ("WAITING_FOR_UPDATE", next)
+            }
+            None if scan["sourceChecks"][id].is_string() => ("WAITING_FOR_SOURCE", next),
+            None if wait.is_object() => {
+                let blocked = issue["blockedBy"].as_u64().is_some_and(|n| n > 0)
+                    || issue["readiness"]["reasons"]
+                        .as_array()
+                        .is_some_and(|reasons| {
+                            reasons.iter().any(|reason| reason == "DECLARED_DEPENDENCY")
+                        });
+                if blocked {
+                    ("WAITING_FOR_DEPENDENCIES", next)
+                } else {
+                    ("WAITING_FOR_UPDATE", next)
+                }
+            }
+            None => ("READY", None),
+        };
+        let status = json!({"profile":id,"state":state,"nextCheckAt":next_check_at});
+        ensure!(
+            states.insert(number.to_string(), status).is_none(),
+            "DUPLICATE_GITHUB_ISSUE"
+        );
+    }
+    Ok(states)
+}
+
 impl Store {
     pub fn create(dir: &Path, envelope: &Value, now: u64) -> Result<Self> {
         let db = connection(dir, true)?;
@@ -46,6 +116,9 @@ impl Store {
             CREATE TABLE orders(number INTEGER PRIMARY KEY, seq INTEGER UNIQUE REFERENCES scans, id TEXT NOT NULL UNIQUE, work TEXT NOT NULL UNIQUE,
                 assignment BLOB NOT NULL, reservation INTEGER NOT NULL, spent INTEGER NOT NULL DEFAULT 0,
                 job BLOB, admitted INTEGER NOT NULL DEFAULT 0,approval TEXT,active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1)));
+            CREATE TABLE issue_checks(number INTEGER PRIMARY KEY REFERENCES orders(number), result BLOB NOT NULL);
+            CREATE TABLE publications(key TEXT PRIMARY KEY, profile TEXT NOT NULL, kind TEXT NOT NULL,
+                repository TEXT NOT NULL, repository_id TEXT NOT NULL, remote INTEGER);
             CREATE UNIQUE INDEX one_active ON orders(active) WHERE active=1;")?;
         db.execute(
             "INSERT INTO scope VALUES(1,?,?)",
@@ -69,12 +142,43 @@ impl Store {
         )?;
         Ok(())
     }
-    pub fn check_signals(&self, sim: &Simulation, now: u64) -> Result<()> {
+    pub fn recheck_issue(
+        &self,
+        row: &Assignment,
+        selection: &Value,
+        fetched: Result<CheckedIssue>,
+        at: u64,
+    ) -> Result<CheckedIssue> {
+        let observed = json!(fetched.as_ref().ok());
+        let result = fetched.and_then(|issue| {
+            issue.verify_selection(&selection["issues"][&row.id])?;
+            Ok(issue)
+        });
+        let reason = result.as_ref().err().map(ToString::to_string);
+        let check = json!({"at":at,"id":row.id,"issue":observed,"reason":reason});
+        let tx = self.0.unchecked_transaction()?;
+        tx.execute(
+            "INSERT INTO issue_checks VALUES(?,?) ON CONFLICT(number) DO UPDATE SET result=excluded.result",
+            params![row.number, canonical(&check)],
+        )?;
+        if let Some(reason) = reason {
+            self.stop(at, &reason)?;
+        }
+        tx.commit()?;
+        result
+    }
+    pub fn record_signals(
+        &self,
+        sim: &Simulation,
+        now: u64,
+        confirmed_key: Option<&str>,
+    ) -> Result<()> {
         if let Some(key) = &sim.late_miss {
-            if self
-                .orders()?
-                .iter()
-                .any(|order| order["key"] == *key && order["job"]["phase"] == "MERGED")
+            if confirmed_key == Some(key.as_str())
+                || self
+                    .orders()?
+                    .iter()
+                    .any(|order| order["key"] == *key && order["job"]["phase"] == "MERGED")
             {
                 self.stop(now, "CONFIRMED_MISS")?;
             }
@@ -82,6 +186,10 @@ impl Store {
         if sim.failed_qualification {
             self.stop(now, "QUALIFICATION_FAILED")?;
         }
+        Ok(())
+    }
+    pub fn check_signals(&self, sim: &Simulation, now: u64) -> Result<()> {
+        self.record_signals(sim, now, None)?;
         if let Some(reason) = self.reason()? {
             bail!("{reason}");
         }
@@ -99,6 +207,9 @@ impl Store {
         if let Some(reason) = self.reason()? {
             bail!("{reason}");
         }
+        self.verify_authority(authority, at)
+    }
+    pub fn verify_authority(&self, authority: &str, at: u64) -> Result<()> {
         let grant = self.sealed()?;
         ensure!(
             hash(&grant) == authority && read_json(&self.1.join("delegation.json"))? == grant,
@@ -202,12 +313,46 @@ impl Store {
         rows.map(|raw| Ok(serde_json::from_value(decode(raw?)?)?))
             .collect()
     }
-    pub fn scanned(&self, seq: u64) -> Result<bool> {
-        Ok(self.0.query_row(
-            "SELECT EXISTS(SELECT 1 FROM scans WHERE seq=?)",
-            [seq],
-            |r| r.get(0),
-        )?)
+    pub fn pending_report(&self, seq: u64) -> Result<Option<Value>> {
+        self.0
+            .query_row(
+                "SELECT report FROM slots WHERE seq=? AND finished IS NULL",
+                [seq],
+                |r| r.get::<_, Option<Vec<u8>>>(0),
+            )?
+            .map(decode)
+            .transpose()
+    }
+    pub fn resume_scan(&self, seq: u64) -> Result<Option<Value>> {
+        let Some((digest, bytes, duplicates)) = self
+            .0
+            .query_row(
+                "SELECT digest,evidence,duplicates FROM scans WHERE seq=?",
+                [seq],
+                |r| Ok((r.get::<_, String>(0)?, r.get(1)?, r.get::<_, usize>(2)?)),
+            )
+            .optional()?
+        else {
+            return Ok(None);
+        };
+        let scan = Self::checked_scan(digest, bytes)?;
+        ensure!(
+            scan["decision"] == "HELD" || scan["decision"] == "IDLE",
+            "ORPHAN_SELECTION"
+        );
+        if let Some(report) = self.pending_report(seq)? {
+            ensure!(
+                report["decision"] == scan["decision"] && report.get("settlement").is_none(),
+                "BAD_REPORT"
+            );
+            return Ok(Some(report));
+        }
+        // 旧台帳では HELD に至った理由を保存していないため、予算不足とは断定できない。
+        Ok(Some(if scan["decision"] == "HELD" {
+            json!({"decision":"HELD","reason":"SCAN_REASON_UNAVAILABLE","duplicates":duplicates})
+        } else {
+            json!({"decision":"IDLE","duplicates":duplicates})
+        }))
     }
     pub fn active(&self) -> Result<Option<Assignment>> {
         let raw: Option<Vec<u8>> = self
@@ -257,6 +402,9 @@ impl Store {
             ensure!(number.is_none(), "NO_SELECTION");
             return Ok(Value::Null);
         };
+        Self::checked_scan(digest, bytes)
+    }
+    fn checked_scan(digest: String, bytes: Vec<u8>) -> Result<Value> {
         let value = decode(bytes)?;
         ensure!(hash(&value) == digest, "SELECTION_DIGEST");
         Ok(value)
@@ -267,6 +415,7 @@ impl Store {
         evidence: &Value,
         duplicates: usize,
         row: Option<&Assignment>,
+        report: Option<&Value>,
         settings: &Settings,
     ) -> Result<()> {
         let tx = self.0.unchecked_transaction()?;
@@ -275,6 +424,15 @@ impl Store {
             "INSERT INTO scans VALUES(?,?,?,?)",
             params![seq, digest, canonical(evidence), duplicates],
         )?;
+        if let Some(report) = report {
+            ensure!(
+                tx.execute(
+                    "UPDATE slots SET report=? WHERE seq=? AND finished IS NULL AND report IS NULL",
+                    params![canonical(report), seq],
+                )? == 1,
+                "STALE_SLOT"
+            );
+        }
         if let Some(a) = row {
             let (count, reserved, _) = self.usage()?;
             ensure!(
@@ -299,6 +457,15 @@ impl Store {
         Ok(())
     }
     pub fn summary(&self) -> Result<Value> {
+        if !self.0.is_autocommit() {
+            return self.summary_in_transaction();
+        }
+        let tx = self.0.unchecked_transaction()?;
+        let summary = self.summary_in_transaction()?;
+        tx.commit()?;
+        Ok(summary)
+    }
+    fn summary_in_transaction(&self) -> Result<Value> {
         let latest = self
             .0
             .query_row(
@@ -312,16 +479,66 @@ impl Store {
             .unwrap_or_else(|| json!({"decision":"READY"}));
         let scan = self.scan(None)?;
         let (count, reserved, spent) = self.usage()?;
+        let check = if scan["selected"]["id"]
+            .as_str()
+            .is_some_and(|id| scan["issues"][id].is_object())
+        {
+            self.0
+                .query_row(
+                    "SELECT result FROM issue_checks WHERE number=?",
+                    [count],
+                    |r| r.get::<_, Vec<u8>>(0),
+                )
+                .optional()?
+                .map(decode)
+                .transpose()?
+        } else {
+            None
+        };
         let stopped = self.reason()?;
+        let mut guidance = BTreeMap::new();
+        if let Some(check) = check.as_ref().filter(|c| {
+            matches!(
+                stopped.as_deref(),
+                Some("ISSUE_BLOCKED" | "ISSUE_ESCALATED")
+            ) && c["reason"].as_str() == stopped.as_deref()
+        }) {
+            if let Some(text) = feedback::comment(&check["issue"]["readiness"], true) {
+                guidance.insert(check["id"].as_str().context("MISSING_PROFILE")?, text);
+            }
+        } else if stopped.is_none()
+            && (latest["reason"].is_null() || latest["reason"] == "GITHUB_PUBLICATION_HELD")
+        {
+            if let Some(issues) = scan["issues"].as_object() {
+                for (id, issue) in issues {
+                    if let Some(text) = feedback::comment(&issue["readiness"], false) {
+                        guidance.insert(id.as_str(), text);
+                    }
+                }
+            }
+        }
         let decision = if stopped.is_some() {
             json!("SUSPENDED")
         } else {
             latest["decision"].clone()
         };
+        let sealed = self.sealed()?;
+        let grant = &sealed["data"];
+        let settings = &grant["settings"];
+        let orders = self.orders()?;
+        let github = self.publications()?;
+        let states = issue_states(settings, &scan, &orders, &github, stopped.is_some())?;
+        let development = settings["repository"].as_str().map(|name| {
+            json!({
+                "repository":name,"repositoryId":grant["repository_id"],"repo":settings["repo"],
+                "target":settings["target"],"base":grant["base"]
+            })
+        });
         Ok(
-            json!({"mode":"qualification","decision":decision,"reason":stopped.as_ref().map_or_else(||latest["reason"].clone(),|s|json!(s)),
-            "next":self.due()?,"count":count,"reserved":reserved,"spent":spent,"orders":self.orders()?,
-            "last":latest,"ranking":scan["ranking"],"excluded":scan["excluded"],"candidates":scan["candidates"]}),
+            json!({"mode":"qualification","development":development,"sourceChecks":scan["sourceChecks"],"decision":decision,"reason":stopped.as_ref().map_or_else(||latest["reason"].clone(),|s|json!(s)),
+            "next":self.due()?,"count":count,"reserved":reserved,"spent":spent,"orders":orders,
+            "last":latest,"ranking":scan["ranking"],"excluded":scan["excluded"],"candidates":scan["candidates"],
+            "issues":scan["issues"],"issueStates":states,"issueWaits":scan["issueWaits"],"issueReads":scan["issueReads"],"lastIssueCheck":check,"github":github,"guidance":guidance}),
         )
     }
 }

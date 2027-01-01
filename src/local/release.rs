@@ -136,14 +136,14 @@ impl Factory {
         Ok(())
     }
 
-    pub(super) fn ready_to_publish(&self, job: &mut Job) -> Result<bool> {
+    pub(super) fn ready_to_publish(&mut self, job: &mut Job) -> Result<bool> {
         let Some(permit) = &self.profile.permit else {
             return Ok(true);
         };
         if job.operations.len() < 2 {
             return Ok(true);
         }
-        self.authorize(job)?;
+        self.now = self.authorize(job)?;
         let head = &job.candidate()?.head;
         let ci = job.ci.as_ref().context("MISSING_CI")?;
         ensure!(

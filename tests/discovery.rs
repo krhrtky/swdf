@@ -65,6 +65,23 @@ impl Fixture {
         scan(&self.state, &self.path())
     }
 
+    fn watch_twice(&self) -> Result<Vec<Value>> {
+        self.write()?;
+        let out = Command::new(env!("CARGO_BIN_EXE_swdf"))
+            .arg("watch")
+            .arg(&self.state)
+            .arg(self.path())
+            .arg("2")
+            .output()?;
+        assert!(out.status.success(), "{out:?}");
+        let reports = std::str::from_utf8(&out.stdout)?
+            .lines()
+            .map(serde_json::from_str::<Value>)
+            .collect::<Result<Vec<_>, _>>()?;
+        assert_eq!(reports.len(), 2);
+        Ok(reports)
+    }
+
     fn db(&self) -> Result<Connection> {
         Ok(Connection::open(self.state.join("patrol.db"))?)
     }
@@ -205,6 +222,43 @@ fn d14_external_text_cannot_authorize_work_or_replace_a_missing_control() -> Res
 }
 
 #[test]
+fn d14_watch_drops_a_previous_issue_recommendation_when_evidence_changes() -> Result<()> {
+    for (state, excluded, recommendation, reason) in [
+        ("open", "DEFER", "DEFER", "REPRODUCTION_REQUIRED"),
+        ("assigned", "ALREADY_ASSIGNED", "DEFER", "ALREADY_ASSIGNED"),
+        ("resolved", "RESOLVED", "DECLINE", "RESOLVED"),
+    ] {
+        let mut f = Fixture::new()?;
+        f.config["intervalSeconds"] = json!(1);
+        f.config["rules"][0]["measure"] = json!("reports");
+        f.config["rules"][0]["minSamples"] = json!(1);
+        f.feeds[0]["records"][0]["event"] = json!({
+            "type":"report", "origin":"github:example/product#42",
+            "title":"最終ページから空ページに進む", "status":"open"
+        });
+        assert_eq!(f.run()?["selection"]["decision"], json!({"SELECT":"pager"}));
+
+        if state == "open" {
+            f.advance(1, 2);
+            f.feeds[1]["records"][0]["event"]["reproduced"] = json!(false);
+        } else {
+            f.advance(0, 2);
+            f.feeds[0]["records"][0]["event"]["status"] = json!(state);
+        }
+        for report in f.watch_twice()? {
+            assert_eq!(report["mode"], "REVIEW_ONLY");
+            assert_eq!(report["status"], "READY");
+            assert_eq!(report["selection"]["decision"], "IDLE");
+            assert_eq!(report["selection"]["excluded"]["pager"], excluded);
+            let detail = &report["candidates"][0]["detail"];
+            assert_eq!(detail["recommendation"], recommendation);
+            assert_eq!(detail["reason"], reason);
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn d15_two_rules_share_a_goal_and_the_larger_measured_gap_wins() -> Result<()> {
     let mut f = Fixture::new()?;
     let mut search = f.config["rules"][0].clone();
@@ -301,20 +355,8 @@ fn a42_periodic_host_and_independent_monitor_detect_a_missed_slot() -> Result<()
     let mut f = Fixture::new()?;
     f.config["intervalSeconds"] = json!(1);
     f.config["maxDelaySeconds"] = json!(2);
-    f.write()?;
     let cli = env!("CARGO_BIN_EXE_swdf");
-    let run = Command::new(cli)
-        .arg("watch")
-        .arg(&f.state)
-        .arg(f.path())
-        .arg("2")
-        .output()?;
-    assert!(run.status.success(), "{run:?}");
-    let reports = std::str::from_utf8(&run.stdout)?
-        .lines()
-        .map(serde_json::from_str::<Value>)
-        .collect::<Result<Vec<_>, _>>()?;
-    assert_eq!(reports.len(), 2);
+    let reports = f.watch_twice()?;
     assert!(reports[1]["startedAt"].as_u64().unwrap() >= reports[0]["nextAt"].as_u64().unwrap());
     assert_eq!(reports[0]["candidates"], reports[1]["candidates"]);
     assert_eq!(f.count("records")?, 2);

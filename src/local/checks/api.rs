@@ -105,14 +105,14 @@ impl Api {
         if self.behavior == "first" { 1 } else { n }
     }
 
-    fn ac1(&self, p: usize, n: usize) -> bool {
+    pub(in crate::local) fn ac1(&self, p: usize, n: usize) -> bool {
         match self.threshold() {
             Some(limit) => p <= limit,
             None => p == self.boundary(n),
         }
     }
 
-    fn expected(&self, p: usize, n: usize) -> bool {
+    pub(in crate::local) fn expected(&self, p: usize, n: usize) -> bool {
         if let Some(limit) = self.threshold() {
             return (1..=n).take(limit).any(|remaining| remaining == p);
         }
@@ -194,7 +194,7 @@ impl Api {
                "criteria":details,"unresolved":[]})
     }
 
-    fn public_cases(&self) -> [(&'static str, usize, usize); 2] {
+    pub(in crate::local) fn public_cases(&self) -> [(&'static str, usize, usize); 2] {
         if let Some(limit) = self.threshold() {
             return [("AC-1", limit, 20), ("AC-2", limit + 1, 20)];
         }

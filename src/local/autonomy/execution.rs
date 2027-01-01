@@ -20,7 +20,8 @@ impl Host<'_> {
             .map(|bytes| contract::parse(&bytes))
             .transpose()?
             .unwrap_or(Value::Null);
-        let (fresh, _) = self.evaluate(&prior["source"], row.at, Some(row.number))?;
+        let (fresh, _) = self.evaluate(&prior, row.at, Some((row, &recorded)))?;
+        self.allowed()?;
         ensure!(
             fresh == recorded
                 && fresh["selected"]["id"] == row.id
@@ -119,7 +120,16 @@ impl Host<'_> {
                 };
                 answers[0]["changes"][0]["content"] = json!(api.source(&defective));
             }
-            factory.drive(&answers)?
+            match factory.drive(&answers) {
+                Ok(job) => job,
+                Err(error) => {
+                    let latest = factory.ledger.load()?;
+                    if latest.pending().is_none() || self.db.reason()?.is_none() {
+                        return Err(error);
+                    }
+                    latest
+                }
+            }
         };
         let mut wake = None;
         let mut done = false;
@@ -127,6 +137,8 @@ impl Host<'_> {
             Phase::Merged => {
                 factory.verify_record(&job)?;
                 let plan = job.observation.clone().context("MISSING_PLAN")?;
+                self.db
+                    .record_signals(&sim, self.clock.now(), Some(&plan.key))?;
                 if job.reports.is_empty() && !sim.missing_observation {
                     let src = factory
                         .product
@@ -193,6 +205,7 @@ impl Host<'_> {
                     .map(|delta| op.origin.unwrap_or(op.claimed_at) + delta);
                 "RECONCILE"
             }
+            _ if self.db.reason()?.is_some() => "SUSPENDED",
             _ => {
                 if let Some(ci) = &job.ci {
                     wake = Some(ci.next);

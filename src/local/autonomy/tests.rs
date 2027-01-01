@@ -1,6 +1,16 @@
 use super::*;
+use crate::discovery::{FetchedIssue, IssueSnapshot};
 use rusqlite::Connection;
 use tempfile::{TempDir, tempdir};
+
+pub(super) fn repository_id(name: &str, _: u64) -> Result<String> {
+    match name {
+        "example/product" => Ok("R_PRODUCT".into()),
+        "example/search" => Ok("R_SEARCH".into()),
+        _ => bail!("unexpected repository {name}"),
+    }
+}
+
 fn lab(updates: Value) -> Result<TempDir> {
     let mut settings = contract::parse(include_bytes!("../../../spec/autonomy.example.json"))?;
     for (key, value) in updates.as_object().unwrap() {
@@ -11,6 +21,7 @@ fn lab(updates: Value) -> Result<TempDir> {
         root.path(),
         serde_json::from_value(settings)?,
         Clock::Fixed(START),
+        Origin::Fixture(repository_id),
     )?;
     Ok(root)
 }
@@ -28,6 +39,1125 @@ fn simulate(dir: &TempDir, sim: Value) -> Result<()> {
 
 fn first(state: &Value) -> &Value {
     &state["orders"][0]["job"]
+}
+
+fn issue_config() -> Result<Value> {
+    let mut config = contract::parse(include_bytes!("../../../spec/autonomy.example.json"))?;
+    config["repository"] = json!("example/product");
+    config["profiles"][0]["issue"] = json!({"repository":"example/product","number":23});
+    Ok(config)
+}
+
+fn issue_lab() -> Result<TempDir> {
+    lab(json!({"repository":"example/product","profiles":[issue_config()?["profiles"][0]]}))
+}
+
+fn issue_round(dir: &TempDir, offset: u64, read: IssueReader) -> Result<Value> {
+    cycle_with_reader(dir.path(), Clock::Fixed(START + offset), false, read)
+}
+
+const FREE_TEXT: &str = "一覧の最終ページで次へ進めてしまう問題を直してください。";
+const INITIAL: &str = "2026-01-01T00:00:00Z";
+const UPDATED: &str = "2026-01-02T00:00:00Z";
+
+fn issue_body() -> &'static str {
+    include_str!("../../../spec/autonomy.md")
+        .split_once("```markdown\n")
+        .and_then(|(_, rest)| rest.split_once("\n```"))
+        .expect("Issue example in spec/autonomy.md")
+        .0
+}
+
+fn issue_with_body(target: &IssueRef, body: &str, at: &str) -> Result<FetchedIssue> {
+    assert_eq!(target.repository, "example/product");
+    assert_eq!(target.number, 23);
+    fetched_issue(target, body, at)
+}
+
+fn fetched_issue(target: &IssueRef, body: &str, at: &str) -> Result<FetchedIssue> {
+    Ok(FetchedIssue {
+        snapshot: IssueSnapshot {
+            repository: target.repository.clone(),
+            repository_id: repository_id(&target.repository, 0)?,
+            number: target.number,
+            node_id: if target.repository == "example/product" {
+                format!("I_{}", target.number)
+            } else {
+                format!("I_SEARCH_{}", target.number)
+            },
+            updated_at: at.into(),
+            state: "OPEN".into(),
+            assignees: 0,
+            body_digest: hash(&json!(body)),
+            blocked_by: 0,
+        },
+        body: body.into(),
+    })
+}
+
+fn open_issue(target: &IssueRef, _: u64) -> Result<FetchedIssue> {
+    issue_with_body(target, issue_body(), INITIAL)
+}
+
+fn edited_issue(target: &IssueRef, _: u64) -> Result<FetchedIssue> {
+    issue_with_body(target, issue_body(), UPDATED)
+}
+
+fn closed_issue(target: &IssueRef, deadline: u64) -> Result<FetchedIssue> {
+    let mut issue = edited_issue(target, deadline)?;
+    issue.snapshot.state = "CLOSED".into();
+    Ok(issue)
+}
+
+fn assigned_issue(target: &IssueRef, _: u64) -> Result<FetchedIssue> {
+    let mut issue = issue_with_body(target, issue_body(), "2026-01-03T00:00:00Z")?;
+    issue.snapshot.assignees = 1;
+    Ok(issue)
+}
+
+fn different_target_issue(target: &IssueRef, _: u64) -> Result<FetchedIssue> {
+    let body = issue_body().replace("src/pager.ts#canNext", "src/other.ts#canNext");
+    issue_with_body(target, &body, UPDATED)
+}
+
+fn unavailable_issue(_: &IssueRef, _: u64) -> Result<FetchedIssue> {
+    bail!("GITHUB_ISSUE_UNAVAILABLE")
+}
+
+#[test]
+fn a82_github_issues_are_rechecked_before_any_reservation() -> Result<()> {
+    let dir = issue_lab()?;
+    let held = issue_round(&dir, 0, unavailable_issue)?;
+    assert_eq!(held["decision"], "HELD");
+    assert_eq!(held["reason"], "GITHUB_ISSUE_UNAVAILABLE");
+    let closed = issue_round(&dir, 1, closed_issue)?;
+    assert_eq!(closed["decision"], "IDLE");
+    assert_eq!(closed["excluded"]["list"], "RESOLVED");
+    assert_eq!(closed["next"], START + 61);
+    let conflict = issue_round(&dir, 61, edited_issue)?;
+    assert_eq!(conflict["decision"], "HELD");
+    assert_eq!(conflict["reason"], "GITHUB_ISSUE_CONFLICT");
+    assert_eq!(conflict["issues"], closed["issues"]);
+    let assigned = issue_round(&dir, 62, assigned_issue)?;
+    assert_eq!(assigned["decision"], "IDLE");
+    assert_eq!(assigned["excluded"]["list"], "ALREADY_ASSIGNED");
+    assert_eq!(assigned["next"], START + 122);
+    let stale = issue_round(&dir, 122, edited_issue)?;
+    assert_eq!(stale["decision"], "HELD");
+    assert_eq!(stale["reason"], "GITHUB_ISSUE_CONFLICT");
+    assert_eq!(stale["issues"], assigned["issues"]);
+    assert_eq!(Store::open(dir.path())?.usage()?, (0, 0, 0));
+    Ok(())
+}
+
+#[test]
+fn a83_a87_only_an_unchanged_ready_github_issue_can_continue_after_ci() -> Result<()> {
+    fn incomplete(target: &IssueRef, _: u64) -> Result<FetchedIssue> {
+        issue_with_body(target, FREE_TEXT, UPDATED)
+    }
+    fn edited_at_same_time(target: &IssueRef, _: u64) -> Result<FetchedIssue> {
+        let body = issue_body().replace("最終ページで", "一覧の最終ページで");
+        assert_ne!(body, issue_body());
+        issue_with_body(target, &body, INITIAL)
+    }
+
+    for (read, reason, readiness) in [
+        (open_issue as IssueReader, None, None),
+        (closed_issue, Some("ISSUE_CLOSED"), Some("BLOCKED")),
+        (assigned_issue, Some("ISSUE_ASSIGNED"), Some("BLOCKED")),
+        (edited_issue, Some("ISSUE_CHANGED"), Some("READY")),
+        (unavailable_issue, Some("GITHUB_ISSUE_UNAVAILABLE"), None),
+        (incomplete, Some("ISSUE_BLOCKED"), Some("BLOCKED")),
+        (
+            different_target_issue,
+            Some("ISSUE_ESCALATED"),
+            Some("ESCALATE"),
+        ),
+        (edited_at_same_time, Some("ISSUE_CHANGED"), Some("READY")),
+    ] {
+        let dir = issue_lab()?;
+        simulate(&dir, json!({"ci_delay":5}))?;
+        let waiting = issue_round(&dir, 0, open_issue)?;
+        assert_eq!(waiting["decision"], "WAIT");
+        assert_eq!(waiting["issueWaits"], json!({}));
+        assert_eq!(
+            first(&waiting)["mockSends"],
+            json!(["createRef", "createPR"])
+        );
+        assert_eq!(
+            status(dir.path())?["issues"]["list"],
+            json!({
+                "repository":"example/product","repositoryId":"R_PRODUCT","number":23,"nodeId":"I_23",
+                "state":"OPEN","updatedAt":INITIAL,"assignees":0,
+                "bodyDigest":hash(&json!(issue_body())),"blockedBy":0,
+                "readiness":{"decision":"READY","reasons":[],"missing":[]}
+            })
+        );
+        let next = issue_round(&dir, 5, read)?;
+        let Some(reason) = reason else {
+            assert_eq!(next["decision"], "OBSERVED");
+            assert_eq!(
+                first(&next)["mockSends"],
+                json!(["createRef", "createPR", "publishStatus", "merge"])
+            );
+            continue;
+        };
+        for stopped in [next, issue_round(&dir, 6, open_issue)?] {
+            assert_eq!(stopped["decision"], "SUSPENDED");
+            assert_eq!(stopped["reason"], reason);
+            assert_eq!(stopped["lastIssueCheck"]["reason"], reason);
+            assert_eq!(stopped["lastIssueCheck"]["id"], "list");
+            assert_eq!(stopped["lastIssueCheck"]["at"], START + 5);
+            let issue = &stopped["lastIssueCheck"]["issue"];
+            assert_eq!(issue["readiness"]["decision"], json!(readiness));
+            assert!(!issue.to_string().contains(FREE_TEXT));
+            assert_eq!(stopped["orders"], waiting["orders"]);
+            assert_eq!(stopped["issues"], waiting["issues"]);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a83_a87_loss_of_issue_readiness_after_claim_prevents_the_first_send() -> Result<()> {
+    use std::sync::Mutex;
+
+    static CHANGE: Mutex<Option<(PathBuf, IssueReader)>> = Mutex::new(None);
+    fn after_claim(target: &IssueRef, deadline: u64) -> Result<FetchedIssue> {
+        let (root, changed) = CHANGE.lock().unwrap().clone().unwrap();
+        if let Some(row) = Store::open(&root)?.active()? {
+            let path = root.join("jobs").join(row.work).join("ledger.db");
+            if path.exists()
+                && Connection::open(path)?.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM audit WHERE event='CLAIM')",
+                    [],
+                    |r| r.get::<_, bool>(0),
+                )?
+            {
+                return changed(target, deadline);
+            }
+        }
+        open_issue(target, deadline)
+    }
+
+    for (read, reason, state) in [
+        (closed_issue as IssueReader, "ISSUE_CLOSED", "CLOSED"),
+        (different_target_issue, "ISSUE_ESCALATED", "OPEN"),
+    ] {
+        let dir = issue_lab()?;
+        *CHANGE.lock().unwrap() = Some((dir.path().into(), read));
+        let stopped = issue_round(&dir, 0, after_claim)?;
+        assert_eq!(stopped["decision"], "SUSPENDED");
+        assert_eq!(stopped["reason"], reason);
+        assert_eq!(stopped["lastIssueCheck"]["issue"]["state"], state);
+        assert_eq!(stopped["spent"], 5);
+        assert_eq!(first(&stopped)["mockSends"], json!([]));
+        let restarted = issue_round(&dir, 1, open_issue)?;
+        assert_eq!(restarted["reason"], reason);
+        assert_eq!(first(&restarted)["mockSends"], json!([]));
+    }
+    Ok(())
+}
+
+#[test]
+fn a84_github_token_is_not_needed_to_confirm_and_observe_an_issued_merge() -> Result<()> {
+    let dir = issue_lab()?;
+    simulate(&dir, json!({"lose_reply":"merge"}))?;
+    let sent = issue_round(&dir, 0, open_issue)?;
+    assert_eq!(sent["decision"], "RECONCILE");
+    let confirmed = cycle_with_reader(dir.path(), Clock::Fixed(START + 1), true, |_, _| {
+        bail!("GITHUB_TOKEN_REQUIRED")
+    })?;
+    assert_eq!(first(&confirmed)["outcome"], "OBSERVED");
+    assert_eq!(first(&confirmed)["mockSends"], first(&sent)["mockSends"]);
+    Ok(())
+}
+
+fn diagnosis(body: &str) -> Value {
+    let api = serde_json::from_value(issue_config().unwrap()["profiles"][0]["api"].take()).unwrap();
+    let target = IssueRef {
+        repository: "example/product".into(),
+        number: 23,
+    };
+    let current = CheckedIssue::assess(issue_with_body(&target, body, INITIAL).unwrap(), &api);
+    json!(current)["readiness"].take()
+}
+
+#[test]
+fn a85_missing_inputs_and_placeholders_prevent_execution() {
+    assert_eq!(
+        diagnosis(""),
+        json!({
+            "decision":"BLOCKED","reasons":["INCOMPLETE"],
+            "missing":["acceptance","goal","reproduction","target"]
+        })
+    );
+    for text in ["", "未定。", "**TODO**", "TBD\n---", "<!-- 目的を書く -->"] {
+        let body = issue_body().replace("最終ページで「次へ」を押せないようにする。", text);
+        let result = diagnosis(&body);
+        assert_eq!(result["decision"], "BLOCKED", "{text}");
+        assert_eq!(result["missing"], json!(["goal"]));
+    }
+    for (before, after, missing) in [
+        ("- (1, 2) -> true", "", "trueExample"),
+        (
+            "- (2, 2) -> false",
+            "- (1, 1) -> false",
+            "reproductionExample",
+        ),
+    ] {
+        let result = diagnosis(&issue_body().replace(before, after));
+        assert_eq!(result["decision"], "BLOCKED");
+        assert_eq!(result["missing"], json!([missing]));
+    }
+}
+
+#[test]
+fn a85_reproduction_and_all_examples_must_be_checkable() {
+    let ready = format!(
+        "{}\n## 依存関係\nなし\n## 必要な権限\nなし\n## 未決事項\nなし",
+        issue_body()
+    );
+    assert_eq!(diagnosis(&ready.replace('\n', "\r\n"))["decision"], "READY");
+    for (body, reason) in [
+        (
+            ready.replace("canNext(2, 2)", "canNext(1, 2)"),
+            "NOT_REPRODUCIBLE",
+        ),
+        (
+            ready.replace("canNext(2, 2)", "canNext(0, 2)"),
+            "INVALID_REPRODUCTION",
+        ),
+        (format!("{ready}\n## その他\nなし"), "INVALID_FORMAT"),
+        (format!("```\n{ready}\n```"), "INVALID_FORMAT"),
+        (
+            format!("{}\n## 依存関係\n#123", issue_body()),
+            "DECLARED_DEPENDENCY",
+        ),
+    ] {
+        let result = diagnosis(&body);
+        assert_eq!(result["decision"], "BLOCKED");
+        assert_eq!(result["reasons"], json!([reason]));
+    }
+    for invalid in [
+        "(2, 1) -> false",
+        "(1, 22) -> true",
+        "(1, 1) -> 0",
+        "(1, 2) -> true && run()",
+    ] {
+        let result = diagnosis(&format!("{}\n- {invalid}", issue_body()));
+        assert_eq!(result["decision"], "BLOCKED");
+        assert_eq!(result["reasons"], json!(["INVALID_EXAMPLE"]));
+    }
+}
+
+#[test]
+fn a86_conflicts_and_unapproved_actions_require_a_human_decision() {
+    for (suffix, reason) in [
+        ("## 未決事項\n#123", "UNRESOLVED_DECISION"),
+        (
+            "## 必要な権限\n本番環境への書き込み",
+            "ADDITIONAL_PERMISSION",
+        ),
+        ("## 対象\nsrc/pager.ts#canNext", "DUPLICATE_SECTION"),
+        ("- (1, 1) -> true", "EXPECTATION_MISMATCH"),
+    ] {
+        let result = diagnosis(&format!("{}\n{suffix}", issue_body()));
+        assert_eq!(
+            result,
+            json!({"decision":"ESCALATE","reasons":[reason],"missing":[]})
+        );
+    }
+    for cases in [
+        "- (2, 2) -> false\n- (2, 2) -> true",
+        "- (2, 2) -> true\n- (2, 2) -> false",
+    ] {
+        let (spec, _) = issue_body().split_once("- (2, 2)").unwrap();
+        assert_eq!(
+            diagnosis(&format!("{spec}{cases}")),
+            json!({
+                "decision":"ESCALATE", "reasons":["CONFLICTING_EXAMPLES","EXPECTATION_MISMATCH"], "missing":[]
+            })
+        );
+    }
+}
+
+#[test]
+fn a85_an_incomplete_issue_waits_without_reservation_until_its_body_is_ready() -> Result<()> {
+    let dir = issue_lab()?;
+    assert_eq!(status(dir.path())?["issueStates"]["23"]["state"], "UNREAD");
+    let blocked = issue_round(&dir, 0, |target, _| {
+        issue_with_body(target, FREE_TEXT, INITIAL)
+    })?;
+    assert_eq!(blocked["issueStates"]["23"]["state"], "WAITING_FOR_UPDATE");
+    assert_eq!(blocked["issueStates"]["23"]["nextCheckAt"], START + 60);
+    assert_eq!(blocked["decision"], "IDLE");
+    assert_eq!(blocked["excluded"]["list"], "DEFER");
+    let issue = &blocked["issues"]["list"];
+    assert_eq!(issue["bodyDigest"], hash(&json!(FREE_TEXT)));
+    assert_eq!(issue["readiness"]["decision"], "BLOCKED");
+    assert_eq!(issue["readiness"]["missing"].as_array().unwrap().len(), 4);
+    assert_eq!(blocked["orders"], json!([]));
+    assert_eq!(blocked["reserved"], 0);
+    assert_eq!(blocked["spent"], 0);
+    assert!(!blocked.to_string().contains(FREE_TEXT));
+    let scan = Store::open(dir.path())?.scan(None)?;
+    assert!(!scan.to_string().contains(FREE_TEXT));
+    assert_eq!(scan["proposals"][0]["detail"]["reason"], "ISSUE_BLOCKED");
+
+    assert_eq!(blocked["next"], START + 60);
+    let conflict = issue_round(&dir, 60, open_issue)?;
+    assert_eq!(conflict["reason"], "GITHUB_ISSUE_CONFLICT");
+    assert_eq!(conflict["reserved"], 0);
+    let ready = issue_round(&dir, 61, edited_issue)?;
+    assert_eq!(ready["issues"]["list"]["readiness"]["decision"], "READY");
+    assert_eq!(ready["decision"], "OBSERVED");
+    assert_eq!(ready["count"], 1);
+    Ok(())
+}
+
+#[test]
+fn a86_resolving_a_dependency_allows_selection_without_an_issue_edit() -> Result<()> {
+    let dir = issue_lab()?;
+    let blocked = issue_round(&dir, 0, |target, deadline| {
+        let mut issue = open_issue(target, deadline)?;
+        issue.snapshot.blocked_by = 1;
+        Ok(issue)
+    })?;
+    let before = &blocked["issues"]["list"];
+    assert_eq!(
+        blocked["issueStates"]["23"]["state"],
+        "WAITING_FOR_DEPENDENCIES"
+    );
+    assert_eq!(before["blockedBy"], 1);
+    assert_eq!(before["readiness"]["decision"], "BLOCKED");
+    assert_eq!(blocked["excluded"]["list"], "DEFER");
+    assert_eq!(blocked["reserved"], 0);
+    assert_eq!(blocked["issueWaits"]["list"]["delaySeconds"], 60);
+    let ready = issue_round(&dir, 60, open_issue)?;
+    let after = &ready["issues"]["list"];
+    assert_eq!(after["updatedAt"], before["updatedAt"]);
+    assert_eq!(after["bodyDigest"], before["bodyDigest"]);
+    assert_eq!(after["blockedBy"], 0);
+    assert_eq!(after["readiness"]["decision"], "READY");
+    assert_eq!(ready["issueWaits"], json!({}));
+    assert_eq!(ready["issueReads"], json!(["list"]));
+    assert_eq!(ready["decision"], "OBSERVED");
+    Ok(())
+}
+
+#[test]
+fn a86_an_issue_outside_the_delegated_file_leaves_other_work_eligible() -> Result<()> {
+    let dir = lab(issue_config()?)?;
+    let state = issue_round(&dir, 0, different_target_issue)?;
+    assert_eq!(state["issues"]["list"]["readiness"]["decision"], "ESCALATE");
+    assert_eq!(state["excluded"]["list"], "ESCALATE");
+    let scan = Store::open(dir.path())?.scan(None)?;
+    assert_eq!(scan["proposals"][0]["detail"]["reason"], "ISSUE_ESCALATED");
+    assert_eq!(state["decision"], "OBSERVED");
+    assert_eq!(state["count"], 1);
+    assert_eq!(state["orders"][0]["id"], "search");
+    Ok(())
+}
+
+mod publishing {
+    use super::*;
+    use crate::discovery::publication::Post;
+    use std::cell::RefCell;
+
+    thread_local! {
+        static POSTS: RefCell<Vec<Value>> = const { RefCell::new(Vec::new()) };
+        static REVOKER: RefCell<Option<Store>> = const { RefCell::new(None) };
+    }
+
+    const PUBLISHER: Publisher = Publisher {
+        find: |_, _, _| Ok(None),
+        send: |post, _| {
+            let (target, mut value) = match post {
+                Post::Create {
+                    target,
+                    title,
+                    body,
+                } => (target, json!({"title":title,"body":body})),
+                Post::Comment {
+                    target,
+                    number,
+                    node_id,
+                    body,
+                } => (
+                    target,
+                    json!({"number":number,"nodeId":node_id,"body":body}),
+                ),
+            };
+            value["repository"] = json!(target.name);
+            value["repositoryId"] = json!(target.node_id);
+            POSTS.with_borrow_mut(|posts| posts.push(value));
+            Ok(23)
+        },
+    };
+
+    fn write_lab(mode: &str) -> Result<TempDir> {
+        POSTS.with_borrow_mut(Vec::clear);
+        let mut profile = issue_config()?["profiles"][0].take();
+        profile["github_write"] = json!(mode);
+        if mode == "create_and_comment" {
+            profile.as_object_mut().unwrap().remove("issue");
+            profile["report_repository"] = json!("example/product");
+        }
+        lab(json!({"repository":"example/product","profiles":[profile]}))
+    }
+
+    fn round(dir: &TempDir, offset: u64, read: IssueReader, publisher: Publisher) -> Result<Value> {
+        cycle_with_publisher(
+            dir.path(),
+            Clock::Fixed(START + offset),
+            false,
+            read,
+            publisher,
+            Origin::Fixture(repository_id),
+        )
+    }
+
+    fn blocked(target: &IssueRef, _: u64) -> Result<FetchedIssue> {
+        fetched_issue(target, FREE_TEXT, UPDATED)
+    }
+
+    fn assert_notification(action: &str) {
+        POSTS.with_borrow(|posts| {
+            assert_eq!(posts.len(), 1, "{posts:?}");
+            assert_eq!(posts[0]["repository"], "example/product");
+            assert_eq!(posts[0]["repositoryId"], "R_PRODUCT");
+            assert_eq!(posts[0]["number"], 23);
+            assert_eq!(posts[0]["nodeId"], "I_23");
+            let message = posts[0]["body"].as_str().unwrap();
+            for text in ["BLOCKED", "目的", "対象", "再現手順", "受入条件", action] {
+                assert!(message.contains(text), "{message}");
+            }
+            assert!(!message.contains(FREE_TEXT));
+        });
+    }
+
+    #[test]
+    fn a88_a_comment_cannot_trigger_another_comment_on_the_same_blocker() -> Result<()> {
+        let dir = write_lab("comment")?;
+        let before = round(&dir, 0, blocked, PUBLISHER)?;
+        assert_eq!(before["count"], 0);
+        assert!(
+            before["guidance"]["list"]
+                .as_str()
+                .unwrap()
+                .contains("次の確認時刻")
+        );
+        assert_notification("次の確認時刻");
+        let after = round(
+            &dir,
+            60,
+            |target, _| fetched_issue(target, FREE_TEXT, "2026-01-03T00:00:00Z"),
+            PUBLISHER,
+        )?;
+        assert_eq!(after["issues"]["list"]["updatedAt"], "2026-01-03T00:00:00Z");
+        assert_eq!(after["issueWaits"]["list"]["delaySeconds"], 120);
+        assert_eq!(after["reserved"], 0);
+        assert_notification("次の確認時刻");
+        Ok(())
+    }
+
+    #[test]
+    fn a88_a92_comments_go_to_the_application_owning_the_issue() -> Result<()> {
+        POSTS.with_borrow_mut(Vec::clear);
+        let mut profile = issue_config()?["profiles"][0].take();
+        profile["github_write"] = json!("comment");
+        profile["report_repository"] = profile["issue"]["repository"].clone();
+        let dir = lab(json!({"repository":"example/product","profiles":[profile]}))?;
+        let report = round(&dir, 0, blocked, PUBLISHER)?;
+        assert_eq!(report["github"][0]["repository"], "example/product");
+        assert_notification("次の確認時刻");
+        Ok(())
+    }
+
+    #[test]
+    fn a88_an_unavailable_issue_and_a_failed_notification_are_distinct() -> Result<()> {
+        let dir = write_lab("comment")?;
+        let unavailable = round(&dir, 0, unavailable_issue, PUBLISHER)?;
+        assert_eq!(unavailable["reason"], "GITHUB_ISSUE_UNAVAILABLE");
+        assert_eq!(unavailable["guidance"], json!({}));
+        let missing_token = Publisher {
+            find: |_, _, _| bail!("GITHUB_WRITE_TOKEN_REQUIRED"),
+            ..PUBLISHER
+        };
+        let held = round(&dir, 1, blocked, missing_token)?;
+        assert_eq!(held["reason"], "GITHUB_PUBLICATION_HELD");
+        assert_eq!(
+            held["last"]["github"]["error"],
+            "GITHUB_WRITE_TOKEN_REQUIRED"
+        );
+        assert!(
+            held["guidance"]["list"]
+                .as_str()
+                .unwrap()
+                .contains("受入条件")
+        );
+        assert_eq!(held["github"], json!([]));
+        POSTS.with_borrow(|posts| assert!(posts.is_empty()));
+        let retry = round(&dir, 61, blocked, PUBLISHER)?;
+        assert_eq!(retry["github"][0]["status"], "CONFIRMED");
+        assert_notification("次の確認時刻");
+        Ok(())
+    }
+
+    #[test]
+    fn a101_repository_changes_during_feedback_still_block_other_reservations() -> Result<()> {
+        use std::cell::Cell;
+        thread_local! {
+            static CHECKS: Cell<u32> = const {Cell::new(0)};
+        }
+        let mut config = issue_config()?;
+        config["profiles"][0]["github_write"] = json!("comment");
+        let dir = lab(config)?;
+        let result = cycle_with_publisher(
+            dir.path(),
+            Clock::Fixed(START),
+            false,
+            blocked,
+            PUBLISHER,
+            Origin::Fixture(|name, at| {
+                CHECKS.with(|checks| {
+                    let n = checks.get();
+                    checks.set(n + 1);
+                    if n == 1 {
+                        bail!("GITHUB_BASE_CHANGED");
+                    }
+                    repository_id(name, at)
+                })
+            }),
+        )?;
+        assert_eq!(result["reason"], "GITHUB_BASE_CHANGED");
+        assert_eq!(result["decision"], "SUSPENDED");
+        assert_eq!(result["count"], 0);
+        assert_eq!(result["reserved"], 0);
+        assert_eq!(result["github"], json!([]));
+        Ok(())
+    }
+
+    #[test]
+    fn a101_failed_feedback_does_not_prevent_another_issue_from_running() -> Result<()> {
+        POSTS.with_borrow_mut(Vec::clear);
+        let mut config = issue_config()?;
+        config["profiles"][0]["github_write"] = json!("comment");
+        config["profiles"][1]["issue"] = json!({"number":24});
+        let dir = lab(config)?;
+        let missing_token = Publisher {
+            find: |post, _, _| {
+                assert!(matches!(post, Post::Comment { number: 23, .. }));
+                POSTS.with_borrow_mut(|posts| posts.push(json!("comment lookup")));
+                bail!("GITHUB_WRITE_TOKEN_REQUIRED")
+            },
+            send: |_, _| panic!("cannot publish without credentials"),
+        };
+        let done = round(
+            &dir,
+            0,
+            |target, deadline| match target.number {
+                23 => {
+                    POSTS.with_borrow_mut(|posts| posts.push(json!("read list")));
+                    blocked(target, deadline)
+                }
+                24 => ready_search_issue(target, deadline),
+                _ => panic!("unexpected issue"),
+            },
+            missing_token,
+        )?;
+        POSTS.with_borrow(|posts| {
+            assert_eq!(*posts, [json!("read list"), json!("comment lookup")]);
+        });
+        assert_eq!(done["excluded"]["list"], "DEFER");
+        assert_eq!(done["decision"], "OBSERVED");
+        assert_eq!(done["count"], 1);
+        assert_eq!(done["orders"][0]["id"], "search");
+        assert_eq!(done["reserved"], 15);
+        assert_eq!(done["github"], json!([]));
+        assert_eq!(
+            done["last"]["github"]["error"],
+            "GITHUB_WRITE_TOKEN_REQUIRED"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a107_resume_preserves_feedback_and_the_original_retry_deadline() -> Result<()> {
+        for mode in ["held", "confirmed", "legacy", "recheck"] {
+            let dir = write_lab("comment")?;
+            let db = Store::open(dir.path())?;
+            db.0.execute_batch(
+                "CREATE TRIGGER interrupt_finish AFTER UPDATE OF next ON scope
+                 BEGIN SELECT RAISE(ABORT, 'FINISH_INTERRUPTED'); END;",
+            )?;
+            let publisher = if mode == "confirmed" {
+                PUBLISHER
+            } else {
+                Publisher {
+                    find: |_, _, _| bail!("GITHUB_WRITE_TOKEN_REQUIRED"),
+                    ..PUBLISHER
+                }
+            };
+            let error = round(&dir, 0, blocked, publisher).unwrap_err();
+            assert_eq!(error.to_string(), "FINISH_INTERRUPTED");
+            db.0.execute_batch("DROP TRIGGER interrupt_finish")?;
+            if mode == "legacy" {
+                db.0.execute("UPDATE slots SET report=NULL", [])?;
+            }
+            drop(db);
+            let origin = if mode == "recheck" {
+                Origin::Fixture(|_, _| bail!("GITHUB_REPOSITORY_UNAVAILABLE"))
+            } else {
+                Origin::Fixture(repository_id)
+            };
+            let resumed = cycle_with_publisher(
+                dir.path(),
+                Clock::Fixed(START + 1),
+                false,
+                |_, _| panic!("duplicate read"),
+                Publisher {
+                    find: |_, _, _| panic!("duplicate lookup"),
+                    send: |_, _| panic!("duplicate send"),
+                },
+                origin,
+            )?;
+            if mode == "recheck" {
+                assert_eq!(
+                    resumed["last"]["recheckError"],
+                    "GITHUB_REPOSITORY_UNAVAILABLE"
+                );
+            }
+            match mode {
+                "confirmed" => {
+                    assert_eq!(resumed["decision"], "IDLE");
+                    assert_eq!(resumed["last"]["github"]["status"], "CONFIRMED");
+                }
+                "legacy" => assert_eq!(resumed["reason"], "SCAN_REASON_UNAVAILABLE"),
+                _ => {
+                    assert_eq!(resumed["decision"], "HELD");
+                    assert_eq!(resumed["reason"], "GITHUB_PUBLICATION_HELD");
+                    assert_eq!(
+                        resumed["last"]["github"],
+                        json!({"profile":"list","error":"GITHUB_WRITE_TOKEN_REQUIRED"})
+                    );
+                }
+            }
+            assert_eq!(resumed["next"], START + 60);
+            assert_eq!(resumed["issueStates"]["23"]["nextCheckAt"], START + 60);
+            assert_eq!(resumed["reserved"], 0);
+            POSTS.with_borrow(|posts| assert_eq!(posts.len(), usize::from(mode == "confirmed")));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a107_resume_preserves_feedback_for_another_issue_without_reserving_twice() -> Result<()> {
+        let mut config = issue_config()?;
+        config["profiles"][0]["github_write"] = json!("comment");
+        config["profiles"][1]["issue"] = json!({"number":24});
+        let dir = lab(config)?;
+        let db = Store::open(dir.path())?;
+        db.0.execute_batch(
+            "CREATE TRIGGER interrupt_finish BEFORE UPDATE OF finished ON slots
+             BEGIN SELECT RAISE(ABORT, 'FINISH_INTERRUPTED'); END;",
+        )?;
+        let error = round(
+            &dir,
+            0,
+            |target, at| match target.number {
+                23 => blocked(target, at),
+                _ => ready_search_issue(target, at),
+            },
+            Publisher {
+                find: |_, _, _| bail!("GITHUB_WRITE_TOKEN_REQUIRED"),
+                send: |_, _| panic!("missing credentials"),
+            },
+        )
+        .unwrap_err();
+        assert_eq!(error.to_string(), "FINISH_INTERRUPTED");
+        db.0.execute_batch("DROP TRIGGER interrupt_finish")?;
+        let resumed = round(
+            &dir,
+            1,
+            ready_search_issue,
+            Publisher {
+                find: |_, _, _| panic!("duplicate lookup"),
+                send: |_, _| panic!("duplicate send"),
+            },
+        )?;
+        assert_eq!(resumed["decision"], "OBSERVED");
+        assert_eq!(resumed["issueStates"]["24"]["state"], "COMPLETED");
+        assert_eq!(resumed["issueStates"]["23"]["nextCheckAt"], START + 60);
+        assert_eq!(
+            resumed["last"]["github"]["error"],
+            "GITHUB_WRITE_TOKEN_REQUIRED"
+        );
+        assert_eq!(db.usage()?, (1, 15, 5));
+        Ok(())
+    }
+
+    #[test]
+    fn a88_recheck_skips_a_comment_when_the_issuer_already_fixed_the_body() -> Result<()> {
+        let dir = write_lab("comment")?;
+        let edit = Publisher {
+            find: |_, _, _| {
+                POSTS.with_borrow_mut(|posts| posts.push(json!("checked")));
+                Ok(None)
+            },
+            ..PUBLISHER
+        };
+        let held = round(
+            &dir,
+            0,
+            |target, _| {
+                if POSTS.with_borrow(|posts| posts.is_empty()) {
+                    fetched_issue(target, FREE_TEXT, INITIAL)
+                } else {
+                    fetched_issue(target, issue_body(), UPDATED)
+                }
+            },
+            edit,
+        )?;
+        assert_eq!(held["last"]["github"]["error"], "GITHUB_POST_STALE");
+        assert_eq!(held["github"], json!([]));
+        POSTS.with_borrow(|posts| assert_eq!(*posts, [json!("checked")]));
+        Ok(())
+    }
+
+    #[test]
+    fn a89_no_issue_is_created_when_the_goal_is_met() -> Result<()> {
+        let dir = write_lab("create_and_comment")?;
+        let path = dir.path().join("monitor.json");
+        let mut feed = read_json(&path)?;
+        feed["records"][0]["failures"] = json!(0);
+        fs::write(path, serde_json::to_vec(&feed)?)?;
+        let idle = round(&dir, 0, unavailable_issue, PUBLISHER)?;
+        assert_eq!(idle["decision"], "IDLE");
+        assert_eq!(idle["count"], 0);
+        POSTS.with_borrow(|posts| assert!(posts.is_empty()));
+        Ok(())
+    }
+
+    #[test]
+    fn a89_creation_waits_for_the_remote_issue_before_reserving_work() -> Result<()> {
+        let dir = write_lab("create_and_comment")?;
+        let created = round(&dir, 0, unavailable_issue, PUBLISHER)?;
+        assert_eq!(created["orders"], json!([]));
+        assert_eq!(created["reserved"], 0);
+        POSTS.with_borrow(|posts| {
+            assert_eq!(posts.len(), 1);
+            assert!(!posts[0]["title"].as_str().unwrap().is_empty());
+            let body = posts[0]["body"].as_str().unwrap();
+            assert_eq!(diagnosis(body)["decision"], "READY", "{body}");
+        });
+        let next = round(&dir, 1, blocked, PUBLISHER)?;
+        assert_eq!(next["issues"]["list"]["number"], 23);
+        assert_eq!(next["issues"]["list"]["readiness"]["decision"], "BLOCKED");
+        assert_eq!(next["orders"], json!([]));
+        assert_eq!(next["reserved"], 0);
+        POSTS.with_borrow(|posts| {
+            assert_eq!(posts.len(), 2);
+            assert_eq!(posts[1]["number"], 23);
+        });
+        Ok(())
+    }
+
+    #[test]
+    fn a90_lost_create_reply_is_reconciled_without_a_second_post() -> Result<()> {
+        let dir = write_lab("create_and_comment")?;
+        let lost_reply = Publisher {
+            send: |post, deadline| {
+                (PUBLISHER.send)(post, deadline)?;
+                bail!("LOST_REPLY")
+            },
+            ..PUBLISHER
+        };
+        round(&dir, 0, unavailable_issue, lost_reply)?;
+        round(&dir, 1, unavailable_issue, PUBLISHER)?;
+        POSTS.with_borrow(|posts| assert_eq!(posts.len(), 1));
+        assert_eq!(status(dir.path())?["reserved"], 0);
+        let recovered = Publisher {
+            find: |post, marker, _| {
+                let Post::Create { body, .. } = post else {
+                    panic!("expected issue lookup");
+                };
+                assert!(!marker.is_empty() && body.contains(marker));
+                POSTS.with_borrow(|posts| assert_eq!(posts[0]["body"], *body));
+                Ok(Some(23))
+            },
+            ..PUBLISHER
+        };
+        let found = round(&dir, 2, open_issue, recovered)?;
+        assert_eq!(found["count"], 0);
+        let next = round(&dir, 3, open_issue, recovered)?;
+        assert_eq!(next["issues"]["list"]["number"], 23);
+        assert_eq!(next["count"], 1);
+        POSTS.with_borrow(|posts| assert_eq!(posts.len(), 1));
+        Ok(())
+    }
+
+    #[test]
+    fn a91_lost_readiness_during_ci_notifies_once_and_stays_suspended() -> Result<()> {
+        let dir = write_lab("comment")?;
+        simulate(&dir, json!({"ci_delay":5}))?;
+        let waiting = round(&dir, 0, open_issue, PUBLISHER)?;
+        assert_eq!(waiting["decision"], "WAIT");
+        assert_eq!(
+            first(&waiting)["mockSends"],
+            json!(["createRef", "createPR"])
+        );
+        POSTS.with_borrow(|posts| assert!(posts.is_empty()));
+        for offset in [5, 6] {
+            let stopped = round(&dir, offset, blocked, PUBLISHER)?;
+            assert_eq!(stopped["decision"], "SUSPENDED");
+            assert_eq!(stopped["reason"], "ISSUE_BLOCKED");
+            assert!(
+                stopped["guidance"]["list"]
+                    .as_str()
+                    .unwrap()
+                    .contains("新しい委任")
+            );
+            assert_eq!(stopped["orders"], waiting["orders"]);
+            assert_notification("新しい委任");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a105_revocation_while_waiting_for_the_write_lock_prevents_publication() -> Result<()> {
+        for (mode, suspended) in [
+            ("create_and_comment", false),
+            ("comment", false),
+            ("comment", true),
+        ] {
+            let dir = write_lab(mode)?;
+            if suspended {
+                simulate(&dir, json!({"ci_delay":5}))?;
+                round(&dir, 0, open_issue, PUBLISHER)?;
+                let deferred = Publisher {
+                    find: |_, _, _| bail!("GITHUB_WRITE_TOKEN_REQUIRED"),
+                    ..PUBLISHER
+                };
+                let stopped = round(&dir, 5, blocked, deferred)?;
+                assert_eq!(stopped["reason"], "ISSUE_BLOCKED");
+                assert_eq!(stopped["github"], json!([]));
+            }
+            let db = Store::open(dir.path())?;
+            let sealed = db.sealed()?;
+            let grant: Grant = serde_json::from_value(sealed["data"].clone())?;
+            let (slot, deadline) = db.start(START + 6, &grant.settings)?;
+            let host = Host {
+                dir: dir.path(),
+                db,
+                grant,
+                authority: hash(&sealed),
+                clock: Clock::Fixed(START + 6),
+                origin: Origin::Fixture(repository_id),
+                deadline,
+                slot,
+                read_issue: blocked,
+                publisher: PUBLISHER,
+            };
+            let other = Store::open(dir.path())?;
+            other.0.execute_batch("BEGIN IMMEDIATE")?;
+            other.stop(START + 6, "REVOKED")?;
+            REVOKER.with_borrow_mut(|pending| *pending = Some(other));
+            host.db.0.busy_handler(Some(|_| {
+                REVOKER.with_borrow_mut(|pending| {
+                    pending
+                        .take()
+                        .is_some_and(|db| db.0.execute_batch("COMMIT").is_ok())
+                })
+            }))?;
+            if suspended {
+                let mut report = json!({});
+                host.notify_suspension(&mut report);
+                assert_eq!(report["github"]["error"], "PUBLICATION_STOPPED");
+            } else {
+                assert_eq!(host.process(false).unwrap_err().to_string(), "REVOKED");
+            }
+            assert!(host.db.0.query_row(
+                "SELECT EXISTS(SELECT 1 FROM stops WHERE reason='REVOKED')",
+                [],
+                |r| r.get::<_, bool>(0)
+            )?);
+            assert_eq!(host.db.publications()?, json!([]));
+            POSTS.with_borrow(|posts| assert!(posts.is_empty()));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a105_revocation_after_a_committed_claim_cannot_reissue_it() -> Result<()> {
+        let dir = write_lab("comment")?;
+        let other = Store::open(dir.path())?;
+        REVOKER.with_borrow_mut(|pending| *pending = Some(other));
+        let lost_reply = Publisher {
+            send: |post, deadline| {
+                let db = REVOKER.with_borrow_mut(|pending| pending.take().unwrap());
+                assert_eq!(db.publications()?[0]["status"], "UNKNOWN");
+                db.stop(START, "REVOKED")?;
+                (PUBLISHER.send)(post, deadline)?;
+                bail!("LOST_REPLY")
+            },
+            ..PUBLISHER
+        };
+        let first = round(&dir, 0, blocked, lost_reply)?;
+        assert_eq!(first["reason"], "REVOKED");
+        assert_eq!(first["github"][0]["status"], "UNKNOWN");
+        let restart = round(&dir, 60, blocked, PUBLISHER)?;
+        assert_eq!(restart["github"], first["github"]);
+        POSTS.with_borrow(|posts| assert_eq!(posts.len(), 1));
+        Ok(())
+    }
+
+    #[test]
+    fn a92_publication_requires_an_unambiguous_destination_and_permission() -> Result<()> {
+        for (profile, fields, reason) in [
+            (
+                1,
+                json!({"github_write":"create_and_comment","report_repository":"../app"}),
+                "DEVELOPMENT_REPOSITORY_MISMATCH",
+            ),
+            (
+                1,
+                json!({"github_write":"create_and_comment","report_repository":"example/search"}),
+                "DEVELOPMENT_REPOSITORY_MISMATCH",
+            ),
+            (
+                1,
+                json!({"github_write":"comment"}),
+                "INVALID_GITHUB_WRITE_SCOPE",
+            ),
+            (
+                1,
+                json!({"report_repository":"example/product"}),
+                "INVALID_GITHUB_WRITE_SCOPE",
+            ),
+            (
+                0,
+                json!({"github_write":"comment","report_repository":"example/search"}),
+                "DEVELOPMENT_REPOSITORY_MISMATCH",
+            ),
+            (
+                0,
+                json!({"github_write":"create_and_comment"}),
+                "INVALID_GITHUB_WRITE_SCOPE",
+            ),
+        ] {
+            let mut config = issue_config()?;
+            for (key, value) in fields.as_object().unwrap() {
+                config["profiles"][profile][key] = value.clone();
+            }
+            assert_eq!(lab(config).unwrap_err().to_string(), reason, "{fields}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a92_destination_resolution_must_complete_before_issuing_a_grant() -> Result<()> {
+        let mut config = issue_config()?;
+        config["profiles"][0]["github_write"] = json!("comment");
+        let settings: Settings = serde_json::from_value(config)?;
+        let dir = tempdir()?;
+        let error = setup(
+            dir.path(),
+            settings.clone(),
+            Clock::Fixed(START),
+            Origin::Fixture(|_, _| bail!("GITHUB_TOKEN_REQUIRED")),
+        )
+        .unwrap_err();
+        assert_eq!(error.to_string(), "GITHUB_TOKEN_REQUIRED");
+        assert!(!dir.path().join("delegation.json").exists());
+        assert!(!dir.path().join("factory.db").exists());
+        setup(
+            dir.path(),
+            settings.clone(),
+            Clock::Fixed(START),
+            Origin::Fixture(repository_id),
+        )?;
+        let grant = read_json(&dir.path().join("delegation.json"))?;
+        assert_eq!(grant["data"]["repository_id"], "R_PRODUCT");
+        setup(
+            dir.path(),
+            settings,
+            Clock::Fixed(START),
+            Origin::Fixture(|_, _| panic!("must not rebind an existing grant")),
+        )?;
+        Ok(())
+    }
+
+    #[test]
+    fn a93_identical_issue_numbers_belong_to_distinct_applications() -> Result<()> {
+        POSTS.with_borrow_mut(Vec::clear);
+        for (index, rule, repo, id, node) in [
+            (0, "list", "example/product", "R_PRODUCT", "I_23"),
+            (1, "search", "example/search", "R_SEARCH", "I_SEARCH_23"),
+        ] {
+            let mut profile = issue_config()?["profiles"][index].take();
+            profile.as_object_mut().unwrap().remove("issue");
+            profile["github_write"] = json!("create_and_comment");
+            let dir = lab(json!({"repository":repo, "profiles":[profile]}))?;
+            for offset in [0, 1, 61] {
+                let state = round(&dir, offset, blocked, PUBLISHER)?;
+                assert_eq!(state["count"], 0);
+            }
+            let state = status(dir.path())?;
+            assert_eq!(state["development"]["repository"], repo);
+            assert_eq!(state["development"]["repositoryId"], id);
+            let receipts = state["github"].as_array().unwrap();
+            assert_eq!(receipts.len(), 2);
+            assert_eq!(state["issues"][rule]["repository"], repo);
+            assert_eq!(state["issues"][rule]["number"], 23);
+            for kind in ["CREATE", "COMMENT"] {
+                assert!(
+                    receipts.iter().any(|r| {
+                        r["profile"] == rule
+                            && r["repository"] == repo
+                            && r["repositoryId"] == id
+                            && r["kind"] == kind
+                            && r["status"] == "CONFIRMED"
+                    }),
+                    "{receipts:?}"
+                );
+            }
+            POSTS.with_borrow(|posts| {
+                let mut sent = posts.iter().filter(|post| post["repository"] == repo);
+                let created = sent.next().unwrap();
+                assert_eq!(created["repositoryId"], id);
+                assert!(created["title"].is_string());
+                let comment = sent.next().unwrap();
+                assert_eq!(comment["repositoryId"], id);
+                assert_eq!(comment["number"], 23);
+                assert_eq!(comment["nodeId"], node);
+                assert!(sent.next().is_none());
+            });
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a94_a_reused_repository_name_cannot_redirect_a_comment() -> Result<()> {
+        let dir = write_lab("comment")?;
+        let held = round(
+            &dir,
+            0,
+            |target, deadline| {
+                let mut issue = blocked(target, deadline)?;
+                issue.snapshot.repository_id = "R_REPLACEMENT".into();
+                Ok(issue)
+            },
+            PUBLISHER,
+        )?;
+        assert_eq!(held["decision"], "HELD");
+        assert_eq!(held["reason"], "GITHUB_REPOSITORY_CHANGED");
+        assert_eq!(held["orders"], json!([]));
+        assert_eq!(held["github"], json!([]));
+        POSTS.with_borrow(|posts| assert!(posts.is_empty()));
+        Ok(())
+    }
 }
 
 #[test]
@@ -136,6 +1266,39 @@ fn a41_a50_lost_reply_followed_by_revocation_allows_only_readback_and_observatio
 }
 
 #[test]
+fn a50_a53_reconciliation_preserves_transient_stops_and_confirms_the_sent_merge() -> Result<()> {
+    for (manual, reason) in [
+        (true, "QUALIFICATION_FAILED"),
+        (true, "CONFIRMED_MISS"),
+        (false, "CONFIRMED_MISS"),
+    ] {
+        let dir = lab(json!({}))?;
+        simulate(&dir, json!({"lose_reply":"merge"}))?;
+        let pending = step(&dir, 0)?;
+        assert_eq!(first(&pending)["phase"], "UNKNOWN");
+        let signal = if reason == "QUALIFICATION_FAILED" {
+            json!({"failed_qualification":true})
+        } else {
+            json!({"late_miss":pending["orders"][0]["key"]})
+        };
+        simulate(&dir, signal)?;
+        let confirmed = cycle(dir.path(), Clock::Fixed(START + 1), manual)?;
+        assert_eq!(confirmed["decision"], "SUSPENDED", "{manual} {reason}");
+        assert_eq!(confirmed["reason"], reason);
+        assert_eq!(first(&confirmed)["outcome"], "OBSERVED");
+        assert_eq!(first(&confirmed)["mockSends"], first(&pending)["mockSends"]);
+
+        simulate(&dir, json!({}))?;
+        let restarted = step(&dir, 2)?;
+        assert_eq!(restarted["reason"], reason);
+        assert_eq!(restarted["orders"], confirmed["orders"]);
+        assert_eq!(restarted["reserved"], pending["reserved"]);
+        assert_eq!(restarted["spent"], pending["spent"]);
+    }
+    Ok(())
+}
+
+#[test]
 fn a50_unconfirmed_merge_cannot_be_resent_or_overtaken() -> Result<()> {
     let dir = lab(json!({"interval_seconds":1}))?;
     simulate(&dir, json!({"lose_reply":"merge"}))?;
@@ -170,7 +1333,9 @@ fn a50_unconfirmed_merge_cannot_be_resent_or_overtaken() -> Result<()> {
         4
     );
     db.execute("UPDATE sends SET result=? WHERE kind='merge'", [result])?;
+    simulate(&dir, json!({"late_miss":"101/other-job"}))?;
     let confirmed = cycle(dir.path(), Clock::Fixed(START + 122), true)?;
+    assert_eq!(confirmed["decision"], "OBSERVED");
     assert_eq!(first(&confirmed)["outcome"], "OBSERVED");
     assert_eq!(first(&confirmed)["mockSends"], first(&state)["mockSends"]);
     assert_eq!(
@@ -247,10 +1412,13 @@ fn a47_crash_between_job_observation_and_scheduler_commit_is_recoverable() -> Re
         grant,
         authority: hash(&sealed),
         clock: Clock::Fixed(START),
+        origin: Origin::Github,
         deadline,
         slot,
+        read_issue: IssueRef::fetch,
+        publisher: Publisher::github(),
     };
-    let original = host.process()?;
+    let original = host.process(false)?;
     assert_eq!(original["decision"], "OBSERVED");
     let snapshot = original["settlement"]["job"].clone();
     host.db.0.execute_batch("CREATE TRIGGER reject_finish BEFORE UPDATE OF finished ON slots BEGIN SELECT RAISE(ABORT,'HALT'); END;")?;
@@ -352,5 +1520,435 @@ fn inventory_and_search_share_the_same_history_and_keep_their_own_criteria() -> 
             "src/stock.ts"
         )?
     );
+    Ok(())
+}
+
+#[test]
+fn a95_one_repository_is_bound_before_reading_any_issue() -> Result<()> {
+    let mut config = issue_config()?;
+    config["profiles"][0]["issue"] = json!({"number":23});
+    let dir = lab(config.clone())?;
+    let status = status(dir.path())?;
+    let target = &status["development"];
+    assert_eq!(target["repository"], "example/product");
+    assert_eq!(target["repo"], 101);
+    assert_eq!(target["repositoryId"], "R_PRODUCT");
+    assert_eq!(target["base"], Repository::open(dir.path(), false)?.tip()?);
+    config["repository"] = json!("example/search");
+    let rejected = setup(
+        dir.path(),
+        serde_json::from_value(config)?,
+        Clock::Fixed(START),
+        Origin::Fixture(|_, _| panic!("an existing instance cannot change its source")),
+    )
+    .unwrap_err();
+    assert_eq!(rejected.to_string(), "EXISTING_DELEGATION");
+    let held = issue_round(&dir, 0, |reference, deadline| {
+        let mut value = open_issue(reference, deadline)?;
+        value.snapshot.repository_id = "R_SEARCH".into();
+        Ok(value)
+    })?;
+    assert_eq!(held["reason"], "GITHUB_REPOSITORY_CHANGED");
+    assert_eq!(held["count"], 0);
+    assert_eq!(held["github"], json!([]));
+    Ok(())
+}
+
+#[test]
+fn a96_replacing_either_repository_id_or_moving_main_invalidates_the_base() -> Result<()> {
+    let dir = issue_lab()?;
+    let grant: Grant = serde_json::from_value(Store::open(dir.path())?.sealed()?["data"].clone())?;
+    let original = DevelopmentRepo {
+        node_id: "R_PRODUCT".into(),
+        database_id: 101,
+        head: grant.base.clone(),
+    };
+    grant.check_repository(&original)?;
+    for replacement in [
+        DevelopmentRepo {
+            node_id: "R_SEARCH".into(),
+            ..original.clone()
+        },
+        DevelopmentRepo {
+            database_id: 102,
+            ..original.clone()
+        },
+    ] {
+        assert_eq!(
+            grant
+                .check_repository(&replacement)
+                .unwrap_err()
+                .to_string(),
+            "GITHUB_REPOSITORY_CHANGED"
+        );
+    }
+    let changed = DevelopmentRepo {
+        head: "1".repeat(40),
+        ..original
+    };
+    assert_eq!(
+        grant.check_repository(&changed).unwrap_err().to_string(),
+        "GITHUB_BASE_CHANGED"
+    );
+    let suspended = cycle_with_publisher(
+        dir.path(),
+        Clock::Fixed(START),
+        false,
+        |_, _| panic!("must stop before reading an Issue"),
+        Publisher::github(),
+        Origin::Fixture(|_, _| Ok("R_SEARCH".into())),
+    )?;
+    assert_eq!(suspended["decision"], "SUSPENDED");
+    assert_eq!(suspended["reason"], "GITHUB_REPOSITORY_CHANGED");
+    assert_eq!(suspended["count"], 0);
+    Ok(())
+}
+
+#[test]
+fn a97_losing_registration_blocks_new_work_but_not_reconciliation() -> Result<()> {
+    let dir = issue_lab()?;
+    let first_runner = runner_lock(dir.path())?;
+    assert_eq!(
+        runner_lock(dir.path()).unwrap_err().to_string(),
+        "INSTANCE_ALREADY_RUNNING"
+    );
+    drop(first_runner);
+    let _next_runner = runner_lock(dir.path())?;
+    simulate(&dir, json!({"lose_reply":"merge"}))?;
+    let sent = issue_round(&dir, 0, open_issue)?;
+    assert_eq!(sent["decision"], "RECONCILE");
+    let authority = hash(&Store::open(dir.path())?.sealed()?);
+    Registry::lock_at(dir.path(), "R_PRODUCT")?.release(dir.path(), &authority)?;
+    let confirmed = cycle_with_reader(dir.path(), Clock::Fixed(START + 1), true, |_, _| {
+        panic!("no new issue checks")
+    })?;
+    assert_eq!(confirmed["reason"], "GITHUB_INSTANCE_MISMATCH");
+    assert_eq!(first(&confirmed)["outcome"], "OBSERVED");
+    assert_eq!(first(&confirmed)["mockSends"], first(&sent)["mockSends"]);
+    Ok(())
+}
+
+#[test]
+fn a99_issue_backoff_survives_restart_and_resets_on_change() -> Result<()> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    static READS: AtomicUsize = AtomicUsize::new(0);
+    fn read(target: &IssueRef, deadline: u64) -> Result<FetchedIssue> {
+        match READS.fetch_add(1, Ordering::Relaxed) {
+            0..=3 => closed_issue(target, deadline),
+            _ => assigned_issue(target, deadline),
+        }
+    }
+
+    let dir = lab(json!({
+        "repository":"example/product","profiles":[issue_config()?["profiles"][0]],
+        "issue_retry_seconds":3,"issue_retry_max_seconds":7
+    }))?;
+    let settings = Store::open(dir.path())?.sealed()?["data"]["settings"].clone();
+    for (index, (at, delay)) in [(0, 3), (3, 6), (9, 7), (16, 7), (23, 3)]
+        .into_iter()
+        .enumerate()
+    {
+        let fresh = issue_round(&dir, at, read)?;
+        assert_eq!(fresh["decision"], "IDLE");
+        assert_eq!(fresh["issueReads"], json!(["list"]));
+        assert_eq!(
+            fresh["issueWaits"],
+            json!({"list":{
+                "checkedAt":START+at, "nextCheckAt":START+at+delay, "delaySeconds":delay
+            }})
+        );
+        assert_eq!(fresh["next"], START + at + delay);
+        let restarted = setup(
+            dir.path(),
+            serde_json::from_value(settings.clone())?,
+            Clock::Fixed(START + at + 1),
+            Origin::Fixture(repository_id),
+        )?;
+        assert_eq!(restarted["issueWaits"], fresh["issueWaits"]);
+        let early = issue_round(&dir, at + delay - 1, read)?;
+        assert_eq!(early["issues"], fresh["issues"]);
+        assert_eq!(early["next"], fresh["next"]);
+        assert_eq!(READS.load(Ordering::Relaxed), index + 1);
+    }
+    assert_eq!(status(dir.path())?["excluded"]["list"], "ALREADY_ASSIGNED");
+    assert_eq!(Store::open(dir.path())?.usage()?, (0, 0, 0));
+    Ok(())
+}
+
+#[test]
+fn a99_issue_backoff_cannot_defer_delegation_expiry() -> Result<()> {
+    let dir = lab(json!({
+        "repository":"example/product","profiles":[issue_config()?["profiles"][0]],
+        "ttl_seconds":10
+    }))?;
+    let idle = issue_round(&dir, 0, closed_issue)?;
+    assert_eq!(idle["next"], START + 10);
+    let expired = issue_round(&dir, 10, |_, _| panic!("expired delegation"))?;
+    assert_eq!(expired["decision"], "SUSPENDED");
+    assert_eq!(expired["reason"], "DELEGATION_EXPIRED");
+    Ok(())
+}
+
+fn ready_search_issue(target: &IssueRef, _: u64) -> Result<FetchedIssue> {
+    assert_eq!(target.number, 24, "list is still waiting");
+    let body = "## 目的\n検索結果の最終ページを判定する\n\n## 対象\nsrc/search.ts#isLastResultPage\n\n## 再現手順\nisLastResultPage(2, 2)\n\n## 受入条件\n- (2, 2) -> true\n- (1, 2) -> false";
+    fetched_issue(target, body, "2026-01-03T00:00:00Z")
+}
+
+#[test]
+fn a100_only_the_due_issue_is_read_during_selection_and_ci_reauthorization() -> Result<()> {
+    let mut config = issue_config()?;
+    config["profiles"][1]["issue"] = json!({"number":24});
+    let dir = lab(config)?;
+    let initial = issue_round(&dir, 0, |target, _| {
+        fetched_issue(target, FREE_TEXT, INITIAL)
+    })?;
+    assert_eq!(initial["next"], START + 60);
+    let pending = issue_round(&dir, 60, |target, _| match target.number {
+        23 => fetched_issue(target, FREE_TEXT, INITIAL),
+        24 => fetched_issue(target, issue_body(), UPDATED),
+        _ => panic!("unexpected issue"),
+    })?;
+    assert_eq!(pending["issueReads"], json!(["list", "search"]));
+    assert_eq!(pending["issueWaits"]["list"]["nextCheckAt"], START + 180);
+    assert_eq!(pending["issueWaits"]["search"]["nextCheckAt"], START + 120);
+    assert_eq!(
+        pending["issues"]["search"]["readiness"]["decision"],
+        "ESCALATE"
+    );
+    assert_eq!(pending["next"], START + 120);
+
+    simulate(&dir, json!({"ci_delay":5}))?;
+    let waiting = issue_round(&dir, 120, ready_search_issue)?;
+    assert_eq!(waiting["decision"], "WAIT");
+    assert_eq!(waiting["orders"][0]["id"], "search");
+    assert_eq!(waiting["issueReads"], json!(["search"]));
+    assert_eq!(waiting["issueStates"]["23"]["state"], "WAITING_FOR_UPDATE");
+    assert_eq!(waiting["issueStates"]["24"]["state"], "IN_PROGRESS");
+    assert_eq!(waiting["issues"]["list"], pending["issues"]["list"]);
+    assert_eq!(waiting["excluded"]["list"], "DEFER");
+    assert_eq!(
+        waiting["issueWaits"],
+        json!({"list":pending["issueWaits"]["list"]})
+    );
+    let proof = Store::open(dir.path())?.scan(Some(1))?;
+    for field in ["issueReads", "issueWaits", "issues"] {
+        assert_eq!(proof[field], waiting[field], "{field}");
+    }
+    let done = issue_round(&dir, 125, ready_search_issue)?;
+    assert_eq!(done["decision"], "OBSERVED");
+    assert_eq!(done["issueStates"]["24"]["state"], "COMPLETED");
+    assert_eq!(done["count"], 1);
+    assert_eq!(
+        first(&done)["mockSends"],
+        json!(["createRef", "createPR", "publishStatus", "merge"])
+    );
+    Ok(())
+}
+
+#[test]
+fn a99_retry_limits_are_positive_and_ordered() -> Result<()> {
+    for (start, cap) in [(0, 60), (10, 9), (60, 86401)] {
+        let error =
+            lab(json!({"issue_retry_seconds":start,"issue_retry_max_seconds":cap})).unwrap_err();
+        assert_eq!(error.to_string(), "LIMITS");
+    }
+    Ok(())
+}
+
+#[test]
+fn a102_a_waiting_issue_does_not_hide_new_monitor_evidence_or_become_authority() -> Result<()> {
+    let mut config = issue_config()?;
+    config["profiles"][1]["initial"]["failures"] = json!(0);
+    let dir = lab(config)?;
+    let blocked = issue_round(&dir, 0, closed_issue)?;
+    assert_eq!(blocked["next"], START + 1);
+    let path = dir.path().join("monitor.json");
+    let mut feed = read_json(&path)?;
+    feed["at"] = json!(START + 1);
+    feed["expected"][1]["revision"] = json!(2);
+    feed["records"][1]["revision"] = json!(2);
+    feed["records"][1]["failures"] = json!(7);
+    fs::write(path, serde_json::to_vec(&feed)?)?;
+    let other = issue_round(&dir, 1, |_, _| panic!("list is not due"))?;
+    assert_eq!(other["issueReads"], json!([]));
+    assert_eq!(other["issueWaits"], blocked["issueWaits"]);
+    assert_eq!(other["count"], 1);
+    assert_eq!(other["orders"][0]["id"], "search");
+    assert_eq!(other["decision"], "OBSERVED");
+    let idle = issue_round(&dir, 2, |_, _| panic!("list is still not due"))?;
+    assert_eq!(idle["next"], START + 60);
+    let failure = issue_round(&dir, 60, unavailable_issue)?;
+    assert_eq!(failure["reason"], "GITHUB_ISSUE_UNAVAILABLE");
+    assert_eq!(failure["count"], 1);
+    assert_eq!(failure["next"], START + 61);
+    Ok(())
+}
+
+#[test]
+fn a104_interrupted_reservation_rolls_back_the_scan_and_issue_waits() -> Result<()> {
+    fn one_ready(target: &IssueRef, deadline: u64) -> Result<FetchedIssue> {
+        if target.number == 23 {
+            return fetched_issue(target, FREE_TEXT, INITIAL);
+        }
+        ready_search_issue(target, deadline)
+    }
+
+    let mut config = issue_config()?;
+    config["profiles"][1]["issue"] = json!({"number":24});
+    let dir = lab(config)?;
+    let idle = issue_round(&dir, 0, |target, _| {
+        fetched_issue(target, FREE_TEXT, INITIAL)
+    })?;
+    let db = Store::open(dir.path())?;
+    let prior = db.scan(None)?;
+    assert_eq!(idle["next"], START + 60);
+    db.0.execute_batch(
+        "CREATE TRIGGER interrupt_reservation AFTER INSERT ON orders
+         BEGIN SELECT RAISE(ABORT, 'RESERVATION_INTERRUPTED'); END;",
+    )?;
+    let interrupted = issue_round(&dir, 60, one_ready)?;
+    assert_eq!(interrupted["decision"], "HELD");
+    assert_eq!(interrupted["reason"], "RESERVATION_INTERRUPTED");
+    assert_eq!(db.scan(None)?, prior);
+    assert_eq!(interrupted["issueWaits"], idle["issueWaits"]);
+    assert_eq!(interrupted["orders"], json!([]));
+    assert_eq!(db.usage()?, (0, 0, 0));
+
+    db.0.execute_batch("DROP TRIGGER interrupt_reservation")?;
+    let resumed = issue_round(&dir, 61, one_ready)?;
+    assert_eq!(resumed["decision"], "OBSERVED");
+    assert_eq!(resumed["orders"][0]["id"], "search");
+    assert_eq!(db.usage()?, (1, 15, 5));
+    assert_eq!(db.scan(None)?, db.scan(Some(1))?);
+    assert_eq!(
+        resumed["issueWaits"],
+        json!({"list":{"checkedAt":START+61,"nextCheckAt":START+181,"delaySeconds":120}})
+    );
+    Ok(())
+}
+
+#[test]
+fn a104_interrupted_issue_recheck_cannot_commit_without_its_stop_reason() -> Result<()> {
+    let dir = issue_lab()?;
+    simulate(&dir, json!({"ci_delay":5}))?;
+    let waiting = issue_round(&dir, 0, open_issue)?;
+    assert_eq!(waiting["decision"], "WAIT");
+    assert_eq!(waiting["lastIssueCheck"]["issue"]["state"], "OPEN");
+    let db = Store::open(dir.path())?;
+    db.0.execute_batch(
+        "CREATE TRIGGER interrupt_stop AFTER INSERT ON stops
+         BEGIN SELECT RAISE(ABORT, 'STOP_INTERRUPTED'); END;",
+    )?;
+    let error = issue_round(&dir, 5, closed_issue).unwrap_err();
+    assert_eq!(error.to_string(), "STOP_INTERRUPTED");
+    assert_eq!(db.reason()?, None);
+    let interrupted = status(dir.path())?;
+    assert_eq!(interrupted["lastIssueCheck"], waiting["lastIssueCheck"]);
+    assert_eq!(interrupted["orders"], waiting["orders"]);
+
+    db.0.execute_batch("DROP TRIGGER interrupt_stop")?;
+    let stopped = issue_round(&dir, 6, closed_issue)?;
+    assert_eq!(stopped["decision"], "SUSPENDED");
+    assert_eq!(stopped["reason"], "ISSUE_CLOSED");
+    assert_eq!(stopped["lastIssueCheck"]["issue"]["state"], "CLOSED");
+    assert_eq!(stopped["lastIssueCheck"]["reason"], stopped["reason"]);
+    assert_eq!(stopped["lastIssueCheck"]["at"], START + 6);
+    assert_eq!(stopped["orders"], waiting["orders"]);
+    Ok(())
+}
+
+#[test]
+fn a104_committed_wait_is_reused_after_the_finish_transaction_fails() -> Result<()> {
+    let dir = issue_lab()?;
+    let db = Store::open(dir.path())?;
+    db.0.execute_batch(
+        "CREATE TRIGGER interrupt_finish BEFORE UPDATE OF next ON scope
+         BEGIN SELECT RAISE(ABORT, 'FINISH_INTERRUPTED'); END;",
+    )?;
+    let error = issue_round(&dir, 0, closed_issue).unwrap_err();
+    assert_eq!(error.to_string(), "FINISH_INTERRUPTED");
+    let committed = db.scan(None)?;
+    assert_eq!(committed["issueWaits"]["list"]["nextCheckAt"], START + 60);
+    assert_eq!(db.due()?, START);
+
+    db.0.execute_batch("DROP TRIGGER interrupt_finish")?;
+    let resumed = issue_round(&dir, 1, |_, _| panic!("issue was already checked"))?;
+    assert_eq!(resumed["decision"], "IDLE");
+    assert_eq!(resumed["issueWaits"], committed["issueWaits"]);
+    assert_eq!(resumed["next"], START + 60);
+    assert_eq!(db.scan(None)?, committed);
+    let counts: (u64, u64, u64) = db.0.query_row(
+        "SELECT count(*), count(finished), (SELECT count(*) FROM scans) FROM slots",
+        [],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+    )?;
+    assert_eq!(counts, (1, 1, 1));
+    assert_eq!(db.usage()?, (0, 0, 0));
+    Ok(())
+}
+
+#[test]
+fn a106_summary_keeps_the_finished_report_and_next_wake_in_one_snapshot() -> Result<()> {
+    let dir = issue_lab()?;
+    let reader = Store::open(dir.path())?;
+    let writer = Store::open(dir.path())?;
+    let settings = serde_json::from_value(writer.sealed()?["data"]["settings"].clone())?;
+    let finish = move |at: u64| -> Result<()> {
+        let (slot, _) = writer.start(at, &settings)?;
+        let next = at + 1;
+        writer.finish(slot, at, next, &json!({"decision":"WAIT","wake":next}))
+    };
+
+    let tx = reader.0.unchecked_transaction()?;
+    let original = reader.summary()?;
+    finish(START)?;
+    assert_eq!(reader.summary()?, original);
+    tx.rollback()?;
+    assert_eq!(reader.summary()?["next"], START + 1);
+
+    std::thread::scope(|scope| -> Result<()> {
+        let writes = scope.spawn(move || (1..=32).try_for_each(|i| finish(START + i)));
+        for _ in 0..32 {
+            let summary = reader.summary()?;
+            assert_eq!(summary["last"]["wake"], summary["next"]);
+        }
+        writes.join().unwrap()
+    })?;
+    assert_eq!(reader.summary()?["next"], START + 33);
+    Ok(())
+}
+
+#[test]
+fn a108_closed_and_assigned_issues_wait_for_an_update_before_dependencies() -> Result<()> {
+    fn closed(target: &IssueRef, deadline: u64) -> Result<FetchedIssue> {
+        let mut issue = closed_issue(target, deadline)?;
+        issue.snapshot.blocked_by = 1;
+        Ok(issue)
+    }
+    fn assigned(target: &IssueRef, deadline: u64) -> Result<FetchedIssue> {
+        let mut issue = assigned_issue(target, deadline)?;
+        issue.snapshot.blocked_by = 1;
+        Ok(issue)
+    }
+
+    for (read, reason) in [
+        (closed as IssueReader, "ISSUE_CLOSED"),
+        (assigned, "ISSUE_ASSIGNED"),
+    ] {
+        let dir = issue_lab()?;
+        let result = issue_round(&dir, 0, read)?;
+        assert_eq!(status(dir.path())?, result);
+        assert_eq!(
+            result["issues"]["list"]["readiness"]["reasons"],
+            json!([reason])
+        );
+        assert_eq!(
+            result["issueStates"]["23"],
+            json!({"profile":"list","state":"WAITING_FOR_UPDATE","nextCheckAt":START+60})
+        );
+        assert_eq!(result["reserved"], 0);
+    }
     Ok(())
 }

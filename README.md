@@ -4,7 +4,7 @@
 
 ## 複数案件を自律運転する
 
-Rust 1.87.0、Git、Node.js 26 を使う。`auto-init` は空のローカルディレクトリに、試験用の署名付き委任、監視元、共有 Git リポジトリを用意する。`auto` は対象を観測し、案件を選んで承認・実装・検証・模擬公開・統合後の観測まで進める。外部の資格は使わない。
+Rust 1.87.0、Git、Node.js 26 を使う。`auto-init` は空のローカルディレクトリに、試験用の署名付き委任、監視元、共有 Git リポジトリを用意する。`auto` は対象を観測し、案件を選んで承認・実装・検証・模擬公開・統合後の観測まで進める。既定の設定では外部の資格を使わない。
 
 ```sh
 cargo build --locked
@@ -32,7 +32,95 @@ git --git-dir="$lab/product.git" log --oneline --parents --first-parent main
 
 [在庫警告と検索の設定例](spec/autonomy.md#在庫警告と検索を同じ対象で試す) では、1件目の初回候補にだけ欠陥を入れ、再試行時の判定と費用まで確認できる。
 
-ローカルの `qualification` 専用。承認範囲は登録済みの2引数 TypeScript 関数と比較式に限る。Git と Node.js の実行、SQLite での台帳管理は実物を使う。モデル回答、GitHub、課金、CI と運用者の権限分離は模擬する。試験用委任から [実案件 PAGER-17-R2](spec/pager-revision.json) の再承認は発行しない。
+ローカルの `qualification` 専用。承認範囲は登録済みの2引数 TypeScript 関数と比較式に限る。Git と Node.js の実行、SQLite での台帳管理は実物を使う。モデル回答、PR の公開とマージ、課金、CI と運用者の権限分離は模擬する。試験用委任から [実案件 PAGER-17-R2](spec/pager-revision.json) の再承認は発行しない。
+
+### 開発リポジトリごとにインスタンスを分ける
+
+**1つの状態ディレクトリにつき開発対象は1リポジトリ。** 設定の最上位に `"repository": "owner/repo"` を指定する。すべての規則が同じリポジトリのソースと Issue を使う。アプリごとに DIR と `auto` プロセスを分けることで、予算、台帳、停止を独立して管理できる。
+
+- `auto-init` は GitHub.com の `main` を `DIR/product.git` に取得し、リポジトリの数値 ID、ノード ID、コミット SHA を委任に固定する。実リポジトリでは試験用の数値 `repo` を設定例から削除する。残す場合は GitHub の数値 ID と一致する必要がある。
+- `auto-status DIR` の `development` で開発対象と初期 SHA を確認できる。`auto` は巡回時と操作前にリモートを再確認する。GitHub の `main` が動いたら新しい委任が必要になる。対象ファイルの欠落は `sourceChecks` に `SOURCE_MISSING`、登録した元の内容との違いは `SOURCE_MISMATCH` と表示する。いずれも該当規則は見送る。
+- 同じ HOME で同一リポジトリに有効な登録は1つ。登録は `~/.local/state/swdf/instances/` に保存する。再起動には同じ DIR を使う。別の DIR へ移す場合は `swdf auto-stop DIR` で登録を解放する。期限到達後も引き継げる。別ホスト・別 HOME 間の重複は防止しない。
+- 旧設定はアプリごとに分割して新しい DIR で初期化する。`issue.repository` と `report_repository` は開発先と同名の場合のみ指定可能。オフライン試験の数値 `repo` だけの設定からは GitHub を操作できない。[要件と受入条件](spec/autonomy.md#インスタンスと開発対象) ・ [設計判断](docs/adr/0020-single-repository.md)
+
+### GitHub Issue を直接読んで着手と継続を判断する
+
+`profiles[].issue.number` を指定すると、`auto` が開発リポジトリから状態・本文・未解決の依存件数を取得する。別の `watch` プロセスや `monitor.json` への転記は不要。GitHub への書き込みは既定で無効。
+
+[Issue 本文の記入例](spec/autonomy.md#issue-本文の判定) に沿って、目的、対象ファイルと関数、再現手順、真偽両方の入出力例を記載する。本文だけで実行範囲や権限は増えない。
+
+次は一覧のプロファイルだけを残し、このリポジトリの[検証用 Issue #13](https://github.com/krhrtky/swdf/issues/13) を1巡確認する例。未担当の Open 状態で受入条件が欠けていれば、`issues.list.readiness.decision` は `BLOCKED` となり、予約は0件になる。ソースと Issue を読み取れる資格を環境変数 `SWDF_GITHUB_TOKEN` に設定し、`curl` と `jq` を用意する。
+
+```sh
+cargo build --locked
+run=$(mktemp -d)
+jq 'del(.repo) | .repository = "krhrtky/swdf" |
+    .profiles = .profiles[:1] | .interval_seconds = 60 |
+    .profiles[0].issue = {"number":13}' \
+    spec/autonomy.example.json > "$run/config.json"
+target/debug/swdf auto-init "$run/state" "$run/config.json"
+target/debug/swdf auto "$run/state" 1
+target/debug/swdf auto-status "$run/state" | jq '{development,decision,reason,issueStates,issueReads,issues,lastIssueCheck,sourceChecks,excluded,count}'
+```
+
+- 検証を終えるときは `target/debug/swdf auto-stop "$run/state"` で登録を解放する。
+- 回数の `1` を省くと常駐する。着手前のクローズは `RESOLVED`、担当ありは `ALREADY_ASSIGNED`。適格な候補がない間は `IDLE`、取得できない間は `HELD` で次の巡回を待つ。
+- `issues.list.readiness` の `decision` が `READY` なら既存の検査に進む。情報不足や依存未了は `BLOCKED`、委任内容との矛盾や追加権限の要求は `ESCALATE` になる。`reasons` と `missing` を確認し、着手前なら、修正後にその Issue の確認時刻を迎えた巡回で再評価される。
+- 着手後は選定時の `issues` と再取得した `lastIssueCheck.issue` を比較する。クローズ、担当の追加、本文の不備、依存の追加、版の変化、取得失敗で `SUSPENDED` となり、再起動しても新しい送信を止める。[判定条件と確認方法](spec/autonomy.md#github-issue-による着手と継続の判定)
+
+### SWDF 内で Issue ごとの待機状態を確認する
+
+`auto` は実行できない Issue の判定と次回確認時刻を `DIR/factory.db` に保存する。同じ DIR で再起動すると待機を引き継ぐ。待機のために GitHub のラベル、担当者、Open・Closed を変更する必要はない。
+
+```sh
+target/debug/swdf auto-status "$run/state" |
+  jq '{issue: .issueStates["13"], wait: .issueWaits.list, issueReads, next}'
+```
+
+| `issueStates["13"].state` | 次に確認すること |
+|---|---|
+| `UNREAD` | 初回取得の前。取得できない場合は `reason` を確認 |
+| `WAITING_FOR_UPDATE` | `issues.list.readiness` の不足事項、担当、Open・Closed を確認 |
+| `WAITING_FOR_DEPENDENCIES` | GitHub の未解決依存件数、または本文の「依存関係」を確認 |
+| `WAITING_FOR_SOURCE` | 本文は適格。対象ファイルと登録した元のコードを `sourceChecks` で確認 |
+| `READY`、`IN_PROGRESS`、`COMPLETED` | Issue の条件充足、作業中、処理済み |
+| `SUSPENDED` | インスタンスの停止理由を `reason` で確認 |
+
+クローズ済み・担当ありの Issue は、未解決依存があっても `WAITING_FOR_UPDATE` と表示する。未担当の Open になった時点で依存が残っていれば、再確認時に `WAITING_FOR_DEPENDENCIES` に変わる。[全状態の優先順位と復旧条件](spec/autonomy.md#issue-の確定と表示順)
+
+確認間隔の既定値は60秒。本文、状態、担当者数、未解決依存件数に変更がなければ120秒、240秒と倍増し、最大1時間になる。変更を検知しても条件を満たさない場合は初期値に戻る。設定の最上位で `issue_retry_seconds` と `issue_retry_max_seconds` を指定できる。
+
+`nextCheckAt` は再確認できる最初の時刻（Unix 秒）。検知はこの時刻以降の新規選定時になる。全件待機中は最も早い再確認時刻まで巡回を休み、他の候補があれば通常の巡回を続ける。`issueReads` は最新の確定済み選定で実際に読み取った規則 ID の一覧。作業中の Issue は引き続き操作前に確認する。[要件と受入条件](spec/autonomy.md#issue-ごとの待機と再確認) ・ [設計判断](docs/adr/0021-issue-wait.md)
+
+### Issue の起票者に保留理由を知らせる
+
+`auto-status` の `guidance` に、保留・要確認の理由、修正方法、再確認を待てばよいか新しい委任が必要かを規則別に表示する。例えば上の実行例では `target/debug/swdf auto-status "$run/state" | jq -r '.guidance.list'` で確認できる。
+
+通知を保留したときは `last.github.error` を確認する。選定後に巡回が中断しても、同じ DIR から再開すれば元の通知結果を復元する。復旧時に読み取りも失敗した場合は `last.recheckError` に表示する。取消しが先に確定した場合は新しい投稿を行わない。送信権の確定後に取り消した場合は、取得済みの1回が届く可能性がある。
+
+**報告先はインスタンスの開発リポジトリに固定される。** 書き込みを有効にした規則では実際に GitHub に投稿する。
+
+| `profiles[].github_write` | 動作 |
+|---|---|
+| 省略 | 投稿は行わない。`issue` があれば読み取りと判定だけを行う |
+| `"comment"` | `issue.number` で指定した既存 Issue に保留理由と修正方法を返信する |
+| `"create_and_comment"` | `issue` を省く。監視値が目標未達で再現・選定の条件を満たすと検証用 Issue を作成する。次の巡回からその Issue を取得して判定・通知する。初期監視値も判定対象になる |
+
+次の例は、ストアの既存 Issue に返信する設定と、検索アプリに新しく起票する設定を別々に作る。投稿は行わない。
+
+```sh
+apps=$(mktemp -d)
+jq 'del(.repo) | .repository = "example/store" | .profiles = [.profiles[0]] |
+    .profiles[0] += {"github_write":"comment","issue":{"number":42}}' \
+    spec/autonomy.example.json > "$apps/store.json"
+jq 'del(.repo) | .repository = "example/search" | .profiles = [.profiles[1]] |
+    .profiles[0].github_write = "create_and_comment"' \
+    spec/autonomy.example.json > "$apps/search.json"
+```
+
+運転するときは `auto-init` と `auto` に読取用 `SWDF_GITHUB_TOKEN` を渡す。投稿を許可する `auto` には、対象アプリの Issues への書込権限を持つ `SWDF_GITHUB_WRITE_TOKEN` も渡す。アプリごとにアクセス範囲を絞った資格を使う。資格は設定ファイルに書かない。
+
+`auto-status` の `github[]` に投稿先、リポジトリ ID、投稿結果を表示し、`last.github.error` に直近の投稿エラーを表示する。同じ本文と診断には繰り返しコメントしない。メールやアプリへの配信は起票者の GitHub 通知設定に依存する。[判定条件・再送と復旧](spec/autonomy.md#github-への自動起票とコメント)
 
 ## 課題を自動で探す
 
@@ -110,10 +198,10 @@ git --git-dir="$sample/job/product.git" log --oneline --parents main
 |---|---|---|
 | [入力と判定](src/contract.rs) | 厳密な JSON、署名・世代・期限、受付・公開の判定、[診断](src/readiness.rs) | 認証済みの実台帳、業務上の判断、専用の鍵と権限分離 |
 | [候補作成と検証](src/local.rs) | テスト鍵、模擬回答または指定ファイル、実際の Git オブジェクト、[Rust の式評価](src/pager.rs)と [Node.js の API 実行](src/local/checks.rs)の全件照合 | 実モデル、隔離 VM、課金の強制、製品用の型検査・ビルド、未開示例と独立した検証環境 |
-| [永続化](src/local/ledger.rs)・[公開](src/local/release.rs) | SQLite の監査履歴、検証原本、模擬 GitHub を別 DB に保存。模擬時計、送信権と照会、実 Git の親・ツリー・履歴 | 実 GitHub への公開、保護と認証の強制、実際の利用結果・監視・障害復旧 |
+| [永続化](src/local/ledger.rs)・[公開](src/local/release.rs) | SQLite の監査履歴、検証原本、模擬 GitHub を別 DB に保存。模擬時計、送信権と照会、実 Git の親・ツリー・履歴 | 実 GitHub への PR 公開、保護と認証の強制、実際の利用結果・監視・障害復旧 |
 | [収集と課題化](src/discovery.rs)・[選定](src/assessment/selection.rs)・[観測](src/assessment/observation.rs) | 定期巡回、取得の完全性、目標との比較、順位付け、除外・停止、重複・矛盾・期限の判定 | 外部収集元からの委任実行、実環境での独立認可と監視 |
 
-GitHub Issues の収集だけが [専用の読取資格](spec/discovery.md#github-issues) を使う。実装・統合はローカル試験環境で動かす。テスト鍵は公開情報から再現できる。実際の署名、秘密、製品リポジトリを置かない。試験用の資料はすべて開示済み。[導入条件](spec/acceptance.md#5-段階的な導入と解除) を満たした扱いにはできない。
+GitHub のソース取得と Issue の収集には [読取資格](spec/discovery.md#github-issues) を使う。起票・コメントは明示したプロファイルで専用の書込資格を使う。実装・統合はローカル試験環境で動かす。テスト鍵は公開情報から再現できる。本番の署名鍵や秘密を状態ディレクトリに置かない。試験環境で取り扱えるソースだけを指定する。[導入条件](spec/acceptance.md#5-段階的な導入と解除) を満たした扱いにはできない。
 
 ## Rust の試験
 

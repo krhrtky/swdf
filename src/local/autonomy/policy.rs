@@ -6,12 +6,23 @@ use crate::discovery::delegated::Rule;
 #[serde(deny_unknown_fields)]
 pub(super) struct Settings {
     pub mode: String,
+    #[serde(default, deserialize_with = "numeric_id")]
     pub repo: u64,
+    #[serde(
+        default,
+        deserialize_with = "specified",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub repository: Option<String>,
     pub target: String,
     pub source: String,
     pub version: u64,
     pub generation: u64,
     pub interval_seconds: u64,
+    #[serde(default = "default_issue_retry")]
+    pub issue_retry_seconds: u64,
+    #[serde(default = "default_issue_retry_max")]
+    pub issue_retry_max_seconds: u64,
     pub max_delay_seconds: u64,
     pub timeout_seconds: u64,
     pub max_age_seconds: u64,
@@ -28,7 +39,43 @@ pub(super) struct Entry {
     pub rule: Rule,
     pub api: Api,
     pub initial: Initial,
+    #[serde(
+        default,
+        deserialize_with = "specified",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub issue: Option<IssueRef>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub github_write: Option<GithubWrite>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub report_repository: Option<String>,
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum GithubWrite {
+    Comment,
+    CreateAndComment,
+}
+
+fn default_issue_retry() -> u64 {
+    60
+}
+
+fn default_issue_retry_max() -> u64 {
+    3600
+}
+
+fn specified<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
+    value: D,
+) -> std::result::Result<Option<T>, D::Error> {
+    T::deserialize(value).map(Some)
+}
+
+fn numeric_id<'de, D: serde::Deserializer<'de>>(value: D) -> std::result::Result<u64, D::Error> {
+    std::num::NonZeroU64::deserialize(value).map(std::num::NonZeroU64::get)
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Initial {
@@ -40,6 +87,8 @@ pub(super) struct Initial {
 #[serde(deny_unknown_fields)]
 pub(super) struct Grant {
     pub settings: Settings,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repository_id: Option<String>,
     pub issued: u64,
     pub expires: u64,
     pub base: String,
@@ -68,9 +117,11 @@ pub(in crate::local) struct Permit {
     pub(super) authority: String,
     pub(super) root: PathBuf,
     pub(super) clock: Clock,
+    pub(super) origin: Origin,
     pub(super) deadline: u64,
     pub(super) expires: u64,
     pub(super) selection: String,
+    pub(super) read_issue: IssueReader,
 }
 
 pub(super) fn check_signature(value: &Value, role: &str) -> Result<()> {
@@ -95,11 +146,53 @@ fn verified_id(s: &str) -> bool {
 }
 
 impl Settings {
-    pub fn validate(&self) -> Result<()> {
+    pub fn bind(&mut self) -> Result<()> {
+        if let Some(name) = &self.repository {
+            crate::discovery::repository_parts(name).context("INVALID_DEVELOPMENT_REPOSITORY")?;
+        }
+        for entry in &mut self.profiles {
+            if entry.issue.is_none()
+                && entry.github_write.is_none()
+                && entry.report_repository.is_none()
+            {
+                continue;
+            }
+            let name = self
+                .repository
+                .as_deref()
+                .context("DEVELOPMENT_REPOSITORY_REQUIRED")?;
+            if let Some(issue) = &mut entry.issue {
+                ensure!(
+                    issue.repository.is_empty() || issue.repository.eq_ignore_ascii_case(name),
+                    "DEVELOPMENT_REPOSITORY_MISMATCH"
+                );
+                issue.repository = name.into();
+            }
+            if let Some(explicit) = &entry.report_repository {
+                ensure!(
+                    name.eq_ignore_ascii_case(explicit),
+                    "DEVELOPMENT_REPOSITORY_MISMATCH"
+                );
+            }
+            ensure!(
+                matches!(
+                    (&entry.github_write, &entry.issue, &entry.report_repository),
+                    (None, _, None)
+                        | (Some(GithubWrite::Comment), Some(_), _)
+                        | (Some(GithubWrite::CreateAndComment), None, _)
+                ),
+                "INVALID_GITHUB_WRITE_SCOPE"
+            );
+            entry.report_repository = None;
+        }
+        self.validate()
+    }
+
+    fn validate(&self) -> Result<()> {
         ensure!(
             self.mode == "qualification"
                 && self.target == "main"
-                && self.repo > 0
+                && (self.repo > 0 || self.repository.is_some())
                 && self.version > 0
                 && self.generation > 0
                 && verified_id(&self.source),
@@ -107,6 +200,8 @@ impl Settings {
         );
         ensure!(
             (1..=86400).contains(&self.interval_seconds)
+                && (1..=86400).contains(&self.issue_retry_seconds)
+                && (self.issue_retry_seconds..=86400).contains(&self.issue_retry_max_seconds)
                 && (1..=86400).contains(&self.max_delay_seconds)
                 && (1..=3600).contains(&self.timeout_seconds)
                 && (1..=1800).contains(&self.ci_timeout_seconds)
@@ -119,6 +214,7 @@ impl Settings {
             "LIMITS"
         );
         let mut files = BTreeSet::new();
+        let mut issues = BTreeSet::new();
         let rules = self
             .profiles
             .iter()
@@ -127,6 +223,10 @@ impl Settings {
         delegated::validate_rules(&rules)?;
         for entry in &self.profiles {
             let r = &entry.rule;
+            if let Some(issue) = &entry.issue {
+                issue.validate()?;
+                ensure!(issues.insert(issue.number), "DUPLICATE_GITHUB_ISSUE");
+            }
             entry.api.validate()?;
             ensure!(
                 verified_id(&r.id)
@@ -192,6 +292,11 @@ impl Settings {
             "discovery":digest(include_bytes!("../../discovery.rs")),
             "ingest":digest(include_bytes!("../../discovery/delegated.rs")),
             "source":digest(include_bytes!("../../discovery/source.rs")),
+            "issue":digest(include_bytes!("issue.rs")),
+            "publication":digest(include_bytes!("../../discovery/publication.rs")),
+            "feedback":digest(include_bytes!("feedback.rs")),
+            "publisher":digest(include_bytes!("publisher.rs")),
+            "registry":digest(include_bytes!("registry.rs")),
             "selector":digest(include_bytes!("../../assessment/selection.rs")),
             "observer":digest(include_bytes!("../../assessment/observation.rs")),
             "release":digest(include_bytes!("../release.rs")),"execution":digest(include_bytes!("execution.rs")),
@@ -218,7 +323,7 @@ impl Permit {
     pub fn now(&self) -> u64 {
         self.clock.now()
     }
-    pub fn guard(&self, now: u64) -> Result<()> {
+    pub fn guard(&self, now: u64) -> Result<u64> {
         let db = Store::open(&self.root)?;
         let time = self.now();
         ensure!(
@@ -233,8 +338,30 @@ impl Permit {
         );
         let signed = db.sealed()?;
         let grant: Grant = serde_json::from_value(signed["data"].clone())?;
+        self.origin.check(&grant, self.deadline.min(self.expires))?;
         let original = db.scan(Some(row.number))?;
         ensure!(hash(&original) == self.selection, "SELECTION_CHANGED");
+        let entry = grant.settings.entry(&row.id)?;
+        let reference = grant.reference(entry, &db)?;
+        ensure!(
+            reference.is_some() || entry.github_write.is_none(),
+            "UNBOUND_GITHUB_ISSUE"
+        );
+        if let Some(issue) = &reference {
+            let current = grant.assess(
+                entry,
+                issue,
+                self.read_issue,
+                self.deadline.min(self.expires),
+            );
+            db.recheck_issue(&row, &original, current, self.now())?;
+        }
+        let checked = self.now();
+        ensure!(
+            checked >= time && checked < self.expires && checked < self.deadline,
+            "OUT_OF_TIME"
+        );
+        db.allowed(&self.authority, checked)?;
         let rules = grant
             .settings
             .profiles
@@ -245,19 +372,19 @@ impl Permit {
             &read_json(&self.root.join("monitor.json"))?,
             &original["source"],
             &grant.settings.source,
-            time,
+            checked,
             grant.settings.max_age_seconds,
             &rules,
             &BTreeMap::new(),
         )?;
         ensure!(batch.snapshot == original["source"], "SOURCE_CHANGED");
         let sim = simulation(&self.root)?;
-        db.check_signals(&sim, time)?;
+        db.check_signals(&sim, checked)?;
         ensure!(
             (!sim.changed_sha || self.sim.changed_sha) && (!sim.failed_ci || self.sim.failed_ci),
             "CI_CHANGED"
         );
-        Ok(())
+        Ok(checked)
     }
     pub fn health(&self, p: &Profile, now: u64) -> Value {
         let q = &p.plan()["qualification"];
@@ -281,9 +408,11 @@ impl Host<'_> {
             authority: self.authority.clone(),
             root: self.dir.into(),
             clock: self.clock,
+            origin: self.origin,
             deadline: self.deadline,
             expires: self.grant.expires.min(row.at + 1800),
             selection: row.selection.clone(),
+            read_issue: self.read_issue,
         };
         let order = json!({"v":1,"repo":s.repo,"target":s.target,"workId":row.work,"base":row.base,
             "files":[api.file],"criteria":api.criteria(),"goal":entry.rule.hypothesis,

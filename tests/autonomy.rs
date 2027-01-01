@@ -3,6 +3,7 @@ use serde_json::{Value, json};
 use std::{
     collections::BTreeSet,
     env, fs,
+    io::{BufRead, BufReader},
     path::PathBuf,
     process::{Command, Output, Stdio},
 };
@@ -26,6 +27,12 @@ struct Lab {
 
 impl Lab {
     fn init(config: Option<&Value>) -> Result<Self> {
+        let (lab, output) = Self::run_init(config)?;
+        success(output)?;
+        Ok(lab)
+    }
+
+    fn run_init(config: Option<&Value>) -> Result<(Self, Output)> {
         let root = tempfile::tempdir()?;
         let dir = root.path().join("state");
         let lab = Self { root, dir };
@@ -35,13 +42,25 @@ impl Lab {
             fs::write(&path, serde_json::to_vec(value)?)?;
             cmd.arg(path);
         }
-        success(cmd.output()?)?;
-        Ok(lab)
+        Ok((lab, cmd.output()?))
+    }
+
+    fn assert_init_rejected(config: &Value, reason: &str) -> Result<()> {
+        let (lab, output) = Self::run_init(Some(config))?;
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        let error = String::from_utf8(output.stderr)?;
+        assert!(error.contains(reason), "expected {reason}, got {error}");
+        assert!(!lab.dir.join("delegation.json").exists());
+        assert!(!lab.dir.join("factory.db").exists());
+        Ok(())
     }
 
     fn command(&self, action: &str) -> Command {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_swdf"));
-        cmd.arg(action).arg(&self.dir);
+        cmd.env_remove("SWDF_GITHUB_TOKEN")
+            .env_remove("SWDF_GITHUB_WRITE_TOKEN")
+            .arg(action)
+            .arg(&self.dir);
         cmd
     }
 
@@ -63,10 +82,9 @@ impl Lab {
     }
 
     fn publish(&self, feed: &Value) -> Result<()> {
-        Ok(fs::write(
-            self.dir.join("monitor.json"),
-            serde_json::to_vec(feed)?,
-        )?)
+        let next = self.dir.join("monitor.next");
+        fs::write(&next, serde_json::to_vec(feed)?)?;
+        Ok(fs::rename(next, self.dir.join("monitor.json"))?)
     }
 
     fn git_raw(&self, args: &[&str]) -> Result<String> {
@@ -171,6 +189,72 @@ const LIST: (&str, &str) = ("list", "src/pager.ts");
 const SEARCH: (&str, &str) = ("search", "src/search.ts");
 
 #[test]
+fn a82_missing_github_token_prevents_delegation_at_initialization() -> Result<()> {
+    let mut config = example()?;
+    config.as_object_mut().unwrap().remove("repo");
+    config["repository"] = json!("example/product");
+    config["profiles"][0]["issue"] = json!({"number":23});
+    Lab::assert_init_rejected(&config, "GITHUB_TOKEN_REQUIRED")?;
+
+    config["profiles"][0]["github_write"] = json!("comment");
+    config["profiles"][0]["report_repository"] = json!("Example/Product");
+    config["profiles"][1]["github_write"] = json!("create_and_comment");
+    Lab::assert_init_rejected(&config, "GITHUB_TOKEN_REQUIRED")
+}
+
+#[test]
+fn a82_rejects_null_duplicate_and_out_of_range_github_issues() -> Result<()> {
+    let mut config = example()?;
+    config["repository"] = json!("example/product");
+    config["profiles"][0]["issue"] = json!({"number":23});
+    config["profiles"][1]["issue"] = json!({"repository":"Example/Product","number":i32::MAX});
+    Lab::assert_init_rejected(&config, "GITHUB_TOKEN_REQUIRED")?;
+    for (number, reason) in [
+        (0, "INVALID_GITHUB_ISSUE"),
+        (23, "DUPLICATE_GITHUB_ISSUE"),
+        (2_147_483_648_u64, "INVALID_GITHUB_ISSUE"),
+    ] {
+        config["profiles"][1]["issue"]["number"] = json!(number);
+        Lab::assert_init_rejected(&config, reason)?;
+    }
+    config["profiles"][1]["issue"] = Value::Null;
+    Lab::assert_init_rejected(&config, "null")
+}
+
+#[test]
+fn a82_issue_and_publication_targets_require_the_same_development_repository() -> Result<()> {
+    for fields in [
+        json!({"issue":{"repository":"other/product","number":23}}),
+        json!({"github_write":"create_and_comment","report_repository":"other/product"}),
+        json!({"issue":{"number":23},"github_write":"comment","report_repository":"other/product"}),
+    ] {
+        let mut config = example()?;
+        config["profiles"][0]
+            .as_object_mut()
+            .unwrap()
+            .extend(fields.as_object().unwrap().clone());
+        Lab::assert_init_rejected(&config, "DEVELOPMENT_REPOSITORY_REQUIRED")?;
+        config["repository"] = json!("example/product");
+        Lab::assert_init_rejected(&config, "DEVELOPMENT_REPOSITORY_MISMATCH")?;
+    }
+    Ok(())
+}
+
+#[test]
+fn a82_offline_profiles_reject_each_github_setting() -> Result<()> {
+    for (key, value) in [
+        ("issue", json!({"number":23})),
+        ("github_write", json!("create_and_comment")),
+        ("report_repository", json!("example/product")),
+    ] {
+        let mut config = example()?;
+        config["profiles"][0][key] = value;
+        Lab::assert_init_rejected(&config, "DEVELOPMENT_REPOSITORY_REQUIRED")?;
+    }
+    Ok(())
+}
+
+#[test]
 fn a39_two_orders_preserve_both_apis_across_restart() -> Result<()> {
     let lab = Lab::init(None)?;
     lab.run(3)?;
@@ -186,6 +270,101 @@ fn a39_two_orders_preserve_both_apis_across_restart() -> Result<()> {
         assert_eq!(again[field], done[field], "{field}");
     }
     assert_eq!(lab.git(&["show-ref"])?, refs);
+    Ok(())
+}
+
+#[test]
+fn failed_qualification_allows_manual_ref_confirmation_but_no_pr() -> Result<()> {
+    let lab = Lab::init(None)?;
+    let simulation = lab.dir.join("simulation.json");
+    fs::write(&simulation, r#"{"lose_reply":"createRef"}"#)?;
+    lab.run(1)?;
+    let pending = lab.status()?;
+    assert_eq!(pending["decision"], "RECONCILE");
+    let refs = lab.git(&["show-ref"])?;
+
+    fs::write(&simulation, r#"{"failed_qualification":true}"#)?;
+    let out = lab.command("auto-reconcile").output()?;
+    assert_eq!(out.status.code(), Some(1));
+    let confirmed: Value = serde_json::from_slice(&out.stdout)?;
+    assert_eq!(confirmed["decision"], "SUSPENDED");
+    assert_eq!(confirmed["reason"], "QUALIFICATION_FAILED");
+    let job = &confirmed["orders"][0]["job"];
+    assert_eq!(job["operations"][0]["confirmed"], true);
+    assert_eq!(job["mockSends"], json!(["createRef"]));
+
+    fs::write(simulation, "{}")?;
+    let out = lab.command("auto").arg("1").output()?;
+    assert_eq!(out.status.code(), Some(1));
+    let resumed: Value = serde_json::from_slice(&out.stdout)?;
+    assert_eq!(resumed["reason"], confirmed["reason"]);
+    assert_eq!(resumed["orders"], confirmed["orders"]);
+    assert_eq!(lab.git(&["show-ref"])?, refs);
+    Ok(())
+}
+
+#[test]
+fn a45_auto_skips_assigned_and_resolved_issues_without_reserving_work() -> Result<()> {
+    let lab = Lab::init(None)?;
+    let mut feed = lab.monitor()?;
+    feed["records"][0]["assigned"] = json!(true);
+    feed["records"][1]["resolved"] = json!(true);
+    lab.publish(&feed)?;
+    lab.run(2)?;
+    let idle = lab.status()?;
+    assert_eq!(idle["decision"], "IDLE");
+    assert_eq!(
+        idle["excluded"],
+        json!({"list":"ALREADY_ASSIGNED", "search":"RESOLVED"})
+    );
+    lab.check_history(&idle, &[])
+}
+
+#[test]
+fn a46_auto_stops_when_the_selected_issue_is_assigned_or_resolved_during_ci() -> Result<()> {
+    for change in ["assigned", "resolved"] {
+        let lab = Lab::init(None)?;
+        let base = lab.git(&["rev-parse", "main"])?;
+        let original = lab.monitor()?;
+        let mut feed = original.clone();
+        assert_eq!(feed["records"][0]["rule"], "list");
+        feed["at"] = json!(feed["at"].as_u64().context("at")? + 1);
+        feed["expected"][0]["revision"] = json!(2);
+        feed["records"][0]["revision"] = json!(2);
+        feed["records"][0][change] = json!(true);
+        fs::write(lab.dir.join("simulation.json"), r#"{"ci_delay":5}"#)?;
+
+        let mut worker = lab
+            .command("auto")
+            .arg("3")
+            .stdout(Stdio::piped())
+            .spawn()?;
+        let mut lines = BufReader::new(worker.stdout.take().context("stdout")?).lines();
+        let waiting: Value = serde_json::from_str(&lines.next().context("first round")??)?;
+        assert_eq!(waiting["decision"], "WAIT");
+        assert_eq!(waiting["orders"][0]["id"], "list");
+        assert_eq!(
+            waiting["orders"][0]["job"]["mockSends"],
+            json!(["createRef", "createPR"])
+        );
+        lab.publish(&feed)?;
+
+        let stopped: Value = serde_json::from_str(&lines.next().context("second round")??)?;
+        assert!(lines.next().is_none());
+        assert_eq!(worker.wait()?.code(), Some(1));
+        assert_eq!(stopped["decision"], "SUSPENDED", "{change}");
+        assert_eq!(stopped["reason"], "REAUTHORIZATION_FAILED");
+        assert_eq!(stopped["orders"], waiting["orders"]);
+
+        lab.publish(&original)?;
+        let restart = lab.command("auto").arg("1").output()?;
+        assert_eq!(restart.status.code(), Some(1));
+        let resumed: Value = serde_json::from_slice(&restart.stdout)?;
+        for field in ["decision", "reason", "orders", "spent", "reserved"] {
+            assert_eq!(resumed[field], stopped[field], "{change} {field}");
+        }
+        assert_eq!(lab.git(&["rev-parse", "main"])?, base);
+    }
     Ok(())
 }
 

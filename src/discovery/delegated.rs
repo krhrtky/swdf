@@ -151,10 +151,17 @@ fn sum(mut values: impl Iterator<Item = u64>) -> Result<u64> {
         .context("COUNT_OVERFLOW")
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum Exclusion {
+    Rule(Eligibility),
+    IssueBlocked,
+    IssueEscalated,
+}
+
 fn proposal(
     rule: &Rule,
     rows: &[&Reading],
-    exclusion: Option<Eligibility>,
+    exclusion: Option<Exclusion>,
 ) -> Result<(Candidate, Value)> {
     let version = sum(rows.iter().map(|r| r.revision))?;
     let first_seen = rows
@@ -174,21 +181,31 @@ fn proposal(
         rule.limit,
     );
     let (recommendation, eligibility, reason) = match exclusion {
-        Some(Eligibility::AlreadyAssigned) => {
+        Some(Exclusion::IssueBlocked) => ("DEFER", Eligibility::Defer, "ISSUE_BLOCKED"),
+        Some(Exclusion::IssueEscalated) => ("ESCALATE", Eligibility::Escalate, "ISSUE_ESCALATED"),
+        Some(Exclusion::Rule(Eligibility::AlreadyAssigned)) => {
             ("DEFER", Eligibility::AlreadyAssigned, "ALREADY_ASSIGNED")
         }
-        Some(Eligibility::AlreadyProcessed) => (
+        Some(Exclusion::Rule(Eligibility::AlreadyProcessed)) => (
             "DECLINE",
             Eligibility::AlreadyProcessed,
             "ALREADY_PROCESSED",
         ),
-        Some(Eligibility::Resolved) => ("DECLINE", Eligibility::Resolved, "RESOLVED"),
-        Some(Eligibility::LimitReached) => ("DEFER", Eligibility::LimitReached, "LIMIT_REACHED"),
-        Some(Eligibility::Escalate) => ("ESCALATE", Eligibility::Escalate, "CONFLICT"),
-        Some(Eligibility::Defer) if measured.1 == Eligibility::Eligible => {
+        Some(Exclusion::Rule(Eligibility::Resolved)) => {
+            ("DECLINE", Eligibility::Resolved, "RESOLVED")
+        }
+        Some(Exclusion::Rule(Eligibility::LimitReached)) => {
+            ("DEFER", Eligibility::LimitReached, "LIMIT_REACHED")
+        }
+        Some(Exclusion::Rule(Eligibility::Escalate)) => {
+            ("ESCALATE", Eligibility::Escalate, "CONFLICT")
+        }
+        Some(Exclusion::Rule(Eligibility::Defer)) if measured.1 == Eligibility::Eligible => {
             ("DEFER", Eligibility::Defer, "REPRODUCTION_REQUIRED")
         }
-        Some(Eligibility::Decline) => ("DECLINE", Eligibility::Decline, "EXCLUDED"),
+        Some(Exclusion::Rule(Eligibility::Decline)) => {
+            ("DECLINE", Eligibility::Decline, "EXCLUDED")
+        }
         _ => measured,
     };
     let candidate = Candidate {
@@ -225,6 +242,20 @@ pub fn collect(
     rules: &[Rule],
     exclusions: &BTreeMap<String, Eligibility>,
 ) -> Result<Batch> {
+    collect_with(raw, previous, source, now, max_age, rules, |id| {
+        exclusions.get(id).copied().map(Exclusion::Rule)
+    })
+}
+
+pub(crate) fn collect_with(
+    raw: &Value,
+    previous: &Value,
+    source: &str,
+    now: u64,
+    max_age: u64,
+    rules: &[Rule],
+    exclusion: impl Fn(&str) -> Option<Exclusion>,
+) -> Result<Batch> {
     validate_rules(rules)?;
     ensure!(identifier(source), "INVALID_SOURCE");
     let current = Snapshot::read(raw, source)?;
@@ -246,7 +277,7 @@ pub fn collect(
     }
     let (candidates, details): (Vec<_>, Vec<_>) = groups
         .into_iter()
-        .map(|(id, rows)| proposal(allowed[id], &rows, exclusions.get(id).copied()))
+        .map(|(id, rows)| proposal(allowed[id], &rows, exclusion(id)))
         .collect::<Result<Vec<_>>>()?
         .into_iter()
         .unzip();

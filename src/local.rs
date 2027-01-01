@@ -76,14 +76,15 @@ impl Factory {
         })
     }
 
-    fn authorize(&self, job: &Job) -> Result<()> {
+    fn authorize(&self, job: &Job) -> Result<u64> {
         ensure!(job.stopped.is_none(), "STOPPED");
-        if let Some(permit) = &self.profile.permit {
-            permit.guard(self.now)?;
-        }
+        let now = match &self.profile.permit {
+            Some(permit) => permit.guard(self.now)?,
+            None => self.now,
+        };
         ensure!(self.product.tip()? == self.profile.base, "BASE_MISMATCH");
         if let Some(at) = job.accepted_at {
-            ensure!(self.now >= at && self.now - at < 1800, "EXPIRED");
+            ensure!(now >= at && now - at < 1800, "EXPIRED");
         }
         let envelope = self.ledger.envelope()?;
         ensure!(envelope["data"] == self.profile.request, "REQUEST_MISMATCH");
@@ -92,12 +93,12 @@ impl Factory {
             profile::mock_key(self.profile.signer())
                 .public_key()
                 .as_ref(),
-            &current(&self.profile, self.now, &self.profile.health(self.now)),
+            &current(&self.profile, now, &self.profile.health(now)),
             readiness::Trigger::Scan,
             readiness::Slot::Free,
         )?;
         ensure!(decision == readiness::Admission::Admit, "BLOCKED");
-        Ok(())
+        Ok(now)
     }
 
     fn input(&self, job: &Job, attempt: usize) -> Result<Vec<u8>> {
@@ -331,8 +332,9 @@ impl Factory {
             }
             let result = match job.phase {
                 Phase::Held | Phase::Incident | Phase::Merged => break,
-                Phase::Queued => self.authorize(&job).and_then(|()| {
-                    job.accepted_at = Some(self.now);
+                Phase::Queued => self.authorize(&job).and_then(|now| {
+                    self.now = now;
+                    job.accepted_at = Some(now);
                     job.phase = Phase::Admitted;
                     self.ledger.record(&mut job, self.now, "ADMIT")
                 }),

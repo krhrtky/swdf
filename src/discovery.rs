@@ -1,5 +1,6 @@
 pub mod delegated;
 mod host;
+pub(crate) mod publication;
 mod source;
 
 use crate::assessment::selection::{Candidate, Eligibility};
@@ -8,6 +9,7 @@ use anyhow::{Context, Result, ensure};
 pub use host::{monitor, scan, status, watch};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+pub(crate) use source::{FetchedIssue, IssueRef, IssueSnapshot, repository_parts};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
