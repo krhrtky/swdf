@@ -2077,12 +2077,14 @@ fn a96_replacing_either_repository_id_or_moving_main_invalidates_the_base() -> R
 fn a97_losing_registration_blocks_new_work_but_not_reconciliation() -> Result<()> {
     let dir = issue_lab()?;
     let first_runner = runner_lock(dir.path())?;
+    let inherited = first_runner.0.try_clone()?;
     assert_eq!(
         runner_lock(dir.path()).unwrap_err().to_string(),
         "INSTANCE_ALREADY_RUNNING"
     );
     drop(first_runner);
     let _next_runner = runner_lock(dir.path())?;
+    drop(inherited);
     simulate(&dir, json!({"lose_reply":"merge"}))?;
     let sent = issue_round(&dir, 0, open_issue)?;
     assert_eq!(sent["decision"], "RECONCILE");

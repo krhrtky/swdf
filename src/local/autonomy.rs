@@ -7,6 +7,7 @@ mod registry;
 mod store;
 
 use super::*;
+use crate::PatrolLock;
 use crate::discovery::publication::{self, DevelopmentRepo};
 use crate::{
     assessment::selection::{self, Decision, Eligibility, Scope},
@@ -71,10 +72,9 @@ fn lock(dir: &Path) -> Result<File> {
     Ok(file)
 }
 
-fn runner_lock(dir: &Path) -> Result<File> {
+fn runner_lock(dir: &Path) -> Result<PatrolLock> {
     let file = lock_file(dir, "runner.lock")?;
-    flock(&file, FlockOperation::NonBlockingLockExclusive).context("INSTANCE_ALREADY_RUNNING")?;
-    Ok(file)
+    PatrolLock::try_acquire(file).context("INSTANCE_ALREADY_RUNNING")
 }
 
 fn lock_file(dir: &Path, name: &str) -> Result<File> {

@@ -1,11 +1,11 @@
 use super::{Draft, Policy, hash, parse, proposals, source};
+use crate::PatrolLock;
 use crate::assessment::selection::rank;
 use anyhow::{Context, Result, ensure};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
-use rustix::fs::{FlockOperation, flock};
 use serde_json::{Value, json};
 use std::{
-    fs::{self, File, OpenOptions},
+    fs::{self, OpenOptions},
     io::{self, Write},
     path::{Path, PathBuf},
     thread,
@@ -14,15 +14,6 @@ use std::{
 
 pub(super) fn now() -> Result<u64> {
     Ok(SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs())
-}
-
-struct PatrolLock(File);
-
-impl Drop for PatrolLock {
-    fn drop(&mut self) {
-        // 並行起動した子プロセスに一時的に複製された記述子の close を待たない。
-        let _ = flock(&self.0, FlockOperation::Unlock);
-    }
 }
 
 struct Host {
@@ -117,8 +108,7 @@ impl Host {
             .create_new(fresh)
             .truncate(false)
             .open(&lock)?;
-        flock(&owner, FlockOperation::NonBlockingLockExclusive).context("PATROL_BUSY")?;
-        let lock = PatrolLock(owner);
+        let lock = PatrolLock::try_acquire(owner).context("PATROL_BUSY")?;
         let mut db = if fresh {
             ensure!(!file.exists(), "UNEXPECTED_LEDGER");
             Connection::open(file)?
