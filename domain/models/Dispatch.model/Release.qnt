@@ -11,7 +11,7 @@ module Release {
   val AllVars = (Vars, Network)
   pure val Ops = ["createRef", "createPR", "publishStatus", "merge"]
 
-  action init = all {
+  action ReleaseInit = all {
     DispatchInit, live' = true, stage' = "IDLE", remote' = "NONE",
     issued' = [], sent' = [], confirmed' = [],
   }
@@ -89,7 +89,7 @@ module Release {
     Read, live' = live, remote' = remote, issued' = issued, sent' = sent, confirmed' = confirmed,
   }
 
-  action step = any {
+  action ReleaseNext = any {
     Local, Prepare, Revoke, Claim, Transmit, Uncertain, Resolve, Record, Stop, Fenced,
   }
 }

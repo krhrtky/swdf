@@ -67,7 +67,9 @@ pub struct Profile {
 
 impl Profile {
     pub fn new(base: &str) -> Result<Self> {
-        let revision = contract::parse(include_bytes!("../../spec/pager-revision.json"))?;
+        let revision = contract::parse(include_bytes!(
+            "../../verification/fixtures/pager-revision.json"
+        ))?;
         validate_revision(&revision)?;
         let mut order = revision["order"].clone();
         order["base"] = json!(base);

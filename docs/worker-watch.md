@@ -1,6 +1,6 @@
 # worker を別端末から観察する TUI
 
-**設計案。** [工場本体の設計](design.md) の対象外。保守者は、今の工程、直接起動した子プロセス、待ち先、最終確認時刻を読み取り専用の画面で確認できる。判断の根拠は [ADR 0008](adr/0008-worker-watch.md)、要件と受入例は [R41〜R46・A67〜A81](../spec/worker-watch.md) に示す。
+**設計案。** [工場本体の設計](design.md) の対象外。保守者は、今の工程、直接起動した子プロセス、待ち先、最終確認時刻を読み取り専用の画面で確認できる。判断の根拠は [ADR 0008](adr/0008-worker-watch.md)、要件と受入例は [R41〜R46・A67〜A81](../domain/operations/worker-watch.md) に示す。
 
 ## 1. 実行を選んで追う
 
@@ -70,7 +70,7 @@ UTF-8 の JSON Lines で、各行に版 `v=1`、実行 ID `run`（128 ビット�
 | `wait` | `for, nextMs, deadlineMs` | `CI / CONFIRM` の次回照会予定と期限。両方とも実行開始からの値。次の step で解除 |
 | `mark` | `state, pr?, reason?` | 確定した時点の状態。PR 番号は取得後だけ。送信準備、応答、反映確認を区別する |
 | `measurement` | `choice, arguments?, input?, controls?, candidates?` | 検査ごとの失敗数、対照の成功数、適格件数、選定結果。選定前の停止と候補なしを区別する |
-| `job` | `cycle, profile, attempt, phase, pending?` | [案件の状態](../spec/factory.md#5-状態停止改善)。予約前の attempt は 0。pending は照会対象の `createRef / createPR / publishStatus / merge` のみ |
+| `job` | `cycle, profile, attempt, phase, pending?` | [案件の状態](../domain/factory/contract.md#5-状態停止改善)。予約前の attempt は 0。pending は照会対象の `createRef / createPR / publishStatus / merge` のみ |
 | `cycle` | `cycle, result, profile?, attempt?, reason?` | 巡回終了。結果は案件の phase または `WAIT / RECONCILE / IDLE` |
 | `outcome` | `cycle, result` | 元の巡回に対応する利用結果。`OBSERVED / REEVALUATE / SUSPENDED / OVERDUE` |
 | `beat` | なし | 記録側の定期更新。工程の開始時刻を変えない |

@@ -61,7 +61,7 @@
 | GH4　[マージキュー](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-a-merge-queue) と [非同期 API](https://docs.github.com/en/rest/pulls/pulls#merge-a-pull-request-asynchronously) | キューは別 SHA と先行 PR を含み得る。非同期 API は GitHub の推奨だが受付・キュー参加・適用の区別が必要。初期の単独 PR からは除外し、必須の導入先では停止 |
 | GH5　[Webhook の再送](https://docs.github.com/en/webhooks/using-webhooks/best-practices-for-using-webhooks) と [安全な実行](https://docs.github.com/en/actions/reference/security/secure-use) | 配送は照会のきっかけとして扱う。権限のある環境で候補コードを起動しない |
 
-上記からは、導入先の自動マージ許可、保護ルール、既存 CI の隔離、実タスクでの見逃し率は決まらない。採否を決めるための実験と不合格時の扱いを [受入基準](../spec/acceptance.md) に定める。
+上記からは、導入先の自動マージ許可、保護ルール、既存 CI の隔離、実タスクでの見逃し率は決まらない。採否を決めるための実験と不合格時の扱いを [受入基準](../verification/acceptance.md) に定める。
 
 ## 6. 故障から導く工場の認定条件
 
@@ -89,7 +89,7 @@ Lauren Tan 氏の [プロジェクトに関する投稿](https://x.com/poteto/st
 | 同 §11.3〜11.5（073〜075）、§12.6（082）。報告の重複、取得不能、重要度の誤分類を区別し、不採用の理由も残す | R25・R26。取得漏れを分類精度の分母から切り分け、不採用も独立評価する。個別承認では外部からの自動収集・起票は保留。委任時の読取条件は第8節に記載 |
 | pstack [Prototype](https://github.com/cursor/plugins/blob/aa9d1dfec8a1e0a24e6cd71fb4f85d8ce66e75cb/pstack/skills/poteto-mode/playbooks/prototype.md#L7-L14)、[Hillclimb](https://github.com/cursor/plugins/blob/aa9d1dfec8a1e0a24e6cd71fb4f85d8ce66e75cb/pstack/skills/poteto-mode/playbooks/hillclimb.md#L7-L18)、[Explain the Number](https://github.com/cursor/plugins/blob/aa9d1dfec8a1e0a24e6cd71fb4f85d8ce66e75cb/pstack/skills/principle-explain-the-number/SKILL.md#L7-L14)。隔離した試作、測定器の感度確認と固定、処理省略の排除 | R27。比較条件を事前登録し、測定不能と反証を区別。既知不良は既存の再現例を利用できる |
 | S4 は無益な指摘への反応、O4 は行動すべき場合と控える場合の両方を評価。EPUB §12.5（081）は経験を採用済み規則から分ける | R28・R29。4種類の推奨判断を反復して調べ、改善案を人の承認と再認定にかける。4種類・各2回以上は本設計の下限であり実運用の精度保証ではない |
-| [Q04 と M29](../spec/acceptance.md#判定器の変異を検出したと認める条件) の反例。既知不良が通過した試行と結果不明の試行を重ねると、欠落を先に処理する判定器は停止理由を失う | R30。R15 の優先順位を反復試験にも適用する。外部事例からの推定ではなく、仕様検査で再現可能な故障 |
+| [Q04 と M29](../verification/acceptance.md#判定器の変異を検出したと認める条件) の反例。既知不良が通過した試行と結果不明の試行を重ねると、欠落を先に処理する判定器は停止理由を失う | R30。R15 の優先順位を反復試験にも適用する。外部事例からの推定ではなく、仕様検査で再現可能な故障 |
 
 ## 8. 観測から次の仕事を選ぶ
 
@@ -103,7 +103,7 @@ Lauren Tan 氏の [プロジェクトに関する投稿](https://x.com/poteto/st
 | S1　[StrongDM の外部シナリオ](https://factory.strongdm.ai/) と B1・B6 の利用結果からの再評価 | R35。実装者から独立した観測で、マージ済みの版と目標達成を照合する。未達なら別の仮説を他候補と比較する | A39・A51〜A53 |
 | B5 の操作識別・再照会、B6 の経験とルール採用の分離 | R34〜R36。再起動で既発操作を繰り返さない。結果を次の選定に利用し、権限と検査基準の変更は人の審査に戻す | A41・A47〜A48・A50・A53 |
 
-署名済みの委任、独立した案件別認可、観測が確定するまで同一対象の次の一件を待つ制約は、[SWDF の設計判断](adr/0005-delegated-autonomy.md) である。参考事例だけで導入条件を満たしたとは判断せず、[二巡の実証](../spec/acceptance.md#委任による自律運転) を求める。
+署名済みの委任、独立した案件別認可、観測が確定するまで同一対象の次の一件を待つ制約は、[SWDF の設計判断](adr/0005-delegated-autonomy.md) である。参考事例だけで導入条件を満たしたとは判断せず、[二巡の実証](../verification/acceptance.md#委任による自律運転) を求める。
 
 ## 9. Noodle から採る検査
 
@@ -111,9 +111,9 @@ Lauren Tan 氏の [プロジェクトに関する投稿](https://x.com/poteto/st
 
 | 出典で確認できたこと | SWDF での判断と検査 |
 |---|---|
-| N1　[指示の読込み](https://github.com/poteto/noodle/blob/82d2921c52370f23f29086de81ccfb600939c037/dispatcher/skill_bundle.go#L19-L98)にはスキルの解決結果が `ErrNotFound` なら警告を返す分岐と、Codex 用の容量を超える参照ファイルを省き、その旨を追記する分岐がある | 指示と資料を一緒に扱う。承認条件を含む資料の欠落は実行結果を変え得るので、[I01〜I03](../spec/codex-execution.md#指示と参照資料の固定) で入力の順序と上限を、[I04・I05](../spec/codex-execution.md#実装受入時に照合する観測) で資料の過不足と起動直前の同一性を検査する。上限値は使用先で定める |
-| N2　[中断試験](https://github.com/poteto/noodle/blob/82d2921c52370f23f29086de81ccfb600939c037/internal/integration/resilience_test.go#L60-L195)は、中断なしの結果と、台帳確定前・外部成功後・表示更新中からの復旧結果を比較する。外部成功の例では特定の操作を成功済みとして扱っている | [D08・D09](design.md#中断なしの対照と比較する) では送信先の記録と工場から読める証拠を分ける。照合できる場合だけ対照と同じ確定結果を要求し、照合不能なら消費済み・再送0を要求する。[応答喪失の対照試験](../spec/Dispatch.model/Dispatch.md#応答を失った経路と対照の比較)で到達可能性も検査する |
+| N1　[指示の読込み](https://github.com/poteto/noodle/blob/82d2921c52370f23f29086de81ccfb600939c037/dispatcher/skill_bundle.go#L19-L98)にはスキルの解決結果が `ErrNotFound` なら警告を返す分岐と、Codex 用の容量を超える参照ファイルを省き、その旨を追記する分岐がある | 指示と資料を一緒に扱う。承認条件を含む資料の欠落は実行結果を変え得るので、[I01〜I03](../domain/factory/codex-execution.md#指示と参照資料の固定) で入力の順序と上限を、[I04・I05](../domain/factory/codex-execution.md#実装受入時に照合する観測) で資料の過不足と起動直前の同一性を検査する。上限値は使用先で定める |
+| N2　[中断試験](https://github.com/poteto/noodle/blob/82d2921c52370f23f29086de81ccfb600939c037/internal/integration/resilience_test.go#L60-L195)は、中断なしの結果と、台帳確定前・外部成功後・表示更新中からの復旧結果を比較する。外部成功の例では特定の操作を成功済みとして扱っている | [D08・D09](design.md#中断なしの対照と比較する) では送信先の記録と工場から読める証拠を分ける。照合できる場合だけ対照と同じ確定結果を要求し、照合不能なら消費済み・再送0を要求する。[応答喪失の対照試験](../domain/models/Dispatch.model/Dispatch.md#応答を失った経路と対照の比較)で到達可能性も検査する |
 | N3　[表示の版の試験](https://github.com/poteto/noodle/blob/82d2921c52370f23f29086de81ccfb600939c037/internal/projection/projection_test.go#L468-L492)は同一、次版、欠落、逆行の4例で再取得の要否を区別する | [D10](design.md#中断なしの対照と比較する) で同じ4例を R38・R40 に適用する。通知から許可を復元しない。画面更新の専用ストレージは導入しない |
-| N4　[工程の選定](https://github.com/poteto/noodle/blob/82d2921c52370f23f29086de81ccfb600939c037/docs/concepts/scheduling.md#L3-L16)では現在の作業情報からエージェントが計画を提案し、実行側が検査する。[設計文書](https://github.com/poteto/noodle/blob/82d2921c52370f23f29086de81ccfb600939c037/brain/architecture.md#L100-L104)には工程ごとに main 経由で成果を渡す構成もある | 提案と認可の分離は [R33・R34](../spec/factory.md) にある。順位は固定し、別のスケジューラを追加しない。工程間の統合は R03〜R10 の独立検証・公開前提を崩すため、B から固定した H を一度だけ統合する |
+| N4　[工程の選定](https://github.com/poteto/noodle/blob/82d2921c52370f23f29086de81ccfb600939c037/docs/concepts/scheduling.md#L3-L16)では現在の作業情報からエージェントが計画を提案し、実行側が検査する。[設計文書](https://github.com/poteto/noodle/blob/82d2921c52370f23f29086de81ccfb600939c037/brain/architecture.md#L100-L104)には工程ごとに main 経由で成果を渡す構成もある | 提案と認可の分離は [R33・R34](../domain/factory/contract.md) にある。順位は固定し、別のスケジューラを追加しない。工程間の統合は R03〜R10 の独立検証・公開前提を崩すため、B から固定した H を一度だけ統合する |
 
 採否の理由と制約は [ADR 0012](adr/0012-factory-boundaries.md#選択) にまとめた。

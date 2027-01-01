@@ -14,18 +14,18 @@ Factory は Quint、受付と公開の結合・Issue の待機と確定境界は
 
 ## 記述と検査の規約
 
-- 全探索するモデルでは、`<名前>.qnt` に状態と操作を、`MC<名前>.qnt` に独立に要求する性質と成立例を置く。`MC<名前>.cfg` は定数・検査項目を選び、標準の入口を `INIT init` と `NEXT step` にする。[Dispatch](../../spec/Dispatch.model/Dispatch.qnt) と [MCDispatch](../../spec/Dispatch.model/MCDispatch.qnt) が一例である。
-- [MCRelease](../../spec/Dispatch.model/MCRelease.qnt) は受付単体と同じ性質を検査する。応答喪失の比較は通常の遷移を `Follow` で絞る。[履歴再生](../../spec/Dispatch.model/Replay.qnt) は `ReplayNext` で次の状態と記録の一致を要求する。どちらも試験専用の成功経路を加えない。
+- 全探索するモデルでは、`<名前>.qnt` に状態と操作を、`MC<名前>.qnt` に独立に要求する性質と成立例を置く。`MC<名前>.cfg` は定数・検査項目を選び、標準の入口を `INIT init` と `NEXT step` にする。[Dispatch](../../domain/models/Dispatch.model/Dispatch.qnt) と [MCDispatch](../../domain/models/Dispatch.model/MCDispatch.qnt) が一例である。
+- [MCRelease](../../domain/models/Dispatch.model/MCRelease.qnt) は受付単体と同じ性質を検査する。応答喪失の比較は通常の遷移を `Follow` で絞る。[履歴再生](../../domain/models/Dispatch.model/Replay.qnt) は `ReplayNext` で次の状態と記録の一致を要求する。どちらも試験専用の成功経路を加えない。
 - 操作順を指定する試験、有限集合の列挙、サンプリングも Quint で記述する。全探索した範囲は [TLC の設定](../../README.md#tlc-による全探索) ごとに示す。
-- [変換](../../spec/compile.sh) は一時ディレクトリで行う。生成した TLA+ は編集せず、リポジトリに保存しない。変異は遷移を定義した Quint の一時コピーだけに入れ、再変換する。
+- [変換](../../tools/compile.sh) は一時ディレクトリで行う。生成した TLA+ は編集せず、リポジトリに保存しない。変異は遷移を定義した Quint の一時コピーだけに入れ、再変換する。
 
 ## 規約の検査
 
 [準拠検査の実行手順](../../README.md#adr-0023-の準拠検査) を使う。通常の Rust 試験ではファイル構成、標準の入口、設定で有効な検査項目を確認する。Quint・TLC を使う試験では定義の配置、モデル間の参照、全探索の件数を照合する。
 
-- [検査対象と期待値](../../tests/adr_0023/main.rs) の `CASES` は設定ファイルと独立に持つ。モデルや検査項目を追加・変更する場合は、根拠となる仕様と一緒に期待値を更新する。`MCRelease` は `MCDispatch` の項目を継承するため、追加の性質だけを記載する。`FactorySpots.cfg` は `MCFactory.qnt` を使う追加設定である。
+- [検査対象と期待値](../../tests/adr_0023/main.rs) の `CASES` は設定ファイルと独立に持つ。モデルや検査項目を追加・変更する場合は、根拠となる仕様と一緒に期待値を更新する。`MCRelease` は `MCDispatch` の項目を、[MCApplication](0024-application-contract.md) は両方の項目を継承するため、追加の性質だけを記載する。`FactorySpots.cfg` は `MCFactory.qnt` を使う追加設定である。
 - [Quint の構文検査](../../tests/adr_0023/quint.rs) では `Follow` と `ReplayNext` に `step` との論理積を求める。再生では `next(Visible)` と `Trace.nth(next(i) - 1)` の一致を検査する。同値な別の書き方を採用する場合も、通常の遷移を迂回できないことを確認して検証器と試験を更新する。
 
 ## 検証の範囲
 
-[受付と公開](../../spec/Dispatch.model/Dispatch.md#結合検査の再現) と [Issue の待機と確定](../../spec/autonomy.md#issue-状態とトランザクションの検査) では、移行前後の標準設定で初期状態・到達状態・遷移を照合した。成立例や欠陥を入れた検査では、指定した性質に対する反例を要求する。照合結果は記載した有限の設定に限る。SQLite、外部サービス、実装の全実行履歴への適合性は別に検査する。
+[受付と公開](../../domain/models/Dispatch.model/Dispatch.md#結合検査の再現) と [Issue の待機と確定](../../domain/autonomy/autonomy.md#issue-状態とトランザクションの検査) では、移行前後の標準設定で初期状態・到達状態・遷移を照合した。成立例や欠陥を入れた検査では、指定した性質に対する反例を要求する。照合結果は記載した有限の設定に限る。SQLite、外部サービス、実装の全実行履歴への適合性は別に検査する。

@@ -343,7 +343,10 @@ mod tests {
     use super::*;
 
     fn signed() -> (Value, Vec<u8>) {
-        let vector = parse(include_bytes!("../spec/approval-vector.json")).unwrap();
+        let vector = parse(include_bytes!(
+            "../verification/fixtures/approval-vector.json"
+        ))
+        .unwrap();
         let key = STANDARD
             .decode(vector["testPublicKey"].as_str().unwrap())
             .unwrap();

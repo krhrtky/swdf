@@ -1,6 +1,6 @@
 # ADR 0004　Quint で仕様を書き、TLC で全探索する
 
-**状態**　採用。[工場の5モデル](../../spec/Factory.model) の遷移、要求する性質、成立例を Quint で管理する。[ADR 0023](0023-quint-models.md) で [Dispatch と Release の結合モデル](../../spec/Dispatch.model/Dispatch.md) と [Issue の待機・確定境界](../../spec/autonomy.md#issue-状態とトランザクションの検査) にも同じ方式を適用する。
+**状態**　採用。[工場の5モデル](../../domain/models/Factory.model) の遷移、要求する性質、成立例を Quint で管理する。[ADR 0023](0023-quint-models.md) で [Dispatch と Release の結合モデル](../../domain/models/Dispatch.model/Dispatch.md) と [Issue の待機・確定境界](../../domain/autonomy/autonomy.md#issue-状態とトランザクションの検査) にも同じ方式を適用する。
 
 ## 判断の根拠
 
@@ -12,13 +12,13 @@
 
 | 検査 | 確かめること |
 |---|---|
-| [操作順を指定した10シナリオ](../../spec/Factory.model/Scenarios.qnt) | 送信の競合、失効、応答喪失時の照会に加え、承認と受付の競合や通知欠落を再現する。禁止した操作が失敗し、必要な照会が成功することを確かめる |
-| [正常系と障害系の到達判定](../../spec/acceptance.md#主認定モデルで必須とする到達状態) | 個別の操作だけを呼ぶテストでは、遷移を選ぶ `step` から送信操作 `Issue` が抜けても検出できない。主・認定モデルの各環境で、試行回数と必須状態ごとの到達数を照合する |
-| [有限状態の全探索](../../spec/acceptance.md#3-形式仕様の読み方) | Quint の[公式コンパイラ](https://quint.sh/docs/quint)と Apalache で TLA+ に変換し、TLC で不変条件、遷移前後の性質、デッドロックを検査する。[診断・受付・受付後の3モデル](../../spec/readiness.md#実装前の形式検証)では活性の前提も明示する |
+| [操作順を指定した10シナリオ](../../domain/models/Factory.model/Scenarios.qnt) | 送信の競合、失効、応答喪失時の照会に加え、承認と受付の競合や通知欠落を再現する。禁止した操作が失敗し、必要な照会が成功することを確かめる |
+| [正常系と障害系の到達判定](../../verification/acceptance.md#主認定モデルで必須とする到達状態) | 個別の操作だけを呼ぶテストでは、遷移を選ぶ `step` から送信操作 `Issue` が抜けても検出できない。主・認定モデルの各環境で、試行回数と必須状態ごとの到達数を照合する |
+| [有限状態の全探索](../../verification/acceptance.md#3-形式仕様の読み方) | Quint の[公式コンパイラ](https://quint.sh/docs/quint)と Apalache で TLA+ に変換し、TLC で不変条件、遷移前後の性質、デッドロックを検査する。[診断・受付・受付後の3モデル](../../domain/admission/readiness.md#実装前の形式検証)では活性の前提も明示する |
 | 成立例と変異 | 成功する経路があることを確認する。遷移定義だけに欠陥を入れ、独立に定めた性質に対して所定の反例が得られることを確かめる |
 
 ## 到達条件と限界
 
-[主モデル](../../spec/Factory.model/Factory.qnt) と [認定モデル](../../spec/Factory.model/Certification.qnt) はシミュレーションと全探索で同じ `init` と `step` を使う。正常系では毎回の送信と完了を要求する。障害系では送信準備まで障害の発生を遅らせ、未達と拒否など両立しない結果を別々の経路で調べる。全探索は `environment = "all"` とし、競合や障害発生の時期を制限しない。
+[主モデル](../../domain/models/Factory.model/Factory.qnt) と [認定モデル](../../domain/models/Factory.model/Certification.qnt) はシミュレーションと全探索で同じ `init` と `step` を使う。正常系では毎回の送信と完了を要求する。障害系では送信準備まで障害の発生を遅らせ、未達と拒否など両立しない結果を別々の経路で調べる。全探索は `environment = "all"` とし、競合や障害発生の時期を制限しない。
 
-変換と探索には JVM とローカル通信が必要になる。変換結果の食い違いを防ぐため、Factory の5モデルでは履歴再生にも通常の全探索に使った生成物を用いる。[Dispatch の履歴再生](../../spec/Dispatch.model/Dispatch.md#履歴との接続) では通常の遷移定義と2通りの履歴を一緒に変換し、同じ生成物で両者を照合する。有限の設定を超える進行保証や実装の全履歴への適合性は、これらの検査だけでは確かめられない。
+変換と探索には JVM とローカル通信が必要になる。変換結果の食い違いを防ぐため、Factory の5モデルでは履歴再生にも通常の全探索に使った生成物を用いる。[Dispatch の履歴再生](../../domain/models/Dispatch.model/Dispatch.md#履歴との接続) では通常の遷移定義と2通りの履歴を一緒に変換し、同じ生成物で両者を照合する。有限の設定を超える進行保証や実装の全履歴への適合性は、これらの検査だけでは確かめられない。

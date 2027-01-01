@@ -12,7 +12,9 @@ pub(super) fn repository_id(name: &str, _: u64) -> Result<String> {
 }
 
 fn lab(updates: Value) -> Result<TempDir> {
-    let mut settings = contract::parse(include_bytes!("../../../spec/autonomy.example.json"))?;
+    let mut settings = contract::parse(include_bytes!(
+        "../../../domain/autonomy/autonomy.example.json"
+    ))?;
     for (key, value) in updates.as_object().unwrap() {
         settings[key] = value.clone();
     }
@@ -42,7 +44,9 @@ fn first(state: &Value) -> &Value {
 }
 
 fn issue_config() -> Result<Value> {
-    let mut config = contract::parse(include_bytes!("../../../spec/autonomy.example.json"))?;
+    let mut config = contract::parse(include_bytes!(
+        "../../../domain/autonomy/autonomy.example.json"
+    ))?;
     config["repository"] = json!("example/product");
     config["profiles"][0]["issue"] = json!({"repository":"example/product","number":23});
     Ok(config)
@@ -61,10 +65,10 @@ const INITIAL: &str = "2026-01-01T00:00:00Z";
 const UPDATED: &str = "2026-01-02T00:00:00Z";
 
 fn issue_body() -> &'static str {
-    include_str!("../../../spec/autonomy.md")
+    include_str!("../../../domain/autonomy/autonomy.md")
         .split_once("```markdown\n")
         .and_then(|(_, rest)| rest.split_once("\n```"))
-        .expect("Issue example in spec/autonomy.md")
+        .expect("Issue example in domain/autonomy/autonomy.md")
         .0
 }
 
@@ -1488,7 +1492,9 @@ fn a53_watchdog_remembers_a_transient_qualification_failure() -> Result<()> {
 
 #[test]
 fn inventory_and_search_share_the_same_history_and_keep_their_own_criteria() -> Result<()> {
-    let mut cfg = contract::parse(include_bytes!("../../../spec/autonomy.example.json"))?;
+    let mut cfg = contract::parse(include_bytes!(
+        "../../../domain/autonomy/autonomy.example.json"
+    ))?;
     cfg["repo"] = json!(305);
     cfg["profiles"][0] = json!({"rule":{"id":"stock","goal":"inventory","priority":1,
         "min_samples":100,"limit":0,"audience":"倉庫担当者","hypothesis":"残数5以下で在庫警告を表示","refute":"残数5で警告なし、または6で警告"},

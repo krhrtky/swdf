@@ -2,7 +2,7 @@
 set -eu
 
 if [ "$#" -lt 2 ]; then
-  echo "usage: sh spec/compile.sh OUTPUT_DIR MODEL.qnt ..." >&2
+  echo "usage: sh tools/compile.sh OUTPUT_DIR MODEL.qnt ..." >&2
   exit 2
 fi
 

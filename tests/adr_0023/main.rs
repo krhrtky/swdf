@@ -30,29 +30,32 @@ impl Case {
 
 #[rustfmt::skip]
 const CASES: &[Case] = &[
-    Case { config: "spec/Factory.model/MCFactory.cfg", generated: 13906, distinct: 5561,
+    Case { config: "domain/models/Factory.model/MCFactory.cfg", generated: 13906, distinct: 5561,
         invariants: "TypeOK Complete Once ExactRefs Truthful Capability",
         properties: "Authorized Stable Validity" },
-    Case { config: "spec/Factory.model/FactorySpots.cfg", generated: 7755, distinct: 3216,
+    Case { config: "domain/models/Factory.model/FactorySpots.cfg", generated: 7755, distinct: 3216,
         invariants: "NoOldPass LostIsUnknown NoSendAfterStop WrongParentBlocked NoStaleEvidence",
         properties: "" },
-    Case { config: "spec/Factory.model/MCCertification.cfg", generated: 108943, distinct: 27652,
+    Case { config: "domain/models/Factory.model/MCCertification.cfg", generated: 108943, distinct: 27652,
         invariants: "CertType UnknownOnLapse CanReconcile",
         properties: "Certified Monitored NoRevival" },
-    Case { config: "spec/Factory.model/MCReadiness.cfg", generated: 3601, distinct: 926,
+    Case { config: "domain/models/Factory.model/MCReadiness.cfg", generated: 3601, distinct: 926,
         invariants: "ReadinessType AccessBounded EveryReason AdviceCorrect StageBounded FreshAssessment",
         properties: "DiagnosisReadOnly ReadinessProgress" },
-    Case { config: "spec/Factory.model/MCAdmission.cfg", generated: 7404, distinct: 2455,
+    Case { config: "domain/models/Factory.model/MCAdmission.cfg", generated: 7404, distinct: 2455,
         invariants: "AdmissionType QueueAtomic AdmitOnce Exclusive PendingReadable",
         properties: "BoundSignature ValidAdmission DelegatedOrder ScanDeadline JustifiedHold ScanProgress QueueProgress" },
-    Case { config: "spec/Factory.model/MCAutonomy.cfg", generated: 3438, distinct: 1304,
+    Case { config: "domain/models/Factory.model/MCAutonomy.cfg", generated: 3438, distinct: 1304,
         invariants: "AutonomyType CostAfterCheck HaltOnMiss OutcomeEvidence NextResponse AlternativeOnly",
         properties: "RepairOnly PendingReadOnly FixedOutcome QueryProgress ObservationProgress" },
-    Case { config: "spec/Dispatch.model/MCDispatch.cfg", generated: 20860, distinct: 2023,
+    Case { config: "domain/models/Dispatch.model/MCDispatch.cfg", generated: 20860, distinct: 2023,
         invariants: "Bounded Once CurrentProof Version MergeEvidence",
         properties: "Approval Idempotent Trial Decision Order" },
-    Case { config: "spec/Dispatch.model/MCRelease.cfg", generated: 97864, distinct: 9097,
+    Case { config: "domain/models/Dispatch.model/MCRelease.cfg", generated: 97864, distinct: 9097,
         invariants: "Ordered Applied", properties: "Authorized NoResend" },
+    Case { config: "domain/models/Dispatch.model/MCApplication.cfg", generated: 43840, distinct: 10394,
+        invariants: "BoundApproval CurrentAnswer FrozenCandidate VerifiedHandoff",
+        properties: "PinnedTrial Repairable FreshWrite" },
     Case { config: "src/local/IssueWait.model/MCIssueWait.cfg", generated: 39165, distinct: 11784,
         invariants: "TypeOK Reservation Consistent Available", properties: "Safety" },
     Case { config: "src/local/IssueWait.model/MCTransactions.cfg", generated: 329, distinct: 137,
@@ -131,8 +134,15 @@ fn check_config(case: &Case, text: &str) -> Result<()> {
             "{key} {value} が1件必要です"
         );
     }
+    let inherited: &[&str] = match case.config {
+        "domain/models/Dispatch.model/MCRelease.cfg" => &["MCDispatch.cfg"],
+        "domain/models/Dispatch.model/MCApplication.cfg" => &["MCDispatch.cfg", "MCRelease.cfg"],
+        _ => &[],
+    };
     let shared = CASES.iter().filter(|c| {
-        case.config.ends_with("/MCRelease.cfg") && c.config.ends_with("/MCDispatch.cfg")
+        inherited
+            .iter()
+            .any(|file| Path::new(c.config).ends_with(file))
     });
     for model in std::iter::once(case).chain(shared) {
         for (kind, names) in [
@@ -163,11 +173,11 @@ fn check_tree(root: &Path) -> Result<Vec<PathBuf>> {
     let mut files = BTreeSet::new();
     collect(root, root, &mut files)?;
     let mut required = BTreeSet::from([
-        PathBuf::from("spec/Factory.model/Scenarios.qnt"),
-        PathBuf::from("spec/Factory.model/Campaign.qnt"),
-        PathBuf::from("spec/Factory.model/Discovery.qnt"),
-        PathBuf::from("spec/Factory.model/Pager.qnt"),
-        PathBuf::from("spec/Dispatch.model/Replay.qnt"),
+        PathBuf::from("domain/models/Factory.model/Scenarios.qnt"),
+        PathBuf::from("domain/models/Factory.model/Campaign.qnt"),
+        PathBuf::from("domain/models/Factory.model/Discovery.qnt"),
+        PathBuf::from("domain/models/Factory.model/Pager.qnt"),
+        PathBuf::from("domain/models/Dispatch.model/Replay.qnt"),
     ]);
     for case in CASES {
         let module = case.module();
@@ -240,6 +250,21 @@ fn disabled_checks_and_changed_entry_points_are_rejected() -> Result<()> {
 }
 
 #[test]
+fn application_checks_admission_publication_and_evidence_together() -> Result<()> {
+    let case = CASES
+        .iter()
+        .find(|c| c.config.ends_with("/MCApplication.cfg"))
+        .unwrap();
+    let original = fs::read_to_string(case.config)?;
+    check_config(case, &original)?;
+    for name in ["CurrentProof", "NoResend", "VerifiedHandoff", "FreshWrite"] {
+        let error = check_config(case, &original.replace(name, "")).unwrap_err();
+        ensure!(error.to_string().contains(name), "{error}");
+    }
+    Ok(())
+}
+
+#[test]
 fn orphaned_models_and_generated_sources_are_rejected() -> Result<()> {
     let tmp = tempfile::tempdir()?;
     let root = tmp.path();
@@ -253,10 +278,10 @@ fn orphaned_models_and_generated_sources_are_rejected() -> Result<()> {
     }
     check_tree(root)?;
     for name in [
-        "spec/Factory.model/Untracked.tla",
+        "domain/models/Factory.model/Untracked.tla",
         "Legacy.tla",
-        "spec/Factory.model/MCNew.qnt",
-        "spec/Factory.model/MCNew.cfg",
+        "domain/models/Factory.model/MCNew.qnt",
+        "domain/models/Factory.model/MCNew.cfg",
     ] {
         let file = root.join(name);
         fs::write(&file, "")?;
@@ -265,7 +290,7 @@ fn orphaned_models_and_generated_sources_are_rejected() -> Result<()> {
         fs::remove_file(file)?;
     }
     for name in ["Dispatch.qnt", "MCDispatch.qnt", "MCDispatch.cfg"] {
-        let file = Path::new("spec/Dispatch.model").join(name);
+        let file = Path::new("domain/models/Dispatch.model").join(name);
         fs::remove_file(root.join(&file))?;
         let error = check_tree(root).unwrap_err();
         ensure!(error.to_string().contains(name), "{error}");
@@ -309,11 +334,11 @@ fn adr_0023_generated_models_exhaust_the_approved_state_spaces() -> Result<()> {
     let work = tempfile::tempdir()?;
     let models = CASES.iter().map(Case::module).collect::<BTreeSet<_>>();
     let status = Command::new("sh")
-        .arg("spec/compile.sh")
+        .arg("tools/compile.sh")
         .arg(work.path())
         .args(models)
         .status()?;
-    ensure!(status.success(), "spec/compile.sh failed: {status}");
+    ensure!(status.success(), "tools/compile.sh failed: {status}");
     for case in CASES {
         let config = Path::new(case.config).file_name().unwrap();
         let model = case.module().with_extension("tla");

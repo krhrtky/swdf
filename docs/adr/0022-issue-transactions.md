@@ -6,7 +6,7 @@
 
 ## 決定
 
-[要件 R68〜R71](../../spec/autonomy.md#issue-の確定と表示順) を次の境界で実現する。
+[要件 R68〜R71](../../domain/autonomy/autonomy.md#issue-の確定と表示順) を次の境界で実現する。
 
 | 操作 | 確定時点と復旧方法 |
 |---|---|

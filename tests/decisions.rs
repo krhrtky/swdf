@@ -37,8 +37,10 @@ fn patch(input: &mut Value, operations: &Value) {
 }
 
 fn compare(prefix: char, expected_calls: usize, ids: BTreeSet<String>) {
-    let groups: Vec<Value> =
-        serde_json::from_str(include_str!("../spec/decision-examples.json")).unwrap();
+    let groups: Vec<Value> = serde_json::from_str(include_str!(
+        "../verification/fixtures/decision-examples.json"
+    ))
+    .unwrap();
     let mut seen = BTreeSet::new();
     let mut calls = 0;
     let mut failures = Vec::new();
@@ -48,9 +50,10 @@ fn compare(prefix: char, expected_calls: usize, ids: BTreeSet<String>) {
             None => group["base"].clone(),
             Some(file) => {
                 assert_eq!(file, "example.json");
-                json!([
-                    serde_json::from_str::<Value>(include_str!("../spec/example.json")).unwrap()
-                ])
+                json!([serde_json::from_str::<Value>(include_str!(
+                    "../verification/fixtures/example.json"
+                ))
+                .unwrap()])
             }
         };
         for (i, case) in group["cases"].as_array().unwrap().iter().enumerate() {

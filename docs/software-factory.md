@@ -4,7 +4,7 @@
 
 たとえば「最終ページでも『次へ』が押せる」という報告なら、まず対象の版で再現する。修正後は最終ページと途中のページの両方を試す。マージ後も、利用者が修正版を使ったか、空のページへの遷移が減ったかを別に調べる。遷移が減らなければ、表示制御以外の原因も含めて課題を見直す。
 
-本書は 2026-12-31 時点の調査をもとにした **AI エージェントを使う開発の参照仕様** である。各資料の実践から、観測できる入力・判断・結果・例外を一つのモデルに整理した。各社の共通規格や SWDF の実装済み機能を示すものではない。SWDF で許される操作は [実装契約](../spec/factory.md) と [事前診断の契約](../spec/readiness.md) に従う。
+本書は 2026-12-31 時点の調査をもとにした **AI エージェントを使う開発の参照仕様** である。各資料の実践から、観測できる入力・判断・結果・例外を一つのモデルに整理した。各社の共通規格や SWDF の実装済み機能を示すものではない。SWDF で許される操作は [実装契約](../domain/factory/contract.md) と [事前診断の契約](../domain/admission/readiness.md) に従う。
 
 [全体像](#全体像) ・ [権限と完了条件](#権限と完了条件) ・ [Gherkin 仕様](#gherkin-仕様) ・ [工程別の振る舞い](#工程別の振る舞い) ・ [停止と再開](#停止と再開) ・ [受入例](#受入例) ・ [評価指標](#評価指標) ・ [SWDF との対応](#swdf-との対応) ・ [調査資料](#調査資料)
 
@@ -86,18 +86,18 @@ flowchart TD
 
 ## Gherkin 仕様
 
-[日本語の機能ファイル](../spec/features) では、振る舞いごとに `@F01`〜`@F48` を一つずつ付けた `ルール` を置く。各シナリオの `前提` は開始状態、`もし` は操作や出来事、`ならば` は外から確認する結果を示す。`シナリオアウトライン` は例の表の各行を独立した一件として読む。
+[日本語の機能ファイル](../domain/features) では、振る舞いごとに `@F01`〜`@F48` を一つずつ付けた `ルール` を置く。各シナリオの `前提` は開始状態、`もし` は操作や出来事、`ならば` は外から確認する結果を示す。`シナリオアウトライン` は例の表の各行を独立した一件として読む。
 
 | 参照番号 | 機能ファイル | 判断の例 |
 |---|---|---|
-| F01〜F06 | [目的と課題の発見](../spec/features/01-discovery.feature) | 通知の再送、別の利用者からの報告、取得漏れを区別する |
-| F07〜F12 | [課題の選定と仕様化](../spec/features/02-requirements.feature) | 一覧が1ページだけのときに衝突する要件を見つける |
-| F13〜F18 | [承認と受付](../spec/features/03-admission.feature) | 受付待ちの通知を失っても一度だけ着手する |
-| F19〜F24 | [実装と再開](../spec/features/04-implementation.feature) | 初回候補の不良を修正し、新しい候補で全件を再検査する |
-| F25〜F30 | [候補と検査の検証](../spec/features/05-verification.feature) | 公開例だけを満たす変更や正常な別解を拒む検査を見抜く |
-| F31〜F36 | [公開・統合・配備](../spec/features/06-delivery.feature) | マージの応答喪失後、再送せずに適用結果を照会する |
-| F37〜F42 | [運用と効果判定](../spec/features/07-operations.feature) | 修正版の利用と途中のページから進めることを確かめる |
-| F43〜F48 | [工場の改善と委任](../spec/features/08-improvement.feature) | 重大な見逃しで停止し、再検証・再承認した範囲だけ再開する |
+| F01〜F06 | [目的と課題の発見](../domain/features/01-discovery.feature) | 通知の再送、別の利用者からの報告、取得漏れを区別する |
+| F07〜F12 | [課題の選定と仕様化](../domain/features/02-requirements.feature) | 一覧が1ページだけのときに衝突する要件を見つける |
+| F13〜F18 | [承認と受付](../domain/features/03-admission.feature) | 受付待ちの通知を失っても一度だけ着手する |
+| F19〜F24 | [実装と再開](../domain/features/04-implementation.feature) | 初回候補の不良を修正し、新しい候補で全件を再検査する |
+| F25〜F30 | [候補と検査の検証](../domain/features/05-verification.feature) | 公開例だけを満たす変更や正常な別解を拒む検査を見抜く |
+| F31〜F36 | [公開・統合・配備](../domain/features/06-delivery.feature) | マージの応答喪失後、再送せずに適用結果を照会する |
+| F37〜F42 | [運用と効果判定](../domain/features/07-operations.feature) | 修正版の利用と途中のページから進めることを確かめる |
+| F43〜F48 | [工場の改善と委任](../domain/features/08-improvement.feature) | 重大な見逃しで停止し、再検証・再承認した範囲だけ再開する |
 
 シナリオ間で状態を引き継がない。同じ案件 ID を使う例でも、権限・予算・期限は各シナリオの前提に従う。配備や本番復旧を扱う例には、その操作を許可された担当者が登場する。[SWDF の権限](#swdf-との対応)は変わらない。これらは参照仕様であり、SWDF を呼び出すステップ定義は含まない。
 
@@ -129,7 +129,7 @@ F01〜F48 は Gherkin 仕様と共通の参照番号。各行は左の条件を�
 | F11 状態や並行性が絡む | 許される遷移と常に守る条件を分ける。正常終了できる例と禁止状態に至る反例を探し、モデル、仮定、探索範囲、結果を保存する | 正常例が成立しない場合も仕様を見直す。有限の探索で確認していない入力や実装は別途試す |
 | F12 画面や文言が変わる | 利用者の目的から操作経路、初期・読込中・空・失敗・復帰の各状態を描く。ブランドの原則、部品、文言、キーボード操作を受入例にする | 次の操作や失敗からの戻り方が分からなければ、利用者の観察に戻り、遷移・説明・要件を見直す |
 
-根拠は広木 第5章・第8章・§11.5、[Tan 氏の機能と操作の対応付け](https://www.youtube.com/watch?v=O_zcc6Xl12g&t=636s)、[pstack の完了条件と測定](https://github.com/cursor/plugins/blob/aa9d1dfec8a1e0a24e6cd71fb4f85d8ce66e75cb/pstack/docs/guide/06-verify-and-ship.md#L9-L61)。提案を四通りに分ける判断は [SWDF の R25](../spec/factory.md#8-要求を選ぶ判断と検証) を応用した。
+根拠は広木 第5章・第8章・§11.5、[Tan 氏の機能と操作の対応付け](https://www.youtube.com/watch?v=O_zcc6Xl12g&t=636s)、[pstack の完了条件と測定](https://github.com/cursor/plugins/blob/aa9d1dfec8a1e0a24e6cd71fb4f85d8ce66e75cb/pstack/docs/guide/06-verify-and-ship.md#L9-L61)。提案を四通りに分ける判断は [SWDF の R25](../domain/factory/contract.md#8-要求を選ぶ判断と検証) を応用した。
 
 ### 3. 実行を許可し、環境を用意する
 
@@ -142,7 +142,7 @@ F01〜F48 は Gherkin 仕様と共通の参照番号。各行は左の条件を�
 | F17 実行環境を作る | 固定した基点から作業単位で隔離する。必要なツール、入力、ネットワークだけを許し、書込資格、非公開検査、監査記録を候補から隔離する | 境界を確認できなければ開始しない。終了・中止後は権限を失効させ、証拠を保全して作業資源を解放する |
 | F18 変更前を測る | 既存の正常例を通し、不具合または未充足条件を狙った理由で再現する。性能改善なら同じ負荷条件で比較用の値を取る | 既存回帰、測定器の異常、再現不能、既解決を分ける。原因不明の失敗を修正の根拠にしない |
 
-根拠は広木 §7.4・§10.5、[GitLab の権限と隔離の指針](https://about.gitlab.com/topics/software-factory/secure/)、[AWS サンプルの担当権と再試行](https://github.com/aws-samples/sample-software-factory/blob/5fad37017f4ddffc916b6e157fe57f7979fc0f7a/GLOSSARY.md#L42-L96)、[SWDF の診断と起動条件](../spec/readiness.md)。
+根拠は広木 §7.4・§10.5、[GitLab の権限と隔離の指針](https://about.gitlab.com/topics/software-factory/secure/)、[AWS サンプルの担当権と再試行](https://github.com/aws-samples/sample-software-factory/blob/5fad37017f4ddffc916b6e157fe57f7979fc0f7a/GLOSSARY.md#L42-L96)、[SWDF の診断と起動条件](../domain/admission/readiness.md)。
 
 ### 4. 候補を作り、修正する
 
@@ -155,7 +155,7 @@ F01〜F48 は Gherkin 仕様と共通の参照番号。各行は左の条件を�
 | F23 違反が見つかる | 失敗した条件、期待と実測の差、再現手順を秘匿情報を除いて実装担当に返す。再現できる実装不良だけを予算内で直し、新候補を全件再検査する | 同じ候補と失敗の反復、期限・回数・費用の上限、検査基盤の異常、仕様の欠落では修正を止める |
 | F24 中断・再起動する | 完了工程、候補、担当世代、残予算、未確定操作を保存する。再開時は実際の状態と照合し、有効な完了記録から続ける | 古い担当の結果や別の版の証拠を流用しない。外部操作の途中なら F34 の結果照会を先に行う |
 
-根拠は広木 第6章・§7.2〜7.3・§7.6、[Tan 氏の設計・静的解析の優先順位](https://www.youtube.com/watch?v=O_zcc6Xl12g&t=127s)、[StrongDM Attractor 仕様](https://github.com/strongdm/attractor/blob/fb57a55ed97372a27ac90102f436947e29f48426/attractor-spec.md) §3.4〜3.8、§4.8〜4.9、§5.3、§7。候補を固定し試行をまたいだ合格の流用を禁じる条件は SWDF の [R03](../spec/factory.md#r03実装して候補を凍結する) と [R04](../spec/factory.md#3-検証と合否) に基づく。
+根拠は広木 第6章・§7.2〜7.3・§7.6、[Tan 氏の設計・静的解析の優先順位](https://www.youtube.com/watch?v=O_zcc6Xl12g&t=127s)、[StrongDM Attractor 仕様](https://github.com/strongdm/attractor/blob/fb57a55ed97372a27ac90102f436947e29f48426/attractor-spec.md) §3.4〜3.8、§4.8〜4.9、§5.3、§7。候補を固定し試行をまたいだ合格の流用を禁じる条件は SWDF の [R03](../domain/factory/contract.md#r03実装して候補を凍結する) と [R04](../domain/factory/contract.md#3-検証と合否) に基づく。
 
 ### 5. 候補と検査の両方を確かめる
 
@@ -168,7 +168,7 @@ F01〜F48 は Gherkin 仕様と共通の参照番号。各行は左の条件を�
 | F29 検査能力を試す | 正常例や別の正解を通し、既知不良と欠陥を埋め込んだ変種が狙った検査で落ちることを確かめる。確率的な振る舞いは同条件で複数回試し、判定者を人の評価と照合する | 常に拒否、常に許可、無関係なビルド失敗、未検出の必須変種は検査側の不備とする。重大な禁止結果は平均の良さで相殺しない |
 | F30 合否を確定する | 候補、計画、環境、検証者、必須ケースの識別子と実績を比較する。全件が揃い、判定条件を満たすときだけ証拠付きで次へ渡す | 欠落・重複・別試行の混入・証拠の失効は保留。実装不良は F23、仕様漏れは F10、制約不足は F44、観測不足は F37 に返す |
 
-根拠は広木 第7章・§8.6・第9章、[StrongDM の外部シナリオと依存先の模擬](https://factory.strongdm.ai/)、[pstack の実動作検証](https://github.com/cursor/plugins/blob/aa9d1dfec8a1e0a24e6cd71fb4f85d8ce66e75cb/pstack/skills/create-verification-skill/SKILL.md#L27-L40)、[Anthropic の評価手法](https://www.anthropic.com/research/demystifying-evals-for-ai-agents)。必須集合の完全一致は [SWDF の R04](../spec/factory.md#3-検証と合否) を採った。
+根拠は広木 第7章・§8.6・第9章、[StrongDM の外部シナリオと依存先の模擬](https://factory.strongdm.ai/)、[pstack の実動作検証](https://github.com/cursor/plugins/blob/aa9d1dfec8a1e0a24e6cd71fb4f85d8ce66e75cb/pstack/skills/create-verification-skill/SKILL.md#L27-L40)、[Anthropic の評価手法](https://www.anthropic.com/research/demystifying-evals-for-ai-agents)。必須集合の完全一致は [SWDF の R04](../domain/factory/contract.md#3-検証と合否) を採った。
 
 ### 6. 許可された範囲まで届ける
 
@@ -181,7 +181,7 @@ F01〜F48 は Gherkin 仕様と共通の参照番号。各行は左の条件を�
 | F35 リリースを作る | 対象ソース、依存、ビルド手順、実行主体、成果物の識別子と検査結果を結び、配布物が検証済みのものと一致することを確かめる | 再ビルドやタグの差し替えで同一性を示せなければ配布を止め、成果物を再検証する |
 | F36 配備を許可された | 対象環境、変更前の版、復旧手順、観測時間、停止条件を確認する。限定した対象で旧版と比較し、条件を満たすたびに公開範囲を広げる。稼働版と機能の有効範囲を記録する | 観測不能なら拡大を止め、悪化時は F38 へ。データ互換性などにより安全に戻せない変更は個別の復旧計画を求める |
 
-根拠は [Slack の PR 後の処理](https://slack.engineering/speck-we-moved-the-agent-not-the-work/)、AWS サンプルの [統合試験](https://github.com/aws-samples/sample-software-factory/blob/5fad37017f4ddffc916b6e157fe57f7979fc0f7a/test/core/merge.test.ts) と [検査の発行元・対象の照合](https://github.com/aws-samples/sample-software-factory/blob/5fad37017f4ddffc916b6e157fe57f7979fc0f7a/test/core/independent-checks.test.ts#L96-L203)、[SLSA の来歴情報](https://slsa.dev/spec/v1.2/provenance)、[Google SRE の段階配備](https://sre.google/workbook/canarying-releases/)。F33〜F34 は [SWDF の R06〜R10](../spec/factory.md#4-github-と外部操作) の送信・照会の区別を PR 作成、状態発行、配備、復旧など外部に影響する各操作に適用した。
+根拠は [Slack の PR 後の処理](https://slack.engineering/speck-we-moved-the-agent-not-the-work/)、AWS サンプルの [統合試験](https://github.com/aws-samples/sample-software-factory/blob/5fad37017f4ddffc916b6e157fe57f7979fc0f7a/test/core/merge.test.ts) と [検査の発行元・対象の照合](https://github.com/aws-samples/sample-software-factory/blob/5fad37017f4ddffc916b6e157fe57f7979fc0f7a/test/core/independent-checks.test.ts#L96-L203)、[SLSA の来歴情報](https://slsa.dev/spec/v1.2/provenance)、[Google SRE の段階配備](https://sre.google/workbook/canarying-releases/)。F33〜F34 は [SWDF の R06〜R10](../domain/factory/contract.md#4-github-と外部操作) の送信・照会の区別を PR 作成、状態発行、配備、復旧など外部に影響する各操作に適用した。
 
 ### 7. 利用結果を観測し、異常から復旧する
 
@@ -194,7 +194,7 @@ F01〜F48 は Gherkin 仕様と共通の参照番号。各行は左の条件を�
 | F41 効果判定の時点が来る | 対象版、期間、必要件数、維持条件を照合し、達成、未達、評価不能、有害な結果に分ける。確認した値と比較条件を残す | 期限前の不足は待機、期限到達時は未評価にする。重大な見逃しは既に達成を報告していても停止対象にする |
 | F42 結果が分かる | 依頼元に結論と証拠を返す。達成なら解決済みにし、未達なら元の仮説と異なる説明や解決策を既存候補と再比較する | 同じ操作をやり直して過去を上書きしない。目的や判断基準の変更が必要なら F01〜F02 に戻す |
 
-根拠は広木 第10章・§11.5、[Tan 氏の監視から当番への引き継ぎ例](https://www.youtube.com/watch?v=7_kbBlaCQ9k&t=3022s)、[Harness の配備前後の比較例](https://www.harness.io/blog/inside-a-governed-software-factory-with-harness-cosmos)、[SWDF の利用結果の再評価](../spec/factory.md#9-委任による自律運転)。
+根拠は広木 第10章・§11.5、[Tan 氏の監視から当番への引き継ぎ例](https://www.youtube.com/watch?v=7_kbBlaCQ9k&t=3022s)、[Harness の配備前後の比較例](https://www.harness.io/blog/inside-a-governed-software-factory-with-harness-cosmos)、[SWDF の利用結果の再評価](../domain/factory/contract.md#9-委任による自律運転)。
 
 ### 8. 工場の判断と検査を改善する
 
@@ -207,7 +207,7 @@ F01〜F48 は Gherkin 仕様と共通の参照番号。各行は左の条件を�
 | F47 委任を広げる、縮める | 人の判断と並行して結果を比較する。影響を限定でき、検証・停止・復旧を実証した対象だけ、承認した範囲で事後確認に移す | 重大な見逃し、越権、証拠の破損、緊急停止では権限を失効させる。原因除去と再検証、責任者の再承認まで停止を維持する |
 | F48 人が判断を引き継ぐ | 案件の意図、代替案、前提、未解決の危険、停止・復旧方法を担当者が証拠から説明できるようにする。現場の疑問や異論に採否と理由を返す | 意図や影響を説明できなければ該当領域の委任拡大を保留し、専門家との確認や復旧演習で不足を埋める |
 
-根拠は広木 §10.6・第12〜13章、[Tan 氏の反復する誤りへの対処](https://www.youtube.com/watch?v=O_zcc6Xl12g&t=909s)、[pstack の検証手順の保守](https://github.com/cursor/plugins/blob/aa9d1dfec8a1e0a24e6cd71fb4f85d8ce66e75cb/pstack/skills/maintain-verification-skill/SKILL.md#L9-L37)、[Microsoft のレビュー実験](https://commandline.microsoft.com/software-factory-experiment-learning-loop-vs-conversation-loop/)、[SWDF の工場の認定](../spec/factory.md#7-工場の認定と自動停止)。
+根拠は広木 §10.6・第12〜13章、[Tan 氏の反復する誤りへの対処](https://www.youtube.com/watch?v=O_zcc6Xl12g&t=909s)、[pstack の検証手順の保守](https://github.com/cursor/plugins/blob/aa9d1dfec8a1e0a24e6cd71fb4f85d8ce66e75cb/pstack/skills/maintain-verification-skill/SKILL.md#L9-L37)、[Microsoft のレビュー実験](https://commandline.microsoft.com/software-factory-experiment-learning-loop-vs-conversation-loop/)、[SWDF の工場の認定](../domain/factory/contract.md#7-工場の認定と自動停止)。
 
 ## 停止と再開
 
@@ -223,7 +223,7 @@ F01〜F48 は Gherkin 仕様と共通の参照番号。各行は左の条件を�
 | 送信途中で応答を失った | 操作 ID と送信内容を保全し、同じ対象への競合操作を止める | 送信担当が相手側の記録を照会する。適用確認なら次工程、拒否確定なら停止。照会期限切れでも未確定を保つ |
 | 取消し、緊急停止、見逃し、証拠の矛盾 | 新しい送信を遮断し、発行済みの操作、影響先、全ての停止理由を保存する | 通常の取消しは案件を終了する。事故時は責任者が影響を確定し、修復・再検証・再認定を経て明示的に再開する |
 
-一時的な読取失敗は待ち時間と回数を制限して再試行できる。外部書込みの再送を許すには、受け手が同じ操作 ID と内容に対する重複適用を防ぎ、違う内容を拒否する契約が要る。[AWS の設計例](https://aws.amazon.com/builders-library/making-retries-safe-with-idempotent-APIs/) はその条件を扱う。SWDF は [R07〜R11](../spec/factory.md#4-github-と外部操作) に従い、送信権を消費した操作を再送しない。
+一時的な読取失敗は待ち時間と回数を制限して再試行できる。外部書込みの再送を許すには、受け手が同じ操作 ID と内容に対する重複適用を防ぎ、違う内容を拒否する契約が要る。[AWS の設計例](https://aws.amazon.com/builders-library/making-retries-safe-with-idempotent-APIs/) はその条件を扱う。SWDF は [R07〜R11](../domain/factory/contract.md#4-github-と外部操作) に従い、送信権を消費した操作を再送しない。
 
 **状態は別々に保持する。** 例えばマージ要求の送信直後に緊急停止し、後から適用を確認したとする。履歴には「マージ済み」、工場には「停止中」、目的には「未評価」が同時に成立する。適用済みの事実を消さず、遅れて届いた成功で停止を解除しない。取り消しが必要なら、別の承認済み変更で行う。
 
@@ -231,9 +231,9 @@ F01〜F48 は Gherkin 仕様と共通の参照番号。各行は左の条件を�
 
 ### ページ送りの不具合を一巡させる
 
-総数21まで直す [PAGER-17-R2](../spec/pager-revision.json) は[別の期待値と再承認](adr/0013-pager-revision.md)を使う。[ローカル実行手順](../README.md#一件を動かす) はこの改訂依頼を対象とする。
+総数21まで直す [PAGER-17-R2](../verification/fixtures/pager-revision.json) は[別の期待値と再承認](adr/0013-pager-revision.md)を使う。[ローカル実行手順](../README.md#一件を動かす) はこの改訂依頼を対象とする。
 
-以下の1〜4 は [教材の検査計画](../spec/verification-cases.md#検査計画の完全な内訳) による模擬試験、5〜6 は利用結果を追う例である。教材の受入範囲は整数 `1 ≤ page ≤ total ≤ 20`。[PAGER-17](../spec/example.json) はさらに[範囲外の互換性](../spec/verification-cases.md#範囲外の互換性と教材の区別)を求めるため、教材には別の依頼と承認を使う。
+以下の1〜4 は [教材の検査計画](../verification/pager/verification-cases.md#検査計画の完全な内訳) による模擬試験、5〜6 は利用結果を追う例である。教材の受入範囲は整数 `1 ≤ page ≤ total ≤ 20`。[PAGER-17](../verification/fixtures/example.json) はさらに[範囲外の互換性](../verification/pager/verification-cases.md#範囲外の互換性と教材の区別)を求めるため、教材には別の依頼と承認を使う。
 
 | 段階 | 与える条件と操作 | 期待する結果 |
 |---|---|---|
@@ -244,7 +244,7 @@ F01〜F48 は Gherkin 仕様と共通の参照番号。各行は左の条件を�
 | 5. 利用を観測 | 例として、公開後7日以内に修正版で最終ページを100回以上表示し、無効な次ページへの遷移が0件で、途中のページから進めることを事前の条件とする | 100回中0件でも途中から進めなければ不合格。99回のまま期限が来れば未評価。旧版の表示は分母に入れない |
 | 6. 次の仕事を選ぶ | API は正しいが、修正版の画面から空ページへ遷移した | UI が判定を参照しているか、別の操作経路がないかを調査する。元のマージを保存し、見逃した必須条件があれば自動処理を止める |
 
-7日・100回は [F41](../spec/features/07-operations.feature) の例に限る。対象版の API が正しく動作しても、利用者が修正版を使ったかどうかは [別に観測する](design.md#5-利用結果を次の判断へ戻す)。
+7日・100回は [F41](../domain/features/07-operations.feature) の例に限る。対象版の API が正しく動作しても、利用者が修正版を使ったかどうかは [別に観測する](design.md#5-利用結果を次の判断へ戻す)。
 
 ### 例外時に確認すること
 
@@ -275,15 +275,15 @@ F01〜F48 は Gherkin 仕様と共通の参照番号。各行は左の条件を�
 
 ## SWDF との対応
 
-左列は参照仕様、中央は [R01〜R36](../spec/factory.md) と [A01〜A54](../spec/acceptance.md#4-構築後の受入試験)、および [R37〜R40・A55〜A66](../spec/readiness.md) の関連箇所。対応は契約の読み先を示し、実環境での試験合格や認定を意味しない。
+左列は参照仕様、中央は [R01〜R36](../domain/factory/contract.md) と [A01〜A54](../verification/acceptance.md#4-構築後の受入試験)、および [R37〜R40・A55〜A66](../domain/admission/readiness.md) の関連箇所。対応は契約の読み先を示し、実環境での試験合格や認定を意味しない。
 
 | 振る舞い | 契約・受入試験 | SWDF の境界 |
 |---|---|---|
 | F01〜F12 目的、観測、採否、仮説 | R23〜R28・A31〜A36、R32〜R33・A42〜A45 | 推奨は `PROPOSE / DECLINE / DEFER / ESCALATE`。委任時は許可された根拠から一件を選ぶ。市場調査全般や UI 設計の自動化は含まない |
-| F13〜F18 診断、承認、受付 | R01〜R03・A01〜A05、R31〜R34・A39〜A49、R37〜R39・A55〜A64 | 既定は個別承認。[署名で自動起動を指定](../spec/approval.md#起動経路を決める) しなければ明示投入を待つ。事前委任でも一件ごとの独立した認可が要る |
+| F13〜F18 診断、承認、受付 | R01〜R03・A01〜A05、R31〜R34・A39〜A49、R37〜R39・A55〜A64 | 既定は個別承認。[署名で自動起動を指定](../domain/admission/approval.md#起動経路を決める) しなければ明示投入を待つ。事前委任でも一件ごとの独立した認可が要る |
 | F19〜F30 実装、検証、再開 | R02〜R05・A02〜A07、R13〜R14・A17〜A22、R17〜R21・A25〜A29 | 個別承認・委任では承認済みの既存 TypeScript ファイルの純粋な式を扱う。公開・非公開の受入例、実動作、正常対照、必須変異を照合する。任意の画面や全外部サービスの再現は含まない |
 | F31〜F34 公開、統合、照会 | R06〜R11・A07〜A16、R34・A49〜A50、R40・A65 | 公開後の候補は固定。ref、PR、status、merge ごとに送信権を一度だけ消費する。マージ結果の親とツリーを照合して `MERGED` とする |
-| F35〜F36 リリースと配備 | [実装契約の対象範囲](../spec/factory.md) | 自動マージの権限にリリース、配備、データ変更を含めない。別の担当が実施する |
+| F35〜F36 リリースと配備 | [実装契約の対象範囲](../domain/factory/contract.md) | 自動マージの権限にリリース、配備、データ変更を含めない。別の担当が実施する |
 | F37〜F42 観測、復旧、次の選定 | R11〜R12・A13〜A16、R22・A30、R35〜R36・A50〜A54、R40・A65〜A66 | `OBSERVED` は達成、`REEVALUATE` は別の仮説を検討。観測不足なら委任では同一対象の次の着手を保留する。本番の自動復旧は対象外 |
 | F43〜F48 工場の改善と停止 | R12〜R21・A15〜A29、R29〜R30・A37〜A38、R36・A53〜A54 | 案件の合格と工場の認定を別に扱う。自分の検査・権限を案件の中で改訂しない。工場自体の変更は [SWDF の対象外](design.md#1-実装者が使う契約) |
 

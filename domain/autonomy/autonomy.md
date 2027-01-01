@@ -1,21 +1,21 @@
 # 複数案件の自律運転
 
-[設計判断](../docs/adr/0015-autonomous-host.md) ・ [委任条件 R31〜R36](factory.md#9-委任による自律運転) ・ [受入 A39〜A54](acceptance.md#委任による自律運転) ・ [実行手順](../README.md#複数案件を自律運転する)
+[設計判断](../../docs/adr/0015-autonomous-host.md) ・ [委任条件 R31〜R36](../factory/contract.md#9-委任による自律運転) ・ [受入 A39〜A54](../../verification/acceptance.md#委任による自律運転) ・ [実行手順](../../README.md#複数案件を自律運転する)
 
 ## 設計と実装の差
 
 | 境界 | 従来の実装で欠けていた処理 | ローカルで確認できる処理 | 残る制約 |
 |---|---|---|---|
 | R31 権限 | 個別の PAGER-17-R2 だけを承認 | [設定](autonomy.example.json)を試験鍵で固定。委任の版・認定世代・期限・変更範囲・プロファイルと選定の根拠を別の認可者が案件別に照合 | 鍵は公開の試験用。認可者と実装者の OS 上の分離は未実証 |
-| R32 収集 | [scan と watch](discovery.md) は推薦まで | [委任用収集](../src/discovery/delegated.rs)で監視記録、元 ID 一覧、重複、改訂、鮮度を照合。指定した GitHub Issue の現況を直接取得 | 影響件数は信頼するローカルの監視記録に限る |
+| R32 収集 | [scan と watch](../discovery/discovery.md) は推薦まで | [委任用収集](../../src/discovery/delegated.rs)で監視記録、元 ID 一覧、重複、改訂、鮮度を照合。指定した GitHub Issue の現況を直接取得 | 影響件数は信頼するローカルの監視記録に限る |
 | R33 選定 | 順位の純粋関数と実装経路が分離 | 最新の共有基点で再現し、全候補・除外理由・順位・原本を記録。チケットがなくても目標未達から選定 | 新しい目的、仮説、検査の生成は登録プロファイルの範囲内 |
-| R34 受付と実装 | 案件キー、ファイル、関数、PR 番号が固定。ツリーは1ファイル | [ホスト](../src/local/autonomy.rs)が選定・予算・案件キーを一括確保。[実行経路](../src/local.rs)を個別案件と共用し、別ファイルを保持。CI 待機、送信、照会を再開 | ローカル Git の main に限定。モデル、仮マージ、CI、PR、資格、送信先は模擬 |
-| R35 観測 | 観測値を人が入力 | [独立した観測](../src/local/autonomy/execution.rs)で確定した統合版から API を復元し、署名した実測を記録。結果を精算して次の巡回を予約 | API の再実行を観測条件とした試験。利用者・配備先での効果は未測定 |
-| R36 停止 | 案件をまたぐ失効と停止がない | [親台帳](../src/local/autonomy/store.rs)に取消し、期限、巡回の欠落、検査失敗、後着の見逃しを保持。完了案件の証拠を再照合 | 1ホスト・1対象・1委任に限定。複数ホストの排他、失効後の新世代への移行、災害復旧は対象外 |
+| R34 受付と実装 | 案件キー、ファイル、関数、PR 番号が固定。ツリーは1ファイル | [ホスト](../../src/local/autonomy.rs)が選定・予算・案件キーを一括確保。[実行経路](../../src/local.rs)を個別案件と共用し、別ファイルを保持。CI 待機、送信、照会を再開 | ローカル Git の main に限定。モデル、仮マージ、CI、PR、資格、送信先は模擬 |
+| R35 観測 | 観測値を人が入力 | [独立した観測](../../src/local/autonomy/execution.rs)で確定した統合版から API を復元し、署名した実測を記録。結果を精算して次の巡回を予約 | API の再実行を観測条件とした試験。利用者・配備先での効果は未測定 |
+| R36 停止 | 案件をまたぐ失効と停止がない | [親台帳](../../src/local/autonomy/store.rs)に取消し、期限、巡回の欠落、検査失敗、後着の見逃しを保持。完了案件の証拠を再照合 | 1ホスト・1対象・1委任に限定。複数ホストの排他、失効後の新世代への移行、災害復旧は対象外 |
 
 ## GitHub Issue による着手と継続の判定
 
-[ADR 0016](../docs/adr/0016-github-issue.md) に従う。`auto` は開発対象の GitHub リポジトリから指定された Issue を直接取得する。`watch` の推薦、Issue の本文やラベルから実行権限を作らない。
+[ADR 0016](../../docs/adr/0016-github-issue.md) に従う。`auto` は開発対象の GitHub リポジトリから指定された Issue を直接取得する。`watch` の推薦、Issue の本文やラベルから実行権限を作らない。
 
 | 要件 | 条件と結果 |
 |---|---|
@@ -31,7 +31,7 @@
 
 ### Issue 本文の判定
 
-[ADR 0017](../docs/adr/0017-issue-readiness.md) に従い、指定した Issue だけに適用する。以下は [設定例](autonomy.example.json) の `list` 用の本文である。
+[ADR 0017](../../docs/adr/0017-issue-readiness.md) に従い、指定した Issue だけに適用する。以下は [設定例](autonomy.example.json) の `list` 用の本文である。
 
 ```markdown
 ## 目的
@@ -82,7 +82,7 @@ canNext(2, 2)
 
 ### 入力と停止理由の確認
 
-[実行例](../README.md#github-issue-を直接読んで着手と継続を判断する)では、初期化したままの `monitor.json` が影響件数を与える。`issue` は追加の制約で、省略時も開発リポジトリの照合は行う。明示的な `null` は拒否する。実行先や読取対象を変えるときは新しい設定と状態ディレクトリを使う。実行コードの変更で旧委任の検証対象と一致しなくなった場合も、新しい委任が必要になる。
+[実行例](../../README.md#github-issue-を直接読んで着手と継続を判断する)では、初期化したままの `monitor.json` が影響件数を与える。`issue` は追加の制約で、省略時も開発リポジトリの照合は行う。明示的な `null` は拒否する。実行先や読取対象を変えるときは新しい設定と状態ディレクトリを使う。実行コードの変更で旧委任の検証対象と一致しなくなった場合も、新しい委任が必要になる。
 
 | 確認箇所 | 読み方 |
 |---|---|
@@ -94,7 +94,7 @@ canNext(2, 2)
 
 ## GitHub への自動起票とコメント
 
-[ADR 0018](../docs/adr/0018-issue-publication.md) と [設定手順](../README.md#issue-の起票者に保留理由を知らせる) に従う。適用先は `auto`。審査用の `scan` と `watch` は投稿しない。
+[ADR 0018](../../docs/adr/0018-issue-publication.md) と [設定手順](../../README.md#issue-の起票者に保留理由を知らせる) に従う。適用先は `auto`。審査用の `scan` と `watch` は投稿しない。
 
 | 要件 | 契約 |
 |---|---|
@@ -120,7 +120,7 @@ canNext(2, 2)
 
 ### アプリケーションごとの報告先
 
-[ADR 0020](../docs/adr/0020-single-repository.md) に従う。報告先はインスタンスの開発対象に固定し、投稿の許可をプロファイル単位で設定する。
+[ADR 0020](../../docs/adr/0020-single-repository.md) に従う。報告先はインスタンスの開発対象に固定し、投稿の許可をプロファイル単位で設定する。
 
 | 要件 | 契約 |
 |---|---|
@@ -136,7 +136,7 @@ canNext(2, 2)
 
 ## インスタンスと開発対象
 
-[ADR 0020](../docs/adr/0020-single-repository.md) に従い、`auto-init DIR CONFIG` の DIR をインスタンスの単位とする。最上位の `repository` を設定する場合は以下を適用する。
+[ADR 0020](../../docs/adr/0020-single-repository.md) に従い、`auto-init DIR CONFIG` の DIR をインスタンスの単位とする。最上位の `repository` を設定する場合は以下を適用する。
 
 | 要件 | 契約 |
 |---|---|
@@ -156,7 +156,7 @@ canNext(2, 2)
 
 ## Issue ごとの待機と再確認
 
-[ADR 0021](../docs/adr/0021-issue-wait.md) に従う。GitHub の Issue を変更する権限がなくても、SWDF が `DIR/factory.db` に未着手の Issue ごとの待機状態を保存する。時刻は Unix 秒。
+[ADR 0021](../../docs/adr/0021-issue-wait.md) に従う。GitHub の Issue を変更する権限がなくても、SWDF が `DIR/factory.db` に未着手の Issue ごとの待機状態を保存する。時刻は Unix 秒。
 
 | 要件 | 条件と結果 |
 |---|---|
@@ -181,11 +181,11 @@ canNext(2, 2)
 | A101 | 保留理由の投稿用資格がなくても別案件は実行できる。通知の直前にリポジトリの基点変更を検出した場合は全体停止し予約0件 |
 | A102 | 待機中も監視値の改訂を処理する。別案件の完了後は最短の再確認時刻まで待つ。期限後に取得できない場合は `HELD`。未解決依存件数だけの変化による復帰も A86 で確認する |
 | A103 | 同じ実リポジトリの2件で片方だけ本文を更新し、次回確認時刻を分ける。期限の早い Issue だけが再取得され、番号別の状態が SQLite の選定記録および GitHub の問い合わせと一致する |
-| A104 | [SQLite に書き込み障害を注入](../src/local/autonomy/tests.rs)する。注文の追加失敗時は選定・待機・予約がすべて元に戻り、再試行で1件だけ予約する。再確認後の停止記録の失敗時は診断も元に戻る。全件待機で `IDLE` の巡回確定に失敗した場合、同じ選定と次回時刻を再取得なしで復元する |
+| A104 | [SQLite に書き込み障害を注入](../../src/local/autonomy/tests.rs)する。注文の追加失敗時は選定・待機・予約がすべて元に戻り、再試行で1件だけ予約する。再確認後の停止記録の失敗時は診断も元に戻る。全件待機で `IDLE` の巡回確定に失敗した場合、同じ選定と次回時刻を再取得なしで復元する |
 
 ## Issue の確定と表示順
 
-[ADR 0022](../docs/adr/0022-issue-transactions.md) に従う。R68〜R70 は同一インスタンスの並行処理とプロセス中断に対する非機能要件、R71 は番号別の表示要件とする。
+[ADR 0022](../../docs/adr/0022-issue-transactions.md) に従う。R68〜R70 は同一インスタンスの並行処理とプロセス中断に対する非機能要件、R71 は番号別の表示要件とする。
 
 | 要件 | 判定条件 |
 |---|---|
@@ -208,7 +208,7 @@ canNext(2, 2)
 
 `last` は最後に終了した巡回の報告で、初回終了前の既定は `READY`。番号別の状態は直近の確定済み選定と注文を反映する。未完了の巡回では選定が先に確定する場合がある。通知保留の復旧時にさらに読取資格不足・リポジトリ取得障害が起きた場合、元の `last.github` と理由を残し、新しい障害を `last.recheckError` に表示する。旧形式の未完了選定で `HELD` の原因を保存していない場合は `SCAN_REASON_UNAVAILABLE` とする。
 
-| 受入 | [実行試験](../src/local/autonomy/tests.rs) の確認事項 |
+| 受入 | [実行試験](../../src/local/autonomy/tests.rs) の確認事項 |
 |---|---|
 | A105 | 起票・通常コメント・停止通知の書込待ち中に別接続が取消しを確定すると、投稿権0件・送信0件。投稿権の確定が先なら応答喪失と再起動を挟んでも送信は合計1件以下 |
 | A106 | 並行して巡回を確定しても、報告の起床時刻と `next` が一致する。既存の読取トランザクションも維持する。選定取得後と使用量取得後に予約を確定する比較試験でも、回答全体が開始時点と一致する |
@@ -272,9 +272,9 @@ next_order ⇒ active = 0 ∧ stops = ∅ ∧ complete ∧ fresh ∧ reserved + 
 
 ## 入力と正解
 
-`auto-init DIR CONFIG` の [CONFIG 例](autonomy.example.json) は UTF-8 JSON。必須項目は [Settings と Entry](../src/local/autonomy/policy.rs) に一致させる。未知のキー、重複キー、安全範囲外の整数を拒否する。対象は `qualification`、`main`。実リポジトリは R60〜R63 に従う。オフラインの試験用製品は正整数の `repo` のみを指定する。委任の版と認定世代は正整数。目標と優先度は一対一。小さい優先度が先で、次に重複を除いた影響件数の降順、初出時刻の昇順、規則 ID の ASCII 昇順。原因の単位は規則 ID、同じ委任での着手上限は各1回。
+`auto-init DIR CONFIG` の [CONFIG 例](autonomy.example.json) は UTF-8 JSON。必須項目は [Settings と Entry](../../src/local/autonomy/policy.rs) に一致させる。未知のキー、重複キー、安全範囲外の整数を拒否する。対象は `qualification`、`main`。実リポジトリは R60〜R63 に従う。オフラインの試験用製品は正整数の `repo` のみを指定する。委任の版と認定世代は正整数。目標と優先度は一対一。小さい優先度が先で、次に重複を除いた影響件数の降順、初出時刻の昇順、規則 ID の ASCII 昇順。原因の単位は規則 ID、同じ委任での着手上限は各1回。
 
-各プロファイルは別の `src/<英数字・ハイフン・下線>.ts` で、関数名と `behavior` を固定する。`p,n` の2引数、戻り値は boolean。[比較式の制約と66代表値](verification-cases.md#候補式の文法)を適用する。整数 `1 ≤ p ≤ n ≤ 21` の231組と域外4,125組を分ける。全格子4,356組、実動2件、静的4件、対照4件の計4,366件。個別の PAGER-17-R2 とは固定部分と回帰の内訳が異なる。
+各プロファイルは別の `src/<英数字・ハイフン・下線>.ts` で、関数名と `behavior` を固定する。`p,n` の2引数、戻り値は boolean。[比較式の制約と66代表値](../../verification/pager/verification-cases.md#候補式の文法)を適用する。整数 `1 ≤ p ≤ n ≤ 21` の231組と域外4,125組を分ける。全格子4,356組、実動2件、静的4件、対照4件の計4,366件。個別の PAGER-17-R2 とは固定部分と回帰の内訳が異なる。
 
 | behavior | 独立に作る期待値 | 実動・統合後の観測例 |
 |---|---|---|
@@ -315,7 +315,7 @@ jq '.repo = 305 |
         "refute":"残数5で警告なし、または6で警告"},
       "api":{"file":"src/stock.ts","method":"lowStock","behavior":"threshold-5"},
       "initial":{"samples":250,"failures":6}
-    }' spec/autonomy.example.json > "$sandbox/settings.json"
+    }' domain/autonomy/autonomy.example.json > "$sandbox/settings.json"
 target/debug/swdf auto-init "$sandbox/run" "$sandbox/settings.json"
 echo '{"bad_first":"stock"}' > "$sandbox/run/simulation.json"
 target/debug/swdf auto "$sandbox/run" 3
@@ -329,7 +329,7 @@ target/debug/swdf auto-status "$sandbox/run" | jq -e '
 
 ## 停止と再開を試す
 
-`simulation.json` の初期値は `{}`。試験する条件だけを指定する。結果は [障害試験](../src/local/autonomy/tests.rs) と [CLI 結合試験](../tests/autonomy.rs) で確認する。
+`simulation.json` の初期値は `{}`。試験する条件だけを指定する。結果は [障害試験](../../src/local/autonomy/tests.rs) と [CLI 結合試験](../../tests/autonomy.rs) で確認する。
 
 | 模擬条件 | 期待値 |
 |---|---|
@@ -343,11 +343,11 @@ target/debug/swdf auto-status "$sandbox/run" | jq -e '
 
 マージの応答を失った場合、照会で統合を確認した案件の `key` も、その巡回で読み取った `late_miss` と照合する。たとえば `auto-reconcile` で適用を確認し、統合版の API 検査に合格しても、同じ案件の見逃しがあれば `decision=SUSPENDED`、`reason=CONFIRMED_MISS`、終了値1となる。案件の `job.outcome=OBSERVED` は維持し、次の案件には着手しない。
 
-[Campaign.qnt](Factory.model/Campaign.qnt) は選定、署名、送信、照会、観測、予算、停止を有限集合で表す。A39 の2件と見送り、誤った基点、同じ支出の再計上、未確定時の追い越しを検査する。[再現手順](../README.md#quint-の型検査とシナリオ) のサンプリングは全探索ではない。実際の Git、SQLite、Node.js の正しさは結合試験で検査する。
+[Campaign.qnt](../models/Factory.model/Campaign.qnt) は選定、署名、送信、照会、観測、予算、停止を有限集合で表す。A39 の2件と見送り、誤った基点、同じ支出の再計上、未確定時の追い越しを検査する。[再現手順](../../README.md#quint-の型検査とシナリオ) のサンプリングは全探索ではない。実際の Git、SQLite、Node.js の正しさは結合試験で検査する。
 
 ## Issue 状態とトランザクションの検査
 
-[状態遷移](../src/local/IssueWait.model/IssueWait.qnt) と [検査する性質](../src/local/IssueWait.model/MCIssueWait.qnt) を分ける。1インスタンス、固定の対象ファイルと規則、規則につき既知の Issue 1件を仮定する。本文と GitHub の属性は判定区分と変更の有無に集約する。初回の待機間隔を1単位とし、選定開始時点の残り時間で取得可否を決める。
+[状態遷移](../../src/local/IssueWait.model/IssueWait.qnt) と [検査する性質](../../src/local/IssueWait.model/MCIssueWait.qnt) を分ける。1インスタンス、固定の対象ファイルと規則、規則につき既知の Issue 1件を仮定する。本文と GitHub の属性は判定区分と変更の有無に集約する。初回の待機間隔を1単位とし、選定開始時点の残り時間で取得可否を決める。
 
 | 性質 | 確認内容 |
 |---|---|
@@ -356,11 +356,11 @@ target/debug/swdf auto-status "$sandbox/run" | jq -e '
 | `Available` | 未停止かつ進行中がなければ、期限に達した未読対象を取得できる。他の対象が待機中でも必要な取得が終われば適格な1件を選べる |
 | `Safety` | 期限前の取得、古い判定での着手、停止後の新規着手、選定の部分確定を許さない。未変更時は上限まで倍増し、変更時は初回間隔に戻る |
 
-[標準設定](../src/local/IssueWait.model/MCIssueWait.cfg) は2件・上限4単位で11,784状態（生成39,165）、拡張は3件・上限5単位で2,306,796状態（生成8,709,790）。いずれも未探索キュー0、違反0。監視値・順位・予算残の判定は外部入力とした。起動や通信の成功、公平な選定、最終的な完了、基点変更時の再検査、任意件数での正しさはこの検査からは導けない。
+[標準設定](../../src/local/IssueWait.model/MCIssueWait.cfg) は2件・上限4単位で11,784状態（生成39,165）、拡張は3件・上限5単位で2,306,796状態（生成8,709,790）。いずれも未探索キュー0、違反0。監視値・順位・予算残の判定は外部入力とした。起動や通信の成功、公平な選定、最終的な完了、基点変更時の再検査、任意件数での正しさはこの検査からは導けない。
 
 ### トランザクション境界と表示順
 
-[操作と中断のモデル](../src/local/IssueWait.model/Transactions.qnt) と [4つの性質](../src/local/IssueWait.model/MCTransactions.qnt) を [MCTransactions](../src/local/IssueWait.model/MCTransactions.cfg) で照合する。各境界を独立に検査する。現行条件 `Legacy = FALSE` は137状態、生成329、残キュー0、違反0。同じ入力で以前の分離した処理順と判定に戻した `Legacy = TRUE` では4件すべてに反例がある。
+[操作と中断のモデル](../../src/local/IssueWait.model/Transactions.qnt) と [4つの性質](../../src/local/IssueWait.model/MCTransactions.qnt) を [MCTransactions](../../src/local/IssueWait.model/MCTransactions.cfg) で照合する。各境界を独立に検査する。現行条件 `Legacy = FALSE` は137状態、生成329、残キュー0、違反0。同じ入力で以前の分離した処理順と判定に戻した `Legacy = TRUE` では4件すべてに反例がある。
 
 | 性質 | 検査する境界と反例 |
 |---|---|
@@ -373,7 +373,7 @@ target/debug/swdf auto-status "$sandbox/run" | jq -e '
 
 ### 検査の再現
 
-[全探索の準備](../README.md#tlc-による全探索) を済ませ、リポジトリのルートで実行する。通常・拡張・トランザクションの全探索後、以前の条件で指定した4つの違反が個別に再現することを確認する。
+[全探索の準備](../../README.md#tlc-による全探索) を済ませ、リポジトリのルートで実行する。通常・拡張・トランザクションの全探索後、以前の条件で指定した4つの違反が個別に再現することを確認する。
 
 ```sh
 (
@@ -381,7 +381,7 @@ target/debug/swdf auto-status "$sandbox/run" | jq -e '
   cargo test --locked --lib a10
   work=$(mktemp -d)
   trap 'rm -rf "$work"' EXIT
-  sh spec/compile.sh "$work" src/local/IssueWait.model/MC*.qnt
+  sh tools/compile.sh "$work" src/local/IssueWait.model/MC*.qnt
   cp src/local/IssueWait.model/*.cfg "$work/"
   cd "$work"
   tlc_check() { java -XX:+UseParallelGC -cp "$TLA2TOOLS_JAR" tlc2.TLC -workers 3 "$@"; }
@@ -402,16 +402,16 @@ target/debug/swdf auto-status "$sandbox/run" | jq -e '
 
 ## 受入条件ごとの照合先
 
-[受入基準の全条件](acceptance.md#委任による自律運転)のうち、次の範囲を手元で確認できる。実際の認定判断は導入先ごとに行う。
+[受入基準の全条件](../../verification/acceptance.md#委任による自律運転)のうち、次の範囲を手元で確認できる。実際の認定判断は導入先ごとに行う。
 
 | 受入 | 再現するもの | この試験が保証しないもの |
 |---|---|---|
-| A39 | [共有履歴の2巡と見送り](../tests/autonomy.rs)。最終ツリーの両関数を復元し、各231組を独立に照合 | 非公開製品の修正能力、実利用者の改善 |
-| A40・41 | [委任の差し替え、期限一致、取消し後のマージ照会](../src/local/autonomy/tests.rs) | 実サービスの署名鍵の保護、全ての命令境界における同時取消し |
-| A42・43 | 未起動・期限切れの維持、[元 ID 集合と改訂の完全性](../src/discovery/delegated.rs)、再通知と新規測定 | OS によるプロセス再起動、外部監視元が返した一覧そのものの正しさ |
-| A44・45 | [全120順列・除外の優先度](../src/assessment/selection.rs)、実行順が設定で変わる3件の結合試験 | 自由文の原則衝突や重複を自動解決する能力 |
+| A39 | [共有履歴の2巡と見送り](../../tests/autonomy.rs)。最終ツリーの両関数を復元し、各231組を独立に照合 | 非公開製品の修正能力、実利用者の改善 |
+| A40・41 | [委任の差し替え、期限一致、取消し後のマージ照会](../../src/local/autonomy/tests.rs) | 実サービスの署名鍵の保護、全ての命令境界における同時取消し |
+| A42・43 | 未起動・期限切れの維持、[元 ID 集合と改訂の完全性](../../src/discovery/delegated.rs)、再通知と新規測定 | OS によるプロセス再起動、外部監視元が返した一覧そのものの正しさ |
+| A44・45 | [全120順列・除外の優先度](../../src/assessment/selection.rs)、実行順が設定で変わる3件の結合試験 | 自由文の原則衝突や重複を自動解決する能力 |
 | A46・47 | 照会後に解決済みになった候補の拒否、同時起動、精算トランザクションの障害、再実行で同じ K と支出 | マシン破損、ファイルシステム全体の巻き戻しからの復旧 |
 | A48・49 | 残額14と15、再試行、CI の5秒待機、期限一致と SHA 差し替え | 実課金、外部 CI や必須レビューの強制 |
-| A50・51 | 送信結果不明、4照会後の手動照会、観測期限直前の再起動、[対象違いと相反報告](../src/assessment/observation.rs) | 送信先と Git が同時に故障した場合の自動復旧。根拠がなければ未確定で止まる |
+| A50・51 | 送信結果不明、4照会後の手動照会、観測期限直前の再起動、[対象違いと相反報告](../../src/assessment/observation.rs) | 送信先と Git が同時に故障した場合の自動復旧。根拠がなければ未確定で止まる |
 | A52・53 | 元 K の保持、模擬未達、同じ目標の別案への引き継ぎ、後着の見逃しと認定失敗の停止 | 行動変容の因果推定、実際の発行者からの新しい仮説の取得 |
 | A54 | 完了済み案件の証拠欠落、委任取消し後の書込停止と再起動 | 専用 repo の実証、権限なしの並行評価とその審査 |

@@ -123,7 +123,7 @@ pub fn hash(value: &Value) -> String {
 }
 
 static CONTRACT: LazyLock<Value> = LazyLock::new(|| {
-    parse(include_bytes!("../../spec/contract.schema.json")).expect("contract schema")
+    parse(include_bytes!("../../domain/contract.schema.json")).expect("contract schema")
 });
 
 fn compile(schema: &Value) -> Validator {
@@ -141,10 +141,15 @@ fn compile(schema: &Value) -> Validator {
 
 pub(super) static SNAPSHOT: LazyLock<Validator> = LazyLock::new(|| compile(&CONTRACT));
 pub(super) static APPROVAL: LazyLock<Validator> = LazyLock::new(|| {
-    compile(&parse(include_bytes!("../../spec/approval.schema.json")).expect("approval schema"))
+    compile(&parse(include_bytes!("../../domain/approval.schema.json")).expect("approval schema"))
 });
 static ANSWER: LazyLock<Validator> = LazyLock::new(|| {
-    compile(&parse(include_bytes!("../../spec/codex-answer.schema.json")).expect("answer schema"))
+    compile(
+        &parse(include_bytes!(
+            "../../domain/factory/codex-answer.schema.json"
+        ))
+        .expect("answer schema"),
+    )
 });
 static ORDER: LazyLock<Validator> =
     LazyLock::new(|| compile(&json!({"$ref": "contract.schema.json#/$defs/order"})));

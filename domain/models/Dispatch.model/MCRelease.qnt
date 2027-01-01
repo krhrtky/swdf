@@ -1,4 +1,4 @@
-module MCRelease {
+module ReleaseSpec {
   import DispatchSpec.* from "./MCDispatch"
   import Release.* from "./Release"
   export DispatchSpec.*
@@ -54,6 +54,14 @@ module MCRelease {
         remote == "APPLIED" and next(stage) == "IDLE" and next(confirmed) == sent,
       },
   }, ReleaseState))
+}
+
+module MCRelease {
+  import ReleaseSpec.*
+  export ReleaseSpec.*
+
+  action init = ReleaseInit
+  action step = ReleaseNext
 
   val NoSuccess = not(phase == "OBSERVED" and attempt == 2 and live and confirmed.length() == 4)
   val NoLostMerge = not(and {

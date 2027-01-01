@@ -405,7 +405,7 @@ mod tests {
     };
 
     fn example() -> Value {
-        parse(include_bytes!("../spec/example.json")).unwrap()
+        parse(include_bytes!("../verification/fixtures/example.json")).unwrap()
     }
 
     fn facts(order: &Value) -> Facts<'_> {
@@ -530,7 +530,10 @@ mod tests {
     }
 
     fn fixture() -> (Value, Vec<u8>, Value) {
-        let vector = parse(include_bytes!("../spec/approval-vector.json")).unwrap();
+        let vector = parse(include_bytes!(
+            "../verification/fixtures/approval-vector.json"
+        ))
+        .unwrap();
         let key = STANDARD
             .decode(vector["testPublicKey"].as_str().unwrap())
             .unwrap();

@@ -1,8 +1,8 @@
 # 課題の発見と定期巡回
 
-[ADR 0014](../docs/adr/0014-discovery.md) に従い、1つの台帳で1つの対象、基点、規則集合を扱う。出力は人が審査する課題候補。選定しても案件の承認、費用予約、モデル起動、外部への起票、マージは発生しない。既存のページ送り用の実行台帳とはディレクトリを分ける。
+[ADR 0014](../../docs/adr/0014-discovery.md) に従い、1つの台帳で1つの対象、基点、規則集合を扱う。出力は人が審査する課題候補。選定しても案件の承認、費用予約、モデル起動、外部への起票、マージは発生しない。既存のページ送り用の実行台帳とはディレクトリを分ける。
 
-[委任のローカル試験](autonomy.md) は別のディレクトリで実行する。完全性の照合と選定規則を共有し、実行に使う監視元と認可の範囲を試験用の委任に固定する。
+[委任のローカル試験](../autonomy/autonomy.md) は別のディレクトリで実行する。完全性の照合と選定規則を共有し、実行に使う監視元と認可の範囲を試験用の委任に固定する。
 
 ## 要件
 
@@ -12,7 +12,7 @@
 | D12　完全性 | 期待 ID と改訂の集合、終端、時刻、過去の確定分を照合する。欠落、矛盾、期限切れ、読取失敗では全体を保留し、どの読取位置も進めない。同じ内容の再取得では候補版と影響件数を増やさない |
 | D13　定期起動 | 初回起動と次の予定時刻に人手なしで巡回する。前回の予定・開始・期限・結果を永続化する。二重起動を防ぎ、中断した巡回を期限内だけ再試行する。独立した読取で未起動・停滞を検出できる |
 | D14　課題化 | チケットがなくても、目標を超える不具合の実測から課題を作る。対象者、現状、目標、非目標、仮説、反証条件、根拠、理由を版付きで残す。解決済み、担当あり、根拠不足、未知の分類を区別する |
-| D15　選定 | [R33](factory.md#r33観測から候補を作り一件を選ぶ) の既存判定に候補集合を渡す。完全性の確認後、目標の優先度、実測影響件数の降順、初出、ID の順で一件だけ推薦する。入力順による違いを許さない |
+| D15　選定 | [R33](../factory/contract.md#r33観測から候補を作り一件を選ぶ) の既存判定に候補集合を渡す。完全性の確認後、目標の優先度、実測影響件数の降順、初出、ID の順で一件だけ推薦する。入力順による違いを許さない |
 
 ```mermaid
 flowchart TD
@@ -52,7 +52,7 @@ commit = complete AND still within the scheduled slot
 set -eu
 cargo build --locked
 d=$(mktemp -d)
-cp spec/discovery.example.json "$d/config.json"
+cp domain/discovery/discovery.example.json "$d/config.json"
 t=$(date +%s)
 start=$((t-86400))
 cat > "$d/metrics.json" <<JSON
@@ -126,15 +126,15 @@ target/debug/swdf patrol-status "$d/state"
 
 SQLite の `runs` に開始時刻と期限を先に保存する。期限内の再起動は元の枠を引き継ぎ、期限を延長しない。`records` は元記録を改訂単位で保持し、`cursor` は情報源ごとの確定時刻と集合ハッシュ、`proposals` は候補版を持つ。原本・読取位置・候補・判定結果は単一トランザクションで更新する。ロックは同じ台帳の単一ホスト内で有効。
 
-[結合試験](../tests/discovery.rs) は上の JSON 例を直接読み、D11〜D15、A42 の取得中断・独立監視、A43 の欠落と重複、A45 の空集合などを照合する。[取得試験](../src/discovery/source.rs) は GitHub の複数ページと不完全応答を模擬する。署名済み委任・本番認定・実装中案件との突合・独立認可は [R31〜R36](factory.md#9-委任による自律運転) の別の導入条件である。
+[結合試験](../../tests/discovery.rs) は上の JSON 例を直接読み、D11〜D15、A42 の取得中断・独立監視、A43 の欠落と重複、A45 の空集合などを照合する。[取得試験](../../src/discovery/source.rs) は GitHub の複数ページと不完全応答を模擬する。署名済み委任・本番認定・実装中案件との突合・独立認可は [R31〜R36](../factory/contract.md#9-委任による自律運転) の別の導入条件である。
 
 ## 取得漏れを検査する有限モデル
 
-[Discovery.qnt](Factory.model/Discovery.qnt) は期待 ID が a、b、c のとき、重複を許す3回の配送を全27通り列挙する。正しい順列は 3 × 2 × 1 = 6 通り。残り21通りは少なくとも1件を欠く。同一版の内容一致と期限を独立した条件として扱う。推薦の例は他の前提が成立した単一候補に限定する。Rust 側も [a43_only_the_six_permutations_of_the_manifest_can_be_ranked](../tests/discovery.rs) で全27通りを SQLite の確定まで比較する。
+[Discovery.qnt](../models/Factory.model/Discovery.qnt) は期待 ID が a、b、c のとき、重複を許す3回の配送を全27通り列挙する。正しい順列は 3 × 2 × 1 = 6 通り。残り21通りは少なくとも1件を欠く。同一版の内容一致と期限を独立した条件として扱う。推薦の例は他の前提が成立した単一候補に限定する。Rust 側も [a43_only_the_six_permutations_of_the_manifest_can_be_ranked](../../tests/discovery.rs) で全27通りを SQLite の確定まで比較する。
 
 ```sh
-quint typecheck spec/Factory.model/Discovery.qnt
-quint test spec/Factory.model/Discovery.qnt --backend=typescript --seed=42
+quint typecheck domain/models/Factory.model/Discovery.qnt
+quint test domain/models/Factory.model/Discovery.qnt --backend=typescript --seed=42
 cargo test --locked --test discovery
 cargo test --locked --lib discovery
 ```

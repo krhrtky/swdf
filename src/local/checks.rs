@@ -451,8 +451,10 @@ mod tests {
     use super::*;
 
     fn plan() -> Value {
-        let revision =
-            crate::contract::parse(include_bytes!("../../spec/pager-revision.json")).unwrap();
+        let revision = crate::contract::parse(include_bytes!(
+            "../../verification/fixtures/pager-revision.json"
+        ))
+        .unwrap();
         let plan = &revision["plan"];
         json!({"tests":suites(plan).unwrap(),"mutations":plan["mutations"]})
     }

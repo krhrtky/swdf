@@ -6,7 +6,7 @@
 
 ## 決定
 
-[R47〜R49](../../spec/autonomy.md#github-issue-による着手と継続の判定) を [ADR 0015](0015-autonomous-host.md) の委任に追加する。保守者が規則と Issue の対応を明示し、ホストが GitHub GraphQL の固定読取クエリで指定した1件を確認する。識別子、状態、担当者数、更新時刻を取得する。[ADR 0017](0017-issue-readiness.md) で本文と未解決の依存件数を追加した。試験用製品への変更範囲や予算を Issue から広げることはできない。
+[R47〜R49](../../domain/autonomy/autonomy.md#github-issue-による着手と継続の判定) を [ADR 0015](0015-autonomous-host.md) の委任に追加する。保守者が規則と Issue の対応を明示し、ホストが GitHub GraphQL の固定読取クエリで指定した1件を確認する。識別子、状態、担当者数、更新時刻を取得する。[ADR 0017](0017-issue-readiness.md) で本文と未解決の依存件数を追加した。試験用製品への変更範囲や予算を Issue から広げることはできない。
 
 ```mermaid
 flowchart TD

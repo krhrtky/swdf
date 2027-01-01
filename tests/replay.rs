@@ -139,7 +139,7 @@ fn a16_sqlite_trace_reaches_the_outcome_only_after_merge() -> Result<()> {
     let work = tempfile::tempdir()?;
     for name in ["Dispatch.qnt", "Replay.qnt"] {
         fs::copy(
-            Path::new("spec/Dispatch.model").join(name),
+            Path::new("domain/models/Dispatch.model").join(name),
             work.path().join(name),
         )?;
     }
@@ -158,7 +158,7 @@ fn a16_sqlite_trace_reaches_the_outcome_only_after_merge() -> Result<()> {
         ),
     )?;
     let status = Command::new("sh")
-        .arg("spec/compile.sh")
+        .arg("tools/compile.sh")
         .arg(work.path())
         .arg(model)
         .status()?;

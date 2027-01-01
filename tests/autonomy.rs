@@ -11,7 +11,7 @@ use tempfile::TempDir;
 
 fn example() -> Result<Value> {
     Ok(serde_json::from_str(include_str!(
-        "../spec/autonomy.example.json"
+        "../domain/autonomy/autonomy.example.json"
     ))?)
 }
 

@@ -67,6 +67,17 @@ fn check_file(source: &Path) -> Result<Option<BTreeSet<String>>> {
         .filter(|m| m["name"].as_str().is_some_and(|n| local.contains(n)))
         .flat_map(|m| items(&m["declarations"]))
         .collect();
+    let imports = |module: &str, file: &str| {
+        declarations
+            .iter()
+            .any(|d| d["kind"] == "import" && d["protoName"] == module && d["fromSource"] == file)
+    };
+    if name == "Application" {
+        ensure!(
+            imports("Dispatch", "./Dispatch") && imports("Release", "./Release"),
+            "受付と公開の操作を共有してください"
+        );
+    }
     let Some(target) = name.strip_prefix("MC") else {
         if name == "Replay" {
             check_restriction(&declarations, "ReplayNext")?;
@@ -79,15 +90,16 @@ fn check_file(source: &Path) -> Result<Option<BTreeSet<String>>> {
         return Ok(None);
     };
 
-    let imports = |module: &str, file: &str| {
-        declarations
-            .iter()
-            .any(|d| d["kind"] == "import" && d["protoName"] == module && d["fromSource"] == file)
-    };
     ensure!(
         imports(target, &format!("./{target}")),
         "{target} の import がありません"
     );
+    if name == "MCApplication" {
+        ensure!(
+            imports("ReleaseSpec", "./MCRelease"),
+            "ReleaseSpec を共有してください"
+        );
+    }
     if name == "MCRelease" {
         ensure!(
             imports("DispatchSpec", "./MCDispatch"),
@@ -178,7 +190,7 @@ fn rejects_replay_bypassing_step_or_comparing_the_previous_state() -> Result<()>
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("Replay.qnt");
     fs::copy(
-        "spec/Dispatch.model/Dispatch.qnt",
+        "domain/models/Dispatch.model/Dispatch.qnt",
         dir.path().join("Dispatch.qnt"),
     )?;
     for condition in [
