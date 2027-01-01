@@ -19,7 +19,7 @@ fn history(dir: &Path) -> Result<Vec<String>> {
         let a = trials.len();
         let handoffs = usize::from(!state["receipt"].is_null());
         let mut emit = |phase: &str, count: usize| {
-            trace.push(format!("<<\"{phase}\",{count},{handoffs}>>"));
+            trace.push(format!("(\"{phase}\",{count},{handoffs})"));
         };
         match event.as_str() {
             "QUEUE" => emit("EMPTY", a),
@@ -81,34 +81,16 @@ fn history(dir: &Path) -> Result<Vec<String>> {
     Ok(trace)
 }
 
-fn replay(trace: &[String], valid: bool) -> Result<()> {
-    let dir = tempfile::tempdir()?;
-    for name in ["Replay.tla", "Dispatch.tla"] {
-        fs::copy(
-            Path::new("spec/Dispatch.model").join(name),
-            dir.path().join(name),
-        )?;
-    }
+fn replay(dir: &Path, recording: &str, expected_end: Option<usize>) -> Result<()> {
     fs::write(
-        dir.path().join("Recorded.tla"),
+        dir.join("Recorded.cfg"),
         format!(
-            "---- MODULE Recorded ----
-EXTENDS Replay
-Trace == <<{}>>
-CheckInit == ReplayInit(Trace)
-CheckNext == ReplayNext(Trace)
-Unfinished == i < Len(Trace)
-====
-",
-            trace.join(",")
+            "CONSTANT Clients = {{1, 2}}\nCONSTANT Trace <- {recording}\n\
+             INIT init\nNEXT ReplayNext\nINVARIANT Unfinished\n"
         ),
     )?;
-    fs::write(
-        dir.path().join("Recorded.cfg"),
-        "CONSTANT Clients = {1, 2}\nINIT CheckInit\nNEXT CheckNext\nINVARIANT Unfinished\n",
-    )?;
     let out = Command::new("java")
-        .current_dir(dir.path())
+        .current_dir(dir)
         .args(["-XX:+UseParallelGC", "-cp"])
         .arg(
             env::var_os("TLA2TOOLS_JAR")
@@ -124,11 +106,12 @@ Unfinished == i < Len(Trace)
         ])
         .output()?;
     let log = String::from_utf8(out.stdout)?;
-    if valid {
+    if let Some(end) = expected_end {
+        let position = format!("/\\ i = {end}");
         ensure!(
             out.status.code() == Some(12)
                 && log.contains("Invariant Unfinished is violated.")
-                && log.contains(&format!("/\\ i = {}", trace.len())),
+                && log.lines().any(|line| line == position),
             "{log}"
         );
     } else {
@@ -143,15 +126,43 @@ Unfinished == i < Len(Trace)
 }
 
 #[test]
-#[ignore = "requires Java 21 and TLA2TOOLS_JAR"]
+#[ignore = "requires Quint, Apalache, Java 21 and TLA2TOOLS_JAR"]
 fn a16_sqlite_trace_reaches_the_outcome_only_after_merge() -> Result<()> {
     let dir = tempfile::tempdir()?;
     local::run(dir.path(), &local::demo_answers())?;
     let outcome = local::follow_up(dir.path(), 100, 0, true)?;
     assert_eq!(outcome["outcome"], "OBSERVED");
-    let mut trace = history(dir.path())?;
+    let trace = history(dir.path())?;
     assert_eq!(trace.len(), 8);
-    replay(&trace, true)?;
-    assert_eq!(trace.remove(6), "<<\"MERGED\",2,1>>");
-    replay(&trace, false)
+    assert_eq!(trace[6], "(\"MERGED\",2,1)");
+
+    let work = tempfile::tempdir()?;
+    for name in ["Dispatch.qnt", "Replay.qnt"] {
+        fs::copy(
+            Path::new("spec/Dispatch.model").join(name),
+            work.path().join(name),
+        )?;
+    }
+    let model = work.path().join("Recorded.qnt");
+    fs::write(
+        &model,
+        format!(
+            r#"module Recorded {{
+  import Replay.* from "./Replay"
+  export Replay.*
+  pure val Complete = [{}]
+  pure val WithoutMerge = Complete.slice(0, 6).append(Complete.nth(7))
+}}
+"#,
+            trace.join(",")
+        ),
+    )?;
+    let status = Command::new("sh")
+        .arg("spec/compile.sh")
+        .arg(work.path())
+        .arg(model)
+        .status()?;
+    ensure!(status.success(), "Quint compilation failed: {status}");
+    replay(work.path(), "Complete", Some(trace.len()))?;
+    replay(work.path(), "WithoutMerge", None)
 }

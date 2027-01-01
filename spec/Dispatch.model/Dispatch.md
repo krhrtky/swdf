@@ -1,6 +1,6 @@
 # 受付から効果判定までの有限モデル
 
-[Dispatch.tla](Dispatch.tla) が一件の状態遷移を、[DispatchSpec.tla](DispatchSpec.tla) が独立に要求する性質を定義する。モデル単独の探索と、[実装の監査記録を使う再生](#履歴との接続)を分けて検査する。
+[Dispatch.qnt](Dispatch.qnt) が一件の状態遷移を、[MCDispatch.qnt](MCDispatch.qnt) が独立に要求する性質を定義する。モデル単独の探索と、[実装の監査記録を使う再生](#履歴との接続)を分けて検査する。
 
 最初に [標準2設定の検査](#結合検査の再現) で性質違反がないことを確認する。次に [対照と応答喪失4経路の比較](#応答を失った経路と対照の比較) で、期待する結果に到達できることを確かめる。後者は到達を否定した命題に対する反例が必要になる。
 
@@ -25,9 +25,9 @@ stateDiagram-v2
 |---|---|
 | `Submit(c,d,approved)` | 読取認可済みの呼出元 `c` が同じ一意キー K に内容 D を提出する。新規の場合だけ K・D・基点・計画・世代・期限を含む承認の照合結果を使う。受付前の拒否は `REFUSED` で未登録を維持する。登録後は同じ D なら `EXISTING`、異なる D なら `KEY_CONFLICT`。いずれも行を変更しない |
 | `RejectBase`、`Start` | 基点の回帰・不具合の再現・正常対照を確認できなければ試行を増やさず停止。確認できたら Codex の呼出し前に試行を1増やす。前回の合格を持ち越さない |
-| `Decide(a,result,complete)` | 試行番号 `a` は固定された一候補を表す。実装で照合する値は K・D・P・a・H・T と発行者。判定段階に必要な証拠の重複や不足があれば `complete=FALSE`。`PASS` には検査・実行ケース・対照・変異の全件を求めて内部引き渡しを許す。`FAIL` は通常検査で再現した修正可能な違反の証拠を求め、上限内で再試行する。判定不能 `UNKNOWN`、変異生存 `SURVIVED`、同じ候補と失敗の再出現 `REPEATED` は停止する |
-| `Expire` | 受付後から引き渡し前までに権限・時間制限の失効を検出したときの停止。以後同じ K では開始しない。引き渡し後は [Release](Release.tla) の `Revoke` を使う |
-| `Confirm(a,verified)` | 同じ候補について [R10](../factory.md) の統合証拠を満たす場合のみ受け入れる。結合モデルの [Release.Record](Release.tla) は4操作を順に照合したときだけこれを呼ぶ。公開を行わない場合は `HANDED_OFF` に留まる。外部操作の未確定・拒否・事故は Release の `stage` を併記する |
+| `Decide(a,result,complete)` | 試行番号 `a` は固定された一候補を表す。実装で照合する値は K・D・P・a・H・T と発行者。判定段階に必要な証拠の重複や不足があれば `complete=false`。`PASS` には検査・実行ケース・対照・変異の全件を求めて内部引き渡しを許す。`FAIL` は通常検査で再現した修正可能な違反の証拠を求め、上限内で再試行する。判定不能 `UNKNOWN`、変異生存 `SURVIVED`、同じ候補と失敗の再出現 `REPEATED` は停止する |
+| `Expire` | 受付後から引き渡し前までに権限・時間制限の失効を検出したときの停止。以後同じ K では開始しない。引き渡し後は [Release](Release.qnt) の `Revoke` を使う |
+| `Confirm(a,verified)` | 同じ候補について [R10](../factory.md) の統合証拠を満たす場合のみ受け入れる。結合モデルの [Release.Record](Release.qnt) は4操作を順に照合したときだけこれを呼ぶ。公開を行わない場合は `HANDED_OFF` に留まる。外部操作の未確定・拒否・事故は Release の `stage` を併記する |
 | `Observe(a,outcome)` | 統合した版に帰属する確定した判定を一件のみ記録。異なる版は行を変更しない。`UNMET` の有害・未達の理由は実装で別に記録する。後着の見逃しによる工場の停止は別の状態として保存する |
 | `Read` | 読取、履歴再生、再起動時に状態を保持できる。再起動で試行数や送信権を回復させない |
 
@@ -37,23 +37,26 @@ stateDiagram-v2
 
 ## 再現手順と期待値
 
-公開操作の詳細を省いた Dispatch 単体を調べる場合は、Java 21 と TLA+ tools 1.7.4 を使う。`TLA2TOOLS_JAR` に JAR の絶対パスを指定し、リポジトリのルートで実行する。以降の成立例と履歴再生は、ここで移動した一時ディレクトリ内で実行する。
+[全探索の準備](../../README.md#tlc-による全探索) を済ませ、リポジトリのルートから実行する。以下では一時ディレクトリに Quint のソースと設定を複製し、[変換手順](../compile.sh) で TLC 用のファイルを生成する。
 
 ```sh
 work=$(mktemp -d)
-cp spec/Dispatch.model/Dispatch*.tla spec/Dispatch.model/MCDispatch.* spec/Dispatch.model/Replay.tla "$work/"
-cd "$work"
-java -cp "$TLA2TOOLS_JAR" tlc2.TLC -workers 1 -config MCDispatch.cfg MCDispatch.tla
+cp spec/Dispatch.model/*.qnt spec/Dispatch.model/*.cfg "$work/"
+sh spec/compile.sh "$work" "$work/MCDispatch.qnt"
+(cd "$work" && java -cp "$TLA2TOOLS_JAR" tlc2.TLC -workers 1 -config MCDispatch.cfg MCDispatch.tla)
 ```
 
 [MCDispatch.cfg](MCDispatch.cfg) は K が1件、呼出元2人、D が2種類、上限3試行。不変条件5件と遷移性質5件を検査する。期待値は [結合検査の表](#結合検査の再現) の `MCDispatch` 行を参照する。深さの打切り、状態制約、対称性削減は用いない。
 
-**成立例**　[MCDispatch.tla](MCDispatch.tla) の否定命題を一つずつ指定する。各回で指定名の不変条件違反と状態列が必要。例として修正を経た達成への到達を確認する。
+**成立例**　同じ一時ディレクトリで [MCDispatch.qnt](MCDispatch.qnt) の否定命題を一つずつ指定する。各回で指定名の不変条件違反と状態列が必要。例として修正を経た達成への到達を確認する。
 
 ```sh
-head -n 3 MCDispatch.cfg > Probe.cfg
-echo 'INVARIANT NoRepair' >> Probe.cfg
-java -cp "$TLA2TOOLS_JAR" tlc2.TLC -workers 1 -config Probe.cfg MCDispatch.tla
+(
+  cd "$work" || exit 1
+  head -n 3 MCDispatch.cfg > Probe.cfg
+  echo 'INVARIANT NoRepair' >> Probe.cfg
+  java -cp "$TLA2TOOLS_JAR" tlc2.TLC -workers 1 -config Probe.cfg MCDispatch.tla
+)
 ```
 
 | 否定する命題名 | 反例に現れるべき事実 |
@@ -64,7 +67,7 @@ java -cp "$TLA2TOOLS_JAR" tlc2.TLC -workers 1 -config Probe.cfg MCDispatch.tla
 | `NoGap` | 同じ試行の PASS でも証拠不足で停止 |
 | `NoUnmet`、`NoUncertain` | 統合を確認してから未達・判定不能のそれぞれを記録 |
 
-**変異**　毎回、無変更の `Dispatch.tla` から一つの故障だけを入れる。`Probe.cfg` の最終行を下表の条件一つに置き換える。下表の15件と上の成立例7件で各々指定した違反を確認した。異なる性質の違反、解析失敗、途中終了は検出に数えない。
+**変異**　毎回、元の [Dispatch.qnt](Dispatch.qnt) を一時ディレクトリに複製し、一つの故障だけを入れて `sh spec/compile.sh "$work" "$work/MCDispatch.qnt"` を再実行する。`Probe.cfg` の最終行を下表の条件一つに置き換える。下表の15件と上の成立例7件で各々指定した違反を確認した。異なる性質の違反、解析失敗、途中終了は検出に数えない。
 
 | 操作と故障 | 必要な違反 | 件数 |
 |---|---|---:|
@@ -79,32 +82,52 @@ java -cp "$TLA2TOOLS_JAR" tlc2.TLC -workers 1 -config Probe.cfg MCDispatch.tla
 
 ## 履歴との接続
 
-[実装からの再生](../../tests/replay.rs) は [README の手順](../../README.md#tla-の結合検査と復旧の比較) で実行する。台帳の確定順から、受付前、受付、初回検査、修正待ち、再検査、引き渡し、マージ、観測の8状態を復元する。2回目の費用予約では前回の失敗記録を要求し、修正待ちと再検査を分ける。送信と確定の4操作は種別、本文ハッシュ、順序を模擬送信先の記録と照合する。TLC が末尾に到達でき、マージを除いた7状態では到達できないことを求める。以下は実装から独立に再現できる例。
+[実装からの再生](../../tests/replay.rs) は [README の手順](../../README.md#sqlite-の履歴再生) で実行する。台帳の確定順から、受付前、受付、初回検査、修正待ち、再検査、引き渡し、マージ、観測の8状態を復元する。2回目の費用予約では前回の失敗記録を要求し、修正待ちと再検査を分ける。送信と確定の4操作は種別、本文ハッシュ、順序を模擬送信先の記録と照合する。TLC が末尾に到達でき、マージを除いた7状態では到達できないことを求める。
 
-[Replay.tla](Replay.tla) は `Visible = <<phase, attempt, handoffs>>` への投影を照合する。初期状態を含め、同じ K の確定順に並べる。一時ディレクトリの `Recorded.tla` に次の合成例を置く。
-
-```tla
----- MODULE Recorded ----
-EXTENDS Replay
-Trace == << <<"EMPTY",0,0>>, <<"READY",0,0>>, <<"CHECKING",1,0>>,
-            <<"READY",1,0>>, <<"CHECKING",2,0>>, <<"HANDED_OFF",2,1>>,
-            <<"MERGED",2,1>>, <<"OBSERVED",2,1>> >>
-CheckInit == ReplayInit(Trace)
-CheckNext == ReplayNext(Trace)
-Unfinished == i < Len(Trace)
-====
-```
+[Replay.qnt](Replay.qnt) は状態を `Visible = (phase, attempt, handoffs)` に投影する。初期状態を含め、同じ K の確定順に並べる。`ReplayNext` は通常の `DispatchNext` で次の記録に一致する遷移と、位置を進めない停留だけを許す。次の合成例はリポジトリのルートから実行する。二つの入力を一緒に変換し、TLC が使う `Trace` だけを切り替える。
 
 ```sh
-printf '%s\n' 'CONSTANT Clients = {1, 2}' 'INIT CheckInit' 'NEXT CheckNext' 'INVARIANT Unfinished' > Recorded.cfg
-java -cp "$TLA2TOOLS_JAR" tlc2.TLC -workers 1 -config Recorded.cfg Recorded.tla
+(
+  set -eu
+  work=$(mktemp -d)
+  trap 'rm -rf "$work"' EXIT
+  cp spec/Dispatch.model/Dispatch.qnt spec/Dispatch.model/Replay.qnt "$work/"
+  cat > "$work/Recorded.qnt" <<'QUINT'
+module Recorded {
+  import Replay.* from "./Replay"
+  export Replay.*
+  pure val Complete = [
+    ("EMPTY",0,0), ("READY",0,0), ("CHECKING",1,0), ("READY",1,0),
+    ("CHECKING",2,0), ("HANDED_OFF",2,1), ("MERGED",2,1), ("OBSERVED",2,1),
+  ]
+  pure val WithoutMerge = Complete.slice(0, 6).append(Complete.nth(7))
+}
+QUINT
+  sh spec/compile.sh "$work" "$work/Recorded.qnt"
+  cd "$work"
+  for recording in Complete WithoutMerge; do
+    printf '%s\n' 'CONSTANT Clients = {1, 2}' "CONSTANT Trace <- $recording" \
+      'INIT init' 'NEXT ReplayNext' 'INVARIANT Unfinished' > Recorded.cfg
+    result=0
+    java -XX:+UseParallelGC -cp "$TLA2TOOLS_JAR" tlc2.TLC -workers 1 -config Recorded.cfg Recorded.tla > result.log 2>&1 || result=$?
+    if [ "$recording" = Complete ]; then
+      test "$result" -eq 12
+      grep -Fx 'Error: Invariant Unfinished is violated.' result.log
+      grep -Fx '/\ i = 8' result.log
+    else
+      test "$result" -eq 0
+      grep -F 'Model checking completed. No error has been found.' result.log
+      grep -F ' 0 states left on queue.' result.log
+    fi
+  done
+)
 ```
 
-`Unfinished` 違反で最後の状態に到達した履歴だけが適合する。この例は8状態目に到達する。列から `<<"MERGED",2,1>>,` を外すと違反なしで探索が終了し、履歴は不適合。非空の列と初期状態の一致を要求し、入力不正や探索中断は未検証とする。投影に含まれない署名、内容、拒否理由、各送信の順序は別途照合が必要。
+`Unfinished` 違反で最後の状態に到達した履歴だけが適合する。`Complete` は8状態目に到達する。`MERGED` を除いた `WithoutMerge` は違反なしで探索が終了し、履歴は不適合。非空の列と初期状態の一致を要求し、入力不正や探索中断は未検証とする。投影に含まれない署名、内容、拒否理由、各送信の順序は別途照合が必要。
 
 ## 公開操作を接続する
 
-[Release](Release.tla) は `HANDED_OFF` の後に許す `Confirm` を、4操作の適用を全て確認した `Record` に限定する。ほかの時点では Dispatch を呼び、同じ受付・試行・証拠・観測の性質を再検査する。新しい状態は公開担当に引き渡した一件の詳細を表す。Rust 側の案件台帳を二つ作る指示ではない。
+[Release](Release.qnt) は `HANDED_OFF` の後に許す `Confirm` を、4操作の適用を全て確認した `Record` に限定する。ほかの時点では Dispatch を呼び、同じ受付・試行・証拠・観測の性質を再検査する。新しい状態は公開担当に引き渡した一件の詳細を表す。Rust 側の案件台帳を二つ作る指示ではない。
 
 | [R11](../factory.md) の案件 | モデルへの写像 |
 |---|---|
@@ -131,23 +154,24 @@ stateDiagram-v2
     PREPARED --> HELD: 消費前に失効
 ```
 
-`Resolve` は送信後に外部の結果が決まる操作。`UNKNOWN` になった後にも起こり得る。`Record` ではその結果を新たに照会する。不可視・未達を `APPLIED` にしない。`Revoke` はこの案件が以後の送信資格を失った事実で、適用済みの照会を妨げない。`Stop` は別主体・親・内容などの矛盾を確認したら失効中でも `INCIDENT` にして `live=FALSE` にする。4操作の照合後は `IDLE` に戻っても公開操作を増やせない。
+`Resolve` は送信後に外部の結果が決まる操作。`UNKNOWN` になった後にも起こり得る。`Record` ではその結果を新たに照会する。不可視・未達を `APPLIED` にしない。`Revoke` はこの案件が以後の送信資格を失った事実で、適用済みの照会を妨げない。`Stop` は別主体・親・内容などの矛盾を確認したら失効中でも `INCIDENT` にして `live=false` にする。4操作の照合後は `IDLE` に戻っても公開操作を増やせない。
 
-[ReleaseSpec](ReleaseSpec.tla) の `Ordered` は消費・送信・確定の列が順にそれぞれ `[createRef,createPR,publishStatus,merge]`・消費列・送信列の先頭部分と一致し、未確定が最大1件であることを要求する。`Applied` は全件確定と統合事実の対応、`Authorized` は消費・送信の直前条件、`NoResend` は再送禁止と外部の結果に対応した状態を検査する。
+[MCRelease.qnt](MCRelease.qnt) の `Ordered` は消費・送信・確定の列が順にそれぞれ `[createRef,createPR,publishStatus,merge]`・消費列・送信列の先頭部分と一致し、未確定が最大1件であることを要求する。`Applied` は全件確定と統合事実の対応、`Authorized` は消費・送信の直前条件、`NoResend` は再送禁止と外部の結果に対応した状態を検査する。
 
 ### 結合検査の再現
 
-Java 21 と TLA+ tools 1.7.4 を用意し、リポジトリのルートから二つの設定を一時ディレクトリで検査する。`TLA2TOOLS_JAR` に JAR の絶対パスを指定する。未指定の場合は `command -v tla2tools.jar` で取得できることを前提とする。
+[全探索の準備](../../README.md#tlc-による全探索) を済ませ、リポジトリのルートから二つの設定を一時ディレクトリで検査する。
 
 ```sh
 (
   set -eu
-  jar=${TLA2TOOLS_JAR:-$(command -v tla2tools.jar)}
   work=$(mktemp -d)
-  cp spec/Dispatch.model/*.tla spec/Dispatch.model/*.cfg "$work/"
+  trap 'rm -rf "$work"' EXIT
+  cp spec/Dispatch.model/*.qnt spec/Dispatch.model/*.cfg "$work/"
+  sh spec/compile.sh "$work" "$work/MCDispatch.qnt" "$work/MCRelease.qnt"
   cd "$work"
-  java -XX:+UseParallelGC -cp "$jar" tlc2.TLC -workers 1 -config MCDispatch.cfg MCDispatch.tla
-  java -XX:+UseParallelGC -cp "$jar" tlc2.TLC -workers 1 -config MCRelease.cfg MCRelease.tla
+  java -XX:+UseParallelGC -cp "$TLA2TOOLS_JAR" tlc2.TLC -workers 1 -config MCDispatch.cfg MCDispatch.tla
+  java -XX:+UseParallelGC -cp "$TLA2TOOLS_JAR" tlc2.TLC -workers 1 -config MCRelease.cfg MCRelease.tla
 )
 ```
 
@@ -162,9 +186,9 @@ TLC 2.19 の幅優先探索を使う。上のコマンドで実行するのは�
 
 拡張時は一時コピーの各設定で `Clients` だけを `{1, 2, 3}` に変え、上の `java` コマンド2行を再実行する。以下の成立例、変異、応答喪失の比較には標準の設定を使う。
 
-**到達を要求する5例**　前のコマンドの丸括弧内で、通常探索の後に毎回 `MCRelease.cfg` を `Probe.cfg` に複製し、次表の指定を1行だけ末尾に加えて `java -cp "$jar" tlc2.TLC -workers 1 -config Probe.cfg MCRelease.tla` を実行する。各指定名の違反と、その状態列を確認した。TLC の不変条件違反は終了値12、遷移性質の違反は13。構文エラー、起動失敗、異なる性質の違反では合格にしない。
+**到達を要求する5例**　前のコマンドの丸括弧内で、通常探索の後に毎回 `MCRelease.cfg` を `Probe.cfg` に複製し、次表の指定を1行だけ末尾に加えて `java -cp "$TLA2TOOLS_JAR" tlc2.TLC -workers 1 -config Probe.cfg MCRelease.tla` を実行する。各指定名の違反と、その状態列を確認した。TLC の不変条件違反は終了値12、遷移性質の違反は13。構文エラー、起動失敗、異なる性質の違反では合格にしない。
 
-| [MCRelease.tla](MCRelease.tla) の否定命題 | 見つかる経路 |
+| [MCRelease.qnt](MCRelease.qnt) の否定命題 | 見つかる経路 |
 |---|---|
 | `INVARIANT NoSuccess` | 2試行目で合格し、全4操作を照合して達成 |
 | `INVARIANT NoUnsent` | 最初の権利を消費した直後に中断、送信0件のまま不明 |
@@ -172,37 +196,37 @@ TLC 2.19 の幅優先探索を使う。上のコマンドで実行するのは�
 | `PROPERTY NoLateMerge` | 権限失効かつ未確定の状態から、照会で統合を確認 |
 | `INVARIANT NoIncident` | 4回目の送信後に結果が矛盾し事故扱い |
 
-**誤った仕様を検出する10例**　毎回、元の [Release.tla](Release.tla) だけを一時コピーで変更する。通常の `MCRelease.cfg` で探索し、各変異が指定の性質に違反することを確認した。`Rights!` は `ReleaseSpec` のインスタンス名。
+**誤った仕様を検出する10例**　前のコマンドで `cp` と `sh spec/compile.sh` の間に、[Release.qnt](Release.qnt) の一時コピーだけを変更する処理を加える。毎回1件の変更を入れて変換し、通常の `MCRelease.cfg` で指定の性質に違反することを確認する。
 
 | 各1件として注入する変更 | 違反 | 件数 |
 |---|---|---:|
-| `Claim` から `live` の照合を除く、`Transmit` から同条件を除く | `Rights!Authorized` | 2 |
-| `Transmit` を `UNKNOWN` からも許す、`Record` を `PENDING` でも許す | `Rights!Authorized` | 2 |
+| `Claim` から `live` の照合を除く、`Transmit` から同条件を除く | `Authorized` | 2 |
+| `Transmit` を `UNKNOWN` からも許す、`Record` を `PENDING` でも許す | `Authorized` | 2 |
 | `Ops` の PR と status の順を逆にする | `Ordered` | 1 |
 | `Record` で3操作目に `Confirm` を呼ぶ | `Applied` | 1 |
-| `Uncertain` が `PREPARED` に戻る | `Rights!NoResend` | 1 |
-| `Stop` が矛盾を常に保留にする、失効時だけ保留にする、矛盾時に `live` を維持する | `Rights!NoResend` | 3 |
+| `Uncertain` が `PREPARED` に戻る | `NoResend` | 1 |
+| `Stop` が矛盾を常に保留にする、失効時だけ保留にする、矛盾時に `live` を維持する | `NoResend` | 3 |
 
 ### 応答を失った経路と対照の比較
 
-[D08](../../docs/design.md#中断なしの対照と比較する) のうち、外部適用後、記録前に応答を失う例を検査する。[MCRelease](MCRelease.tla) の `Follow(cut)` は `Advance` に含まれる遷移に限定し、同じ一件が初回に合格し、全ての操作が適用され、照会可能で、失効しない場合を選ぶ。`cut=0` が対照、1〜4 が応答を失う操作の番号。試験側が結果を書き込む経路は設けない。
+[D08](../../docs/design.md#中断なしの対照と比較する) のうち、外部適用後、記録前に応答を失う例を検査する。[MCRelease](MCRelease.qnt) の `Follow(cut)` は `step` に含まれる遷移に限定し、同じ一件が初回に合格し、全ての操作が適用され、照会可能で、失効しない場合を選ぶ。`cut=0` が対照、1〜4 が応答を失う操作の番号。試験側が結果を書き込む経路は設けない。
 
 リポジトリのルートから次を実行する。`NoExpectedResult` は「規定の結果には到達しない」という否定命題。通常の安全性検査には加えない。各回でこの命題の違反を確認し、TLC 2.19 のログから全状態の `stage`、`remote`、消費・送信・確定の操作列を `awk` で照合する。期待する中断位置は経路名の順で決める。終点が同じでも中断位置のずれや中断の省略は不合格になる。
 
 ```sh
 (
   set -eu
-  jar=${TLA2TOOLS_JAR:-$(command -v tla2tools.jar)}
   work=$(mktemp -d)
-  cp spec/Dispatch.model/*.tla spec/Dispatch.model/MCRelease.cfg "$work/"
+  trap 'rm -rf "$work"' EXIT
+  cp spec/Dispatch.model/*.qnt spec/Dispatch.model/MCRelease.cfg "$work/"
+  sh spec/compile.sh "$work" "$work/MCRelease.qnt"
   cd "$work"
-  pwd
   cut=0
   for scenario in Direct AfterRef AfterPR AfterStatus AfterMerge; do
-    sed "s/^NEXT Advance$/NEXT $scenario/" MCRelease.cfg > "$scenario.cfg"
+    sed "s/^NEXT step$/NEXT $scenario/" MCRelease.cfg > "$scenario.cfg"
     echo 'INVARIANT NoExpectedResult' >> "$scenario.cfg"
     result=0
-    java -XX:+UseParallelGC -cp "$jar" tlc2.TLC -workers 1 -config "$scenario.cfg" MCRelease.tla > "$scenario.log" 2>&1 || result=$?
+    java -XX:+UseParallelGC -cp "$TLA2TOOLS_JAR" tlc2.TLC -workers 1 -config "$scenario.cfg" MCRelease.tla > "$scenario.log" 2>&1 || result=$?
     test "$result" -eq 12 || exit 1
     grep -Fxq 'Error: Invariant NoExpectedResult is violated.' "$scenario.log" || exit 1
     awk -v cut="$cut" '
@@ -251,9 +275,9 @@ TLC 2.19 の幅優先探索を使う。上のコマンドで実行するのは�
 
 各中断例で `UNKNOWN` は1回。直前は `FLIGHT`、外部は既に `APPLIED`。次の状態は `IDLE` で確定数だけが1増える。5経路とも最後の `Row` と `Network` は同じ規定値。内容1、試行1、完全な合格、内部引き渡し1、統合確認済み、観測前。消費・送信・確定は各々4操作の順序列と一致する。
 
-**経路の取り違え**　上の `cd "$work"` の直後に `sed 's/AfterPR == Follow(2)/AfterPR == Follow(0)/' MCRelease.tla > altered && mv altered MCRelease.tla` を加える。TLC は同じ否定命題に反例を返すが、照合は `AfterPR.log unexpected state 14` で失敗する。`Follow(1)` に置き換えた場合は PR より先に ref の応答を失うため、9状態目で失敗する。
+**経路の取り違え**　上の変換前に、一時コピーの `MCRelease.qnt` で `temporal AfterPR = Follow(2)` を `temporal AfterPR = Follow(0)` に変える。TLC は同じ否定命題に反例を返すが、照合は `AfterPR.log unexpected state 14` で失敗する。`Follow(1)` に置き換えた場合は PR より先に ref の応答を失うため、9状態目で失敗する。
 
-**見逃しの検査**　一時コピーで [Release](Release.tla) の `Record ==` 直下に `/\ ~(stage = "UNKNOWN" /\ Len(sent) = 2)` を1行加える。PR 作成の応答喪失時だけ記録不能になる。通常の `MCRelease.cfg` は依然9,097状態で違反なし。上のループは `AfterPR` で期待した反例がなく失敗する。各設定を個別に調べると `AfterPR` は14状態、残キュー0、終了値0で到達不能、残り4経路は表どおり。これにより、再送禁止を保ったまま照会後に進めなくなる欠陥を区別できる。
+**見逃しの検査**　変換前に [Release.qnt](Release.qnt) の一時コピーで `action Record = all {` の直下に `not(stage == "UNKNOWN" and sent.length() == 2),` を1行加える。PR 作成の応答喪失時だけ記録不能になる。通常の `MCRelease.cfg` は9,097状態で違反なしだが、生成数は97,864から97,756に減る。上のループは `AfterPR` で期待した反例がなく失敗する。各設定を個別に調べると `AfterPR` は14状態、残キュー0、終了値0で到達不能、残り4経路は表どおり。これにより、再送禁止を保ったまま照会後に進めなくなる欠陥を区別できる。
 
 この比較での中断は `Uncertain` による応答の喪失に限る。実際の永続化、入力バイト列、[D09 の照会不能と D10 の表示再構成](../../docs/design.md#中断なしの対照と比較する) は別途、実装試験で確かめる。
 

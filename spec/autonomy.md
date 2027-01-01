@@ -347,7 +347,7 @@ target/debug/swdf auto-status "$sandbox/run" | jq -e '
 
 ## Issue 状態とトランザクションの検査
 
-[状態遷移](../src/local/IssueWait.model/IssueWait.tla) と [検査する性質](../src/local/IssueWait.model/IssueWaitSpec.tla) を分ける。1インスタンス、固定の対象ファイルと規則、規則につき既知の Issue 1件を仮定する。本文と GitHub の属性は判定区分と変更の有無に集約する。初回の待機間隔を1単位とし、選定開始時点の残り時間で取得可否を決める。
+[状態遷移](../src/local/IssueWait.model/IssueWait.qnt) と [検査する性質](../src/local/IssueWait.model/MCIssueWait.qnt) を分ける。1インスタンス、固定の対象ファイルと規則、規則につき既知の Issue 1件を仮定する。本文と GitHub の属性は判定区分と変更の有無に集約する。初回の待機間隔を1単位とし、選定開始時点の残り時間で取得可否を決める。
 
 | 性質 | 確認内容 |
 |---|---|
@@ -356,16 +356,16 @@ target/debug/swdf auto-status "$sandbox/run" | jq -e '
 | `Available` | 未停止かつ進行中がなければ、期限に達した未読対象を取得できる。他の対象が待機中でも必要な取得が終われば適格な1件を選べる |
 | `Safety` | 期限前の取得、古い判定での着手、停止後の新規着手、選定の部分確定を許さない。未変更時は上限まで倍増し、変更時は初回間隔に戻る |
 
-[標準設定](../src/local/IssueWait.model/MCIssueWait.cfg) は2件・上限4単位で11,784状態、拡張は3件・上限5単位で2,306,796状態。いずれも未探索キュー0、違反0。監視値・順位・予算残の判定は外部入力とした。起動や通信の成功、公平な選定、最終的な完了、基点変更時の再検査、任意件数での正しさはこの検査からは導けない。
+[標準設定](../src/local/IssueWait.model/MCIssueWait.cfg) は2件・上限4単位で11,784状態（生成39,165）、拡張は3件・上限5単位で2,306,796状態（生成8,709,790）。いずれも未探索キュー0、違反0。監視値・順位・予算残の判定は外部入力とした。起動や通信の成功、公平な選定、最終的な完了、基点変更時の再検査、任意件数での正しさはこの検査からは導けない。
 
 ### トランザクション境界と表示順
 
-[操作と中断のモデル](../src/local/IssueWait.model/Transactions.tla) と [4つの性質](../src/local/IssueWait.model/TransactionsSpec.tla) を [MCTransactions](../src/local/IssueWait.model/MCTransactions.cfg) で照合する。各境界を独立に検査する。現行条件 `Legacy = FALSE` は137状態、生成329、残キュー0、違反0。同じ入力で以前の分離した処理順と判定に戻した `Legacy = TRUE` では4件すべてに反例がある。
+[操作と中断のモデル](../src/local/IssueWait.model/Transactions.qnt) と [4つの性質](../src/local/IssueWait.model/MCTransactions.qnt) を [MCTransactions](../src/local/IssueWait.model/MCTransactions.cfg) で照合する。各境界を独立に検査する。現行条件 `Legacy = FALSE` は137状態、生成329、残キュー0、違反0。同じ入力で以前の分離した処理順と判定に戻した `Legacy = TRUE` では4件すべてに反例がある。
 
 | 性質 | 検査する境界と反例 |
 |---|---|
 | `NoLateGrant`（R68） | 1投稿キー。通常と単独の停止通知、取消し、失効、応答喪失を扱う。以前は照合後、投稿権取得前に取消しが確定しても取得できた |
-| `Snapshot`（R69） | 1件の予約確定を、選定・使用量・注文の読み取りの間に挟む。以前は `count=0` と注文1件が同居した |
+| `Snapshot`（R69） | 1件の予約確定を、選定・使用量・注文の読み取りの間に挟む。以前は選定または使用量が0件でも注文が1件になり得た |
 | `OriginalCause`（R70） | 予約なしの通知保留と予算上限。初回60秒、通常1秒、再開は選定の1秒後。以前は通知保留を `LIMIT` と解釈し、次回が60秒後から2秒後に変わった |
 | `Priority`（R71） | 未着手の待機理由についてクローズ・担当・依存・ファイル条件を組み合わせる。以前はクローズ済み・担当ありでも依存を優先した |
 
@@ -373,7 +373,7 @@ target/debug/swdf auto-status "$sandbox/run" | jq -e '
 
 ### 検査の再現
 
-リポジトリのルートで Java 21 と TLA+ tools 1.7.4 を使い、`TLA2TOOLS_JAR` に JAR の絶対パスを設定する。通常・拡張・トランザクションの全探索後、以前の条件で指定した4つの違反が個別に再現することを確認する。
+[全探索の準備](../README.md#tlc-による全探索) を済ませ、リポジトリのルートで実行する。通常・拡張・トランザクションの全探索後、以前の条件で指定した4つの違反が個別に再現することを確認する。
 
 ```sh
 (
@@ -381,7 +381,8 @@ target/debug/swdf auto-status "$sandbox/run" | jq -e '
   cargo test --locked --lib a10
   work=$(mktemp -d)
   trap 'rm -rf "$work"' EXIT
-  cp src/local/IssueWait.model/*.tla src/local/IssueWait.model/*.cfg "$work/"
+  sh spec/compile.sh "$work" src/local/IssueWait.model/MC*.qnt
+  cp src/local/IssueWait.model/*.cfg "$work/"
   cd "$work"
   tlc_check() { java -XX:+UseParallelGC -cp "$TLA2TOOLS_JAR" tlc2.TLC -workers 3 "$@"; }
   tlc_check -config MCIssueWait.cfg MCIssueWait.tla
@@ -389,8 +390,11 @@ target/debug/swdf auto-status "$sandbox/run" | jq -e '
   tlc_check -config Expanded.cfg MCIssueWait.tla
   tlc_check -config MCTransactions.cfg MCTransactions.tla
   for prop in NoLateGrant Snapshot OriginalCause Priority; do
-    printf 'CONSTANT Legacy = TRUE\nINIT Init\nNEXT Next\nINVARIANT %s\n' "$prop" > Case.cfg
-    if tlc_check -config Case.cfg MCTransactions.tla > "$prop.log" 2>&1; then exit 1; fi
+    printf 'CONSTANT Legacy = TRUE\nINIT init\nNEXT step\nINVARIANT %s\n' "$prop" > Case.cfg
+    result=0
+    tlc_check -config Case.cfg MCTransactions.tla > "$prop.log" 2>&1 || result=$?
+    test "$result" -eq 12
+    grep -q "^State 1:" "$prop.log"
     grep -F "Error: Invariant $prop is violated." "$prop.log"
   done
 )
