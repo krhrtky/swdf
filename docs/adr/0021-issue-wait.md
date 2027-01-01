@@ -6,7 +6,7 @@
 
 ## 決定
 
-[要件 R64〜R67](../../spec/autonomy.md#issue-ごとの待機と再確認) に従う。待機はインスタンス内の SQLite 台帳で管理する。GitHub へのラベル付け、担当変更、クローズは不要。読み取りだけで動作する。開発対象は [ADR 0020](0020-single-repository.md) に従い1リポジトリに固定する。
+[要件 R64〜R67](../../domain/autonomy/autonomy.md#issue-ごとの待機と再確認) に従う。待機はインスタンス内の SQLite 台帳で管理する。GitHub へのラベル付け、担当変更、クローズは不要。読み取りだけで動作する。開発対象は [ADR 0020](0020-single-repository.md) に従い1リポジトリに固定する。
 
 ```mermaid
 flowchart TD

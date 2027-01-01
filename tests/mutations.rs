@@ -152,14 +152,14 @@ fn sandbox(root: &Path) -> Result<tempfile::TempDir> {
         "rust-toolchain.toml",
         ".cargo/config.toml",
         "tests/decisions.rs",
-        "spec/decision-examples.json",
-        "spec/contract.schema.json",
-        "spec/example.json",
-        "spec/approval.schema.json",
-        "spec/approval-vector.json",
-        "spec/codex-answer.schema.json",
-        "spec/pager-revision.json",
-        "spec/autonomy.example.json",
+        "verification/fixtures/decision-examples.json",
+        "domain/application/contract.schema.json",
+        "verification/fixtures/example.json",
+        "domain/admission/approval.schema.json",
+        "verification/fixtures/approval-vector.json",
+        "domain/factory/codex-answer.schema.json",
+        "verification/fixtures/pager-revision.json",
+        "domain/autonomy/autonomy.example.json",
     ] {
         let source = root.join(path);
         ensure!(

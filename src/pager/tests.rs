@@ -42,8 +42,10 @@ fn g31_and_nc13_to_nc17_use_the_original_210_inputs() -> Result<()> {
 
 #[test]
 fn r2_matches_the_revised_domain_and_case_counts() {
-    let fixture: Value =
-        serde_json::from_str(include_str!("../../spec/pager-revision.json")).unwrap();
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../verification/fixtures/pager-revision.json"
+    ))
+    .unwrap();
     let plan = &fixture["plan"];
     let values = representatives();
     assert_eq!(values.len(), 66);

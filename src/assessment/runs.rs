@@ -141,8 +141,10 @@ mod tests {
 
     #[test]
     fn q04_confirmed_miss_takes_priority_in_both_delivery_orders() {
-        let fixture: Value =
-            serde_json::from_str(include_str!("../../spec/decision-examples.json")).unwrap();
+        let fixture: Value = serde_json::from_str(include_str!(
+            "../../verification/fixtures/decision-examples.json"
+        ))
+        .unwrap();
         let base = &fixture
             .as_array()
             .unwrap()

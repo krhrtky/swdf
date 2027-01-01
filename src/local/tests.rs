@@ -292,8 +292,10 @@ fn a07_a14_missing_vault_wrong_key_and_expiry_forbid_claim() -> Result<()> {
 
 #[test]
 fn revised_order_cannot_reuse_an_old_approval_or_a_different_oracle() -> Result<()> {
-    let revision = contract::parse(include_bytes!("../../spec/pager-revision.json"))?;
-    let old = contract::parse(include_bytes!("../../spec/example.json"))?;
+    let revision = contract::parse(include_bytes!(
+        "../../verification/fixtures/pager-revision.json"
+    ))?;
+    let old = contract::parse(include_bytes!("../../verification/fixtures/example.json"))?;
     assert_ne!(hash(&revision["order"]), old["plan"]["orderDigest"]);
     for (path, value) in [
         ("/order/workId", json!("PAGER-17")),

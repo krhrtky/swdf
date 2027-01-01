@@ -1,0 +1,60 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "SWDF individual approval (manual or onApproval)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["data", "signature"],
+  "properties": {
+    "data": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type", "order", "plan", "mode", "owner", "expiresAt",
+        "lists", "revision", "previous", "ticket"
+      ],
+      "properties": {
+        "type": { "const": "approval" },
+        "order": { "$ref": "../application/contract.schema.json#/$defs/order" },
+        "plan": { "$ref": "../application/contract.schema.json#/$defs/plan" },
+        "mode": { "enum": ["local", "shadow", "qualification", "auto"] },
+        "owner": { "$ref": "../application/contract.schema.json#/$defs/text" },
+        "expiresAt": { "$ref": "../application/contract.schema.json#/$defs/number" },
+        "lists": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["spec", "tests", "verifier", "dependencies", "environment"],
+          "properties": {
+            "spec": { "$ref": "#/$defs/manifest" },
+            "tests": { "$ref": "#/$defs/manifest" },
+            "verifier": { "$ref": "#/$defs/manifest" },
+            "dependencies": { "$ref": "#/$defs/manifest" },
+            "environment": { "$ref": "#/$defs/manifest" }
+          }
+        },
+        "revision": { "$ref": "../application/contract.schema.json#/$defs/digest" },
+        "previous": {
+          "oneOf": [
+            { "type": "null" },
+            { "type": "string", "pattern": "^[1-9][0-9]*/[A-Za-z0-9][A-Za-z0-9_-]{0,63}$" }
+          ]
+        },
+        "ticket": { "$ref": "../application/contract.schema.json#/$defs/text" },
+        "start": { "const": "onApproval" }
+      }
+    },
+    "signature": {
+      "type": "string",
+      "minLength": 88,
+      "maxLength": 88,
+      "pattern": "^[A-Za-z0-9+/]{85}[AQgw]==$"
+    }
+  },
+  "$defs": {
+    "manifest": {
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": { "pattern": "^[!-~]+$" },
+      "additionalProperties": { "$ref": "../application/contract.schema.json#/$defs/digest" }
+    }
+  }
+}

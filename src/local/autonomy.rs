@@ -88,7 +88,9 @@ fn lock_file(dir: &Path, name: &str) -> Result<File> {
 
 pub fn init(dir: &Path, config: Option<&Path>) -> Result<Value> {
     let config = match config {
-        None => contract::parse(include_bytes!("../../spec/autonomy.example.json"))?,
+        None => contract::parse(include_bytes!(
+            "../../domain/autonomy/autonomy.example.json"
+        ))?,
         Some(path) => read_json(path)?,
     };
     setup(

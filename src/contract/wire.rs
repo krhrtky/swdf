@@ -7,7 +7,8 @@ use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
 const MAX_INTEGER: u64 = (1 << 53) - 1;
-const CONTRACT_URI: &str = "https://swdf.invalid/spec/contract.schema.json";
+const CONTRACT_URI: &str = "https://swdf.invalid/spec/application/contract.schema.json";
+const CONTRACT_INPUT_URI: &str = "https://swdf.invalid/spec/application/input.json";
 
 struct Strict(Value);
 struct JsonVisitor;
@@ -123,10 +124,13 @@ pub fn hash(value: &Value) -> String {
 }
 
 static CONTRACT: LazyLock<Value> = LazyLock::new(|| {
-    parse(include_bytes!("../../spec/contract.schema.json")).expect("contract schema")
+    parse(include_bytes!(
+        "../../domain/application/contract.schema.json"
+    ))
+    .expect("contract schema")
 });
 
-fn compile(schema: &Value) -> Validator {
+fn compile(schema: &Value, base_uri: &str) -> Validator {
     let registry = Registry::new()
         .add(CONTRACT_URI, CONTRACT.clone())
         .expect("contract registry")
@@ -134,20 +138,37 @@ fn compile(schema: &Value) -> Validator {
         .expect("contract references");
     jsonschema::options()
         .with_registry(&registry)
-        .with_base_uri("https://swdf.invalid/spec/input.json")
+        .with_base_uri(base_uri)
         .build(schema)
         .expect("embedded input schema")
 }
 
-pub(super) static SNAPSHOT: LazyLock<Validator> = LazyLock::new(|| compile(&CONTRACT));
+pub(super) static SNAPSHOT: LazyLock<Validator> =
+    LazyLock::new(|| compile(&CONTRACT, CONTRACT_INPUT_URI));
 pub(super) static APPROVAL: LazyLock<Validator> = LazyLock::new(|| {
-    compile(&parse(include_bytes!("../../spec/approval.schema.json")).expect("approval schema"))
+    compile(
+        &parse(include_bytes!(
+            "../../domain/admission/approval.schema.json"
+        ))
+        .expect("approval schema"),
+        "https://swdf.invalid/spec/admission/approval.schema.json",
+    )
 });
 static ANSWER: LazyLock<Validator> = LazyLock::new(|| {
-    compile(&parse(include_bytes!("../../spec/codex-answer.schema.json")).expect("answer schema"))
+    compile(
+        &parse(include_bytes!(
+            "../../domain/factory/codex-answer.schema.json"
+        ))
+        .expect("answer schema"),
+        "https://swdf.invalid/spec/factory/codex-answer.schema.json",
+    )
 });
-static ORDER: LazyLock<Validator> =
-    LazyLock::new(|| compile(&json!({"$ref": "contract.schema.json#/$defs/order"})));
+static ORDER: LazyLock<Validator> = LazyLock::new(|| {
+    compile(
+        &json!({"$ref": "contract.schema.json#/$defs/order"}),
+        CONTRACT_INPUT_URI,
+    )
+});
 
 pub fn valid_answer(value: &Value) -> bool {
     ANSWER.is_valid(value)
@@ -175,10 +196,18 @@ pub(super) fn safe_numbers(v: &Value) -> bool {
 }
 
 pub(super) fn valid_health(qualification: &Value, health: &Value) -> bool {
-    static QUALIFICATION: LazyLock<Validator> =
-        LazyLock::new(|| compile(&json!({"$ref": "contract.schema.json#/$defs/qualification"})));
-    static HEALTH: LazyLock<Validator> =
-        LazyLock::new(|| compile(&json!({"$ref": "contract.schema.json#/$defs/health"})));
+    static QUALIFICATION: LazyLock<Validator> = LazyLock::new(|| {
+        compile(
+            &json!({"$ref": "contract.schema.json#/$defs/qualification"}),
+            CONTRACT_INPUT_URI,
+        )
+    });
+    static HEALTH: LazyLock<Validator> = LazyLock::new(|| {
+        compile(
+            &json!({"$ref": "contract.schema.json#/$defs/health"}),
+            CONTRACT_INPUT_URI,
+        )
+    });
     QUALIFICATION.is_valid(qualification)
         && HEALTH.is_valid(health)
         && safe_numbers(qualification)

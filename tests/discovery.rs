@@ -25,7 +25,7 @@ impl Fixture {
         let dir = tempdir()?;
         let state = dir.path().join("state");
         let t = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs() - 120;
-        let examples: Vec<Value> = include_str!("../spec/discovery.md")
+        let examples: Vec<Value> = include_str!("../domain/discovery/discovery.md")
             .split("<<JSON\n")
             .skip(1)
             .map(|code| {
@@ -43,7 +43,9 @@ impl Fixture {
         Ok(Self {
             _dir: dir,
             state,
-            config: serde_json::from_str(include_str!("../spec/discovery.example.json"))?,
+            config: serde_json::from_str(include_str!(
+                "../domain/discovery/discovery.example.json"
+            ))?,
             feeds: examples.try_into().unwrap(),
         })
     }
